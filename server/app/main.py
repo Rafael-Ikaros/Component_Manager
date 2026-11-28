@@ -17,6 +17,9 @@ from .admin.spec_enrichment import EnrichmentJobs
 from .account_api import router as account_router
 from .bom_presets import router as bom_preset_router
 from .photos import router as photo_router
+from .inventory_types import router as typed_inventory_router
+from .pack_backup import router as pack_backup_router
+from .bom_management import router as bom_management_router
 from .accounts import Account
 from .build_info import BUILD_REVISION, BUILD_VERSION
 from .auth import require_admin, require_sync_account, require_token
@@ -134,6 +137,9 @@ def create_app() -> FastAPI:
     app.include_router(account_router)
     app.include_router(bom_preset_router)
     app.include_router(photo_router)
+    app.include_router(typed_inventory_router)
+    app.include_router(pack_backup_router)
+    app.include_router(bom_management_router)
     app.include_router(admin_router)
     app.include_router(about_router)
     app.include_router(update_agent_router)
@@ -183,7 +189,7 @@ def create_app() -> FastAPI:
         account: Account = Depends(require_sync_account),
     ) -> PushResponse:
         try:
-            accepted_components, accepted_stock_movements = save_sync_payload(
+            accepted_components, accepted_stock_movements, accepted_typed_inventory = save_sync_payload(
                 connection,
                 payload,
                 mqtt_topic_prefix=(settings.mqtt_topic_prefix if settings.mqtt_enabled and account.role == "admin" else None),
@@ -211,6 +217,7 @@ def create_app() -> FastAPI:
         return PushResponse(
             accepted_components=accepted_components,
             accepted_stock_movements=accepted_stock_movements,
+            accepted_typed_inventory=accepted_typed_inventory,
             server_time=_utc_now(),
         )
 
@@ -260,11 +267,13 @@ def create_app() -> FastAPI:
         connection: sqlite3.Connection = Depends(get_db),
     ) -> PullResponse:
         locations = []
+        typed_inventory = {}
         sync_cursor, components, stock_movements = pull_sync_snapshot(
             connection,
             cursor=cursor,
             since=since,
             locations_out=locations,
+            typed_out=typed_inventory,
         )
         record_pull(connection, x_component_vault_device_id, sync_cursor)
         return PullResponse(
@@ -273,6 +282,7 @@ def create_app() -> FastAPI:
             components=components,
             stock_movements=stock_movements,
             storage_locations=locations,
+            **typed_inventory,
         )
 
     return app

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from pathlib import Path
+import hashlib
 import sqlite3
 
 from fastapi import Depends, HTTPException
@@ -197,6 +198,7 @@ def init_db(settings: Settings, *, initialize_accounts: bool = True) -> None:
         _migrate_costs(connection)
         _migrate_order_source(connection)
         _migrate_storage(connection)
+        _migrate_typed_inventory(connection)
         _migrate_sync_revisions(connection)
         _migrate_sync_observability(connection)
         connection.execute(
@@ -277,7 +279,7 @@ def _migrate_storage(connection: sqlite3.Connection) -> None:
 
 def _migrate_sync_revisions(connection: sqlite3.Connection) -> None:
     """Add and populate cursor metadata without rebuilding existing tables."""
-    for table in ("components", "stock_movements"):
+    for table in ("components", "stock_movements", "inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements"):
         columns = {
             row["name"]
             for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
@@ -291,26 +293,38 @@ def _migrate_sync_revisions(connection: sqlite3.Connection) -> None:
     connection.execute(
         "INSERT OR IGNORE INTO sync_state (id, current_revision) VALUES (1, 0)"
     )
-    current_revision = int(
+    stored_revision = int(
         connection.execute(
             "SELECT current_revision FROM sync_state WHERE id = 1"
         ).fetchone()[0]
     )
+    existing_component_revision = max(
+        int(connection.execute(f"SELECT COALESCE(MAX(sync_revision), 0) FROM {table}").fetchone()[0])
+        for table in ("components", "stock_movements")
+    )
+    had_prior_sync_history = max(stored_revision, existing_component_revision) > 0
     current_revision = max(
-        current_revision,
+        stored_revision,
         *(
             int(
                 connection.execute(
                     f"SELECT COALESCE(MAX(sync_revision), 0) FROM {table}"
                 ).fetchone()[0]
             )
-            for table in ("components", "stock_movements")
+            for table in ("components", "stock_movements", "inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements")
         ),
     )
-    for table in ("components", "stock_movements"):
-        rows = connection.execute(
-            f"SELECT rowid FROM {table} WHERE sync_revision = 0 ORDER BY rowid"
-        ).fetchall()
+    for table in ("components", "stock_movements", "inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements"):
+        if table == "inventory_groups" and not had_prior_sync_history:
+            # Fresh installs receive built-in roots in their initial full snapshot.
+            # Avoid consuming incremental cursor positions before the first write.
+            rows = connection.execute(
+                "SELECT rowid FROM inventory_groups WHERE sync_revision = 0 AND source <> 'builtin' ORDER BY rowid"
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                f"SELECT rowid FROM {table} WHERE sync_revision = 0 ORDER BY rowid"
+            ).fetchall()
         for row in rows:
             current_revision += 1
             connection.execute(
@@ -332,6 +346,215 @@ def _migrate_sync_observability(connection: sqlite3.Connection) -> None:
         if column not in columns:
             connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
+
+
+def _migrate_typed_inventory(connection: sqlite3.Connection) -> None:
+    """Install the typed inventory model without rewriting existing component rows."""
+    for statement in (
+        "CREATE TABLE IF NOT EXISTS inventory_groups (\n            id TEXT PRIMARY KEY, inventory_type TEXT NOT NULL CHECK(inventory_type IN ('component','misc')),\n            parent_id TEXT REFERENCES inventory_groups(id), name TEXT NOT NULL,\n            source TEXT NOT NULL DEFAULT 'custom', source_key TEXT, sort_order INTEGER NOT NULL DEFAULT 0,\n            updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, sync_revision INTEGER NOT NULL DEFAULT 0\n        )" ,
+        'CREATE INDEX IF NOT EXISTS idx_inventory_groups_parent ON inventory_groups(inventory_type,parent_id,deleted,sort_order)' ,
+        'CREATE TABLE IF NOT EXISTS inventory_group_rules (\n            id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES inventory_groups(id),\n            priority INTEGER NOT NULL DEFAULT 100, matcher_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,\n            updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, sync_revision INTEGER NOT NULL DEFAULT 0\n        )' ,
+        'CREATE INDEX IF NOT EXISTS idx_inventory_group_rules_priority ON inventory_group_rules(enabled,priority,deleted)' ,
+        "CREATE TABLE IF NOT EXISTS component_group_assignments (\n            component_id TEXT PRIMARY KEY REFERENCES components(id), group_id TEXT NOT NULL REFERENCES inventory_groups(id),\n            classification_method TEXT NOT NULL DEFAULT 'manual', confidence INTEGER, updated_at TEXT NOT NULL\n        )" ,
+        'CREATE INDEX IF NOT EXISTS idx_component_group_assignments_group ON component_group_assignments(group_id)' ,
+        "CREATE TABLE IF NOT EXISTS filament_inventory (\n            id TEXT PRIMARY KEY, material TEXT NOT NULL, brand TEXT NOT NULL, color_name TEXT NOT NULL,\n            color_hex TEXT, diameter_mm TEXT NOT NULL DEFAULT '1.75', initial_weight_g TEXT NOT NULL,\n            remaining_weight_g TEXT NOT NULL, spool_weight_g TEXT, sku TEXT, note TEXT,\n            updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, sync_revision INTEGER NOT NULL DEFAULT 0\n        )" ,
+        'CREATE INDEX IF NOT EXISTS idx_filament_inventory_updated ON filament_inventory(updated_at)' ,
+        "CREATE TABLE IF NOT EXISTS misc_inventory (\n            id TEXT PRIMARY KEY, sku TEXT, name TEXT NOT NULL, description TEXT, group_id TEXT, unit TEXT NOT NULL DEFAULT '件',\n            quantity INTEGER NOT NULL DEFAULT 0 CHECK(quantity >= 0), min_stock INTEGER NOT NULL DEFAULT 0 CHECK(min_stock >= 0),\n            updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, sync_revision INTEGER NOT NULL DEFAULT 0,\n            FOREIGN KEY(group_id) REFERENCES inventory_groups(id)\n        )" ,
+        'CREATE INDEX IF NOT EXISTS idx_misc_inventory_group ON misc_inventory(group_id,deleted)' ,
+        "CREATE TABLE IF NOT EXISTS typed_inventory_movements (\n            id TEXT PRIMARY KEY, inventory_type TEXT NOT NULL CHECK(inventory_type IN ('filament','misc')),\n            item_id TEXT NOT NULL, movement_type TEXT NOT NULL, quantity TEXT NOT NULL, unit TEXT NOT NULL,\n            reason TEXT NOT NULL, note TEXT, source_group_id TEXT, destination_group_id TEXT,\n            happened_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, sync_revision INTEGER NOT NULL DEFAULT 0\n        )" ,
+        'CREATE INDEX IF NOT EXISTS idx_typed_inventory_movements_item ON typed_inventory_movements(inventory_type,item_id,updated_at)' ,
+    ):
+        connection.execute(statement)
+    assignment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(component_group_assignments)")}
+    if "deleted" not in assignment_columns:
+        connection.execute("ALTER TABLE component_group_assignments ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+    if "sync_revision" not in assignment_columns:
+        connection.execute("ALTER TABLE component_group_assignments ADD COLUMN sync_revision INTEGER NOT NULL DEFAULT 0")
+    # Built-in local taxonomy: 元件库 -> 元件类型 -> 元件封装.
+    # The taxonomy is managed locally and never requires external catalogue credentials.
+    seeds = [
+        ("resistor", "电阻"), ("capacitor", "电容"), ("inductor", "电感"),
+        ("diode", "二极管"), ("transistor", "晶体管"), ("ic", "集成电路"),
+        ("connector", "连接器"), ("sensor", "传感器"), ("switch", "开关"),
+        ("power", "电源管理"), ("protection", "保护器件"), ("other", "其他元件"),
+    ]
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    connection.execute(
+        "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+        ("lcsc-component-library", "component", None, "元件库", "builtin", "component-library-root", -1000, now),
+    )
+    for order, (key, name) in enumerate(seeds):
+        connection.execute(
+            "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+            (f"lcsc-root-{key}", "component", "lcsc-component-library", name, "builtin", key, order, now),
+        )
+        # Existing installations had the type nodes as roots. Reparent without
+        # changing assignments, physical storage locations or component stock.
+        connection.execute(
+            "UPDATE inventory_groups SET parent_id=? WHERE id=? AND inventory_type='component' AND parent_id IS NULL",
+            ("lcsc-component-library", f"lcsc-root-{key}"),
+        )
+    # Flatten the previous 封装分类 intermediate node so package nodes become
+    # direct children of their component type (元件库 -> 类型 -> 封装).
+    wrappers = connection.execute(
+        "SELECT id,parent_id FROM inventory_groups WHERE inventory_type='component' AND name='封装分类' AND deleted=0"
+    ).fetchall()
+    for wrapper in wrappers:
+        connection.execute("UPDATE inventory_groups SET parent_id=? WHERE parent_id=? AND deleted=0", (wrapper["parent_id"], wrapper["id"]))
+        connection.execute("UPDATE inventory_groups SET deleted=1 WHERE id=?", (wrapper["id"],))
+    _normalize_component_group_tree(connection, now)
+
+
+def _normalize_component_group_tree(connection: sqlite3.Connection, now: str) -> None:
+    """Normalize legacy/partner-imported trees into the fixed three-level local tree.
+
+    Existing assignments and classification rules are redirected to flattened
+    package nodes before obsolete deeper nodes are soft-deleted.
+    """
+    root_id = "lcsc-component-library"  # Stable historical sync ID; no external dependency.
+    connection.execute(
+        "UPDATE inventory_groups SET name='元件库',parent_id=NULL,source='builtin',source_key='component-library-root' "
+        "WHERE id=? AND inventory_type='component' AND deleted=0",
+        (root_id,),
+    )
+    type_keys = {
+        "lcsc-root-resistor": "resistor", "lcsc-root-capacitor": "capacitor",
+        "lcsc-root-inductor": "inductor", "lcsc-root-diode": "diode",
+        "lcsc-root-transistor": "transistor", "lcsc-root-ic": "ic",
+        "lcsc-root-connector": "connector", "lcsc-root-sensor": "sensor",
+        "lcsc-root-switch": "switch", "lcsc-root-power": "power",
+        "lcsc-root-protection": "protection", "lcsc-root-other": "other",
+    }
+    # The previous partner importer could create a second 元件库 node below the
+    # local root. Collapse that wrapper, retaining its descendants and rules.
+    duplicate_roots = connection.execute(
+        "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id=? "
+        "AND name='元件库' AND deleted=0",
+        (root_id,),
+    ).fetchall()
+    fallback_type = "lcsc-root-other"
+    for duplicate in duplicate_roots:
+        duplicate_id = str(duplicate["id"])
+        if duplicate_id == root_id:
+            continue
+        if connection.execute(
+            "SELECT 1 FROM component_group_assignments WHERE group_id=? AND deleted=0 LIMIT 1",
+            (duplicate_id,),
+        ).fetchone():
+            connection.execute(
+                "UPDATE component_group_assignments SET group_id=?,updated_at=?,sync_revision=0 WHERE group_id=?",
+                (fallback_type, now, duplicate_id),
+            )
+        if connection.execute(
+            "SELECT 1 FROM inventory_group_rules WHERE group_id=? AND deleted=0 LIMIT 1",
+            (duplicate_id,),
+        ).fetchone():
+            connection.execute(
+                "UPDATE inventory_group_rules SET group_id=?,updated_at=?,sync_revision=0 WHERE group_id=?",
+                (fallback_type, now, duplicate_id),
+            )
+        connection.execute(
+            "UPDATE inventory_groups SET parent_id=?,updated_at=?,sync_revision=0 WHERE parent_id=? AND deleted=0",
+            (root_id, now, duplicate_id),
+        )
+        connection.execute(
+            "UPDATE inventory_groups SET deleted=1,updated_at=?,sync_revision=0 WHERE id=?",
+            (now, duplicate_id),
+        )
+
+    # Ensure any user-created root-level component group is represented as a type.
+    connection.execute(
+        "UPDATE inventory_groups SET parent_id=?,updated_at=?,sync_revision=0 "
+        "WHERE inventory_type='component' AND parent_id IS NULL AND id<>? AND deleted=0",
+        (root_id, now, root_id),
+    )
+    rows = connection.execute(
+        "SELECT id,parent_id,name,source,source_key FROM inventory_groups "
+        "WHERE inventory_type='component' AND deleted=0 AND id<>?",
+        (root_id,),
+    ).fetchall()
+    by_id = {str(row["id"]): row for row in rows}
+
+    def chain_to_root(group_id: str) -> list[sqlite3.Row] | None:
+        chain: list[sqlite3.Row] = []
+        seen = {group_id}
+        current = by_id.get(group_id)
+        while current is not None:
+            chain.append(current)
+            parent_id = current["parent_id"]
+            if parent_id == root_id:
+                return list(reversed(chain))
+            if parent_id is None or str(parent_id) in seen:
+                return None
+            seen.add(str(parent_id))
+            current = by_id.get(str(parent_id))
+        return None
+
+    # Repair orphaned/cyclic custom nodes by preserving them as direct child types.
+    chains: dict[str, list[sqlite3.Row]] = {}
+    for group_id in by_id:
+        chain = chain_to_root(group_id)
+        if chain is None:
+            connection.execute(
+                "UPDATE inventory_groups SET parent_id=?,source='custom',source_key=NULL,updated_at=?,sync_revision=0 WHERE id=?",
+                (root_id, now, group_id),
+            )
+            row = connection.execute("SELECT id,parent_id,name,source,source_key FROM inventory_groups WHERE id=?", (group_id,)).fetchone()
+            chain = [row]
+        chains[group_id] = chain
+
+    flattened: dict[tuple[str, str], str] = {}
+    for group_id, chain in chains.items():
+        if len(chain) <= 2:
+            continue
+        type_id = str(chain[0]["id"])
+        package_path = " / ".join(str(item["name"]) for item in chain[1:])
+        key = (type_id, package_path)
+        target_id = flattened.get(key)
+        if target_id is None:
+            digest = hashlib.sha256(f"{type_id}\0{package_path}".encode("utf-8")).hexdigest()[:24]
+            target_id = f"local-package-{digest}"
+            flattened[key] = target_id
+            connection.execute(
+                "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted,sync_revision) "
+                "VALUES(?,'component',?,?,'custom',?,?,?,0,0)",
+                (target_id, type_id, package_path, f"package-path:{digest}", 0, now),
+            )
+        connection.execute(
+            "UPDATE component_group_assignments SET group_id=?,updated_at=?,sync_revision=0 WHERE group_id=? AND deleted=0",
+            (target_id, now, group_id),
+        )
+        connection.execute(
+            "UPDATE inventory_group_rules SET group_id=?,updated_at=?,sync_revision=0 WHERE group_id=? AND deleted=0",
+            (target_id, now, group_id),
+        )
+        connection.execute(
+            "UPDATE inventory_groups SET deleted=1,updated_at=?,sync_revision=0 WHERE id=?",
+            (now, group_id),
+        )
+
+    for group_id, chain in chains.items():
+        if len(chain) == 1:
+            row = chain[0]
+            if group_id in type_keys:
+                source, source_key = "builtin", type_keys[group_id]
+            else:
+                source, source_key = "custom", None
+        elif len(chain) == 2:
+            row = chain[1]
+            source = "custom"
+            old_key = str(row["source_key"] or "")
+            source_key = old_key.removeprefix("lcsc:") if old_key.startswith("lcsc:") else old_key or None
+            if source_key and source_key.isdigit():
+                source_key = f"package:{row['name']}"
+        else:
+            continue
+        if str(row["source"]) != source or row["source_key"] != source_key:
+            connection.execute(
+                "UPDATE inventory_groups SET source=?,source_key=?,updated_at=?,sync_revision=0 WHERE id=?",
+                (source, source_key, now, group_id),
+            )
 
 def get_db(
     account: Account = Depends(require_token),

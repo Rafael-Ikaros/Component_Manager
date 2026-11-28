@@ -35,6 +35,9 @@ def require_token(
             status_code=503,
             detail="Account database is missing; restore it from backup before syncing.",
         )
+    required = _required_permission(request)
+    if required and account.role != "admin" and required not in account.permissions:
+        raise HTTPException(status_code=403, detail=f"Permission required: {required}")
     return account
 
 
@@ -65,4 +68,37 @@ def _extract_token(
     if authorization and authorization.startswith("Bearer "):
         return authorization.removeprefix("Bearer ").strip()
 
+    return None
+
+
+def _required_permission(request: Request) -> str | None:
+    """Apply permission gates consistently to every protected API surface."""
+    path = request.url.path.rstrip("/") or "/"
+    method = request.method.upper()
+    if path.startswith("/admin-api/accounts") or path.startswith("/setup"):
+        return None  # Those routes have dedicated administrator/setup guards.
+    if path.startswith("/admin-api/inventory"):
+        if "/groups" in path or "/rules" in path or "/classification-migration" in path:
+            return "inventory.read" if method in {"GET", "HEAD", "OPTIONS"} else "categories.manage"
+        if "/movements" in path:
+            return "inventory.read" if method in {"GET", "HEAD", "OPTIONS"} else "inventory.write"
+        if method in {"GET", "HEAD", "OPTIONS"}:
+            return "inventory.read"
+        return "inventory.delete" if method == "DELETE" else "inventory.write"
+    if path.startswith("/admin-api/backup"):
+        return "backup.export" if method in {"GET", "HEAD", "OPTIONS"} else "backup.restore"
+    if path.startswith("/admin-api/bom") or path.startswith("/sync/bom-presets"):
+        if path.endswith("/issue") or "/issue/" in path:
+            return "bom.issue"
+        return "bom.read" if method in {"GET", "HEAD", "OPTIONS"} else "bom.write"
+    if path.startswith("/admin-api/components") or path.startswith("/admin-api/storage-locations") or path.startswith("/admin-api/movements"):
+        if method in {"GET", "HEAD", "OPTIONS"}:
+            return "inventory.read"
+        return "inventory.delete" if method == "DELETE" or "bulk-delete" in path else "inventory.write"
+    if path.startswith("/sync/pull") or path.startswith("/sync/photos") and method == "GET":
+        return "inventory.read"
+    if path.startswith("/sync/push") or path.startswith("/sync/photos"):
+        return "inventory.write"
+    if path.startswith("/admin-api/sync"):
+        return "audit.read" if ("audit" in path or "conflict" in path) else "inventory.read"
     return None

@@ -24,6 +24,7 @@ class HealthResponse(BaseModel):
     inventory_protocol: int = 1
     bom_preset_protocol: int = 1
     photo_protocol: int = 1
+    typed_inventory_protocol: int = 1
     version: str = BUILD_VERSION
     revision: str = BUILD_REVISION
 
@@ -36,6 +37,7 @@ class SyncTokenStatus(BaseModel):
     inventory_protocol: int = 1
     bom_preset_protocol: int = 1
     photo_protocol: int = 1
+    typed_inventory_protocol: int = 1
 
 
 class StorageLocationPayload(BaseModel):
@@ -129,6 +131,108 @@ class StockMovementPayload(BaseModel):
         return self
 
 
+class InventoryGroupPayload(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    inventory_type: Literal["component", "misc"]
+    parent_id: str | None = Field(default=None, max_length=120)
+    name: str = Field(min_length=1, max_length=200)
+    source: Literal["custom", "builtin"] = "custom"
+    source_key: str | None = Field(default=None, max_length=240)
+    sort_order: int = Field(default=0, ge=-100000, le=100000)
+    updated_at: datetime
+    deleted: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_group_origin(cls, values):
+        # Older phones may sync categories that originated in the removed
+        # external directory. Keep their local node and parent link, but strip
+        # the external source marker and identifier.
+        if isinstance(values, dict) and values.get("source") == "lcsc-baseline":
+            values = dict(values)
+            values["source"] = "custom"
+            source_key = values.get("source_key")
+            if isinstance(source_key, str) and source_key.startswith("lcsc:"):
+                values["source_key"] = None
+        return values
+
+
+class InventoryGroupRulePayload(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    group_id: str
+    priority: int = Field(default=100, ge=0, le=100000)
+    matcher_json: str
+    enabled: bool = True
+    updated_at: datetime
+    deleted: bool = False
+
+
+class ComponentGroupAssignmentPayload(BaseModel):
+    component_id: str
+    group_id: str
+    classification_method: Literal["manual", "automatic", "rule"] = "manual"
+    confidence: int | None = Field(default=None, ge=0, le=100)
+    updated_at: datetime
+    deleted: bool = False
+
+
+class FilamentPayload(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    material: str = Field(min_length=1, max_length=80)
+    brand: str = Field(min_length=1, max_length=120)
+    color_name: str = Field(min_length=1, max_length=120)
+    color_hex: str | None = None
+    diameter_mm: str = "1.75"
+    initial_weight_g: str
+    remaining_weight_g: str
+    spool_weight_g: str | None = None
+    sku: str | None = None
+    note: str | None = None
+    updated_at: datetime
+    deleted: bool = False
+
+    @model_validator(mode="after")
+    def validate_weights(self):
+        from decimal import Decimal, InvalidOperation
+        try:
+            initial, remaining = Decimal(self.initial_weight_g), Decimal(self.remaining_weight_g)
+            diameter = Decimal(self.diameter_mm)
+        except (InvalidOperation, ValueError) as error:
+            raise ValueError("Invalid filament numeric value.") from error
+        if not initial.is_finite() or not remaining.is_finite() or not diameter.is_finite() or initial <= 0 or remaining < 0 or remaining > initial or diameter <= 0:
+            raise ValueError("Invalid filament weights or diameter.")
+        return self
+
+
+class MiscInventoryPayload(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    sku: str | None = None
+    name: str = Field(min_length=1, max_length=300)
+    description: str | None = None
+    group_id: str | None = None
+    unit: str = "件"
+    quantity: int = Field(ge=0, le=2147483647, strict=True)
+    min_stock: int = Field(default=0, ge=0, le=2147483647, strict=True)
+    updated_at: datetime
+    deleted: bool = False
+
+
+class TypedInventoryMovementPayload(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    inventory_type: Literal["filament", "misc"]
+    item_id: str
+    movement_type: Literal["inbound", "outbound", "adjustment"]
+    quantity: str
+    unit: str
+    reason: str
+    note: str | None = None
+    source_group_id: str | None = None
+    destination_group_id: str | None = None
+    happened_at: datetime
+    updated_at: datetime
+    deleted: bool = False
+
+
 class PushRequest(BaseModel):
     device_id: str = Field(min_length=1)
     components: list[ComponentPayload] = Field(default_factory=list)
@@ -137,12 +241,20 @@ class PushRequest(BaseModel):
     inventory_protocol: Literal[0, 1] = 0
     order_source_protocol: Literal[0, 1] = 0
     storage_locations: list[StorageLocationPayload] = Field(default_factory=list)
+    typed_inventory_protocol: Literal[0, 1] = 0
+    inventory_groups: list[InventoryGroupPayload] = Field(default_factory=list)
+    inventory_group_rules: list[InventoryGroupRulePayload] = Field(default_factory=list)
+    component_group_assignments: list[ComponentGroupAssignmentPayload] = Field(default_factory=list)
+    filament_inventory: list[FilamentPayload] = Field(default_factory=list)
+    misc_inventory: list[MiscInventoryPayload] = Field(default_factory=list)
+    typed_inventory_movements: list[TypedInventoryMovementPayload] = Field(default_factory=list)
 
 
 class PushResponse(BaseModel):
     order_source_protocol: Literal[1] = 1
     accepted_components: int
     accepted_stock_movements: int
+    accepted_typed_inventory: int = 0
     server_time: datetime
 
 
@@ -155,6 +267,13 @@ class PullResponse(BaseModel):
     order_source_protocol: Literal[1] = 1
     inventory_protocol: int = 1
     storage_locations: list[StorageLocationPayload] = Field(default_factory=list)
+    typed_inventory_protocol: int = 1
+    inventory_groups: list[InventoryGroupPayload] = Field(default_factory=list)
+    inventory_group_rules: list[InventoryGroupRulePayload] = Field(default_factory=list)
+    component_group_assignments: list[ComponentGroupAssignmentPayload] = Field(default_factory=list)
+    filament_inventory: list[FilamentPayload] = Field(default_factory=list)
+    misc_inventory: list[MiscInventoryPayload] = Field(default_factory=list)
+    typed_inventory_movements: list[TypedInventoryMovementPayload] = Field(default_factory=list)
 
 
 class AdminMetricSnapshot(BaseModel):

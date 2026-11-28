@@ -206,6 +206,11 @@ internal class InventorySyncService(
                     val queued = pushPayload.queuedEntities.firstOrNull { it.entityType == "component" }
                     check(queued != null && queued.entityUpdatedAt == reviewedVersion) { text(R.string.sync_replay_pending_changed) }
                 }
+                val typedArrays = listOf("inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements")
+                val hasTypedChanges = typedArrays.any { pushPayload.payload.optJSONArray(it)?.length()?.let { count -> count > 0 } == true }
+                check(endpoint.probe.optInt("typed_inventory_protocol", 0) == 1 || !hasTypedChanges) {
+                    "服务器尚不支持三类库存同步，请先升级服务端。手机上的待同步库存数据已保留。"
+                }
                 val movements = pushPayload.payload.getJSONArray("stock_movements")
                 check(endpoint.probe.optInt("order_source_protocol") == 1 ||
                     (0 until movements.length()).none { !movements.getJSONObject(it).isNull("source_ref") }
@@ -511,8 +516,15 @@ internal class InventorySyncService(
             put("cost_protocol", 1)
             put("inventory_protocol", 1)
             put("order_source_protocol", 1)
+            put("typed_inventory_protocol", 1)
             put("components", JSONArray())
             put("stock_movements", JSONArray())
+            put("inventory_groups", JSONArray())
+            put("inventory_group_rules", JSONArray())
+            put("component_group_assignments", JSONArray())
+            put("filament_inventory", JSONArray())
+            put("misc_inventory", JSONArray())
+            put("typed_inventory_movements", JSONArray())
             // Review only accepts existing server locations. Leave unrelated local location changes queued for normal sync.
             put("storage_locations", if (componentId == null) getStorageLocationsJson(db) else JSONArray())
         }
@@ -531,6 +543,12 @@ internal class InventorySyncService(
                     }
                     payload.getJSONArray("stock_movements").put(movement)
                 }
+                "inventory_group" -> getTypedEntityJson(db, "inventory_groups", entity.entityId)?.let { payload.getJSONArray("inventory_groups").put(it) }
+                "inventory_group_rule" -> getTypedEntityJson(db, "inventory_group_rules", entity.entityId)?.let { payload.getJSONArray("inventory_group_rules").put(it) }
+                "component_group_assignment" -> getTypedEntityJson(db, "component_group_assignments", entity.entityId)?.let { payload.getJSONArray("component_group_assignments").put(it) }
+                "filament" -> getTypedEntityJson(db, "filament_inventory", entity.entityId)?.let { payload.getJSONArray("filament_inventory").put(it) }
+                "misc_item" -> getTypedEntityJson(db, "misc_inventory", entity.entityId)?.let { payload.getJSONArray("misc_inventory").put(it) }
+                "typed_inventory_movement" -> getTypedEntityJson(db, "typed_inventory_movements", entity.entityId)?.let { payload.getJSONArray("typed_inventory_movements").put(it) }
             }
         }
 
@@ -640,6 +658,32 @@ internal class InventorySyncService(
                 put("location_id", nullableMovementLocation(db, cursor.getString(cursor.getColumnIndexOrThrow("location_id"))))
                 put("destination_location_id", nullableMovementLocation(db, cursor.getString(cursor.getColumnIndexOrThrow("destination_location_id"))))
             }
+        }
+    }
+
+    private fun getTypedEntityJson(db: SQLiteDatabase, table: String, id: String): JSONObject? {
+        val keyColumn = if (table == "component_group_assignments") "component_id" else "id"
+        val allowed = setOf("inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements")
+        require(table in allowed) { "Unsupported typed inventory table." }
+        db.rawQuery("SELECT * FROM $table WHERE $keyColumn = ?", arrayOf(id)).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val result = JSONObject()
+            for (index in 0 until cursor.columnCount) {
+                val name = cursor.getColumnName(index)
+                when (cursor.getType(index)) {
+                    android.database.Cursor.FIELD_TYPE_NULL -> result.put(name, JSONObject.NULL)
+                    android.database.Cursor.FIELD_TYPE_INTEGER -> {
+                        val value = cursor.getLong(index)
+                        result.put(name, if (name in setOf("deleted", "enabled")) value == 1L else value)
+                    }
+                    android.database.Cursor.FIELD_TYPE_FLOAT -> result.put(name, cursor.getDouble(index))
+                    else -> result.put(name, cursor.getString(index))
+                }
+            }
+            if (table == "inventory_group_rules") {
+                // The wire protocol stores the rule predicate as matcher_json text.
+            }
+            return result
         }
     }
 
@@ -782,6 +826,25 @@ internal class InventorySyncService(
         val locations = pullResponse.optJSONArray("storage_locations") ?: JSONArray()
         for (index in 0 until locations.length()) {
             upsertRemoteStorageLocation(db, locations.getJSONObject(index))
+        }
+        if (pullResponse.optInt("typed_inventory_protocol", 0) == 1) {
+            val typedTables = listOf(
+                "inventory_groups" to "inventory_group",
+                "inventory_group_rules" to "inventory_group_rule",
+                "component_group_assignments" to "component_group_assignment",
+                "filament_inventory" to "filament",
+                "misc_inventory" to "misc_item",
+                "typed_inventory_movements" to "typed_inventory_movement",
+            )
+            typedTables.forEach { (table, entityType) ->
+                val records = pullResponse.optJSONArray(table) ?: JSONArray()
+                for (index in 0 until records.length()) {
+                    val item = records.getJSONObject(index)
+                    upsertRemoteTypedEntity(db, table, item)
+                    val key = if (table == "component_group_assignments") item.getString("component_id") else item.getString("id")
+                    removeQueuedIfSuperseded(db, entityType, key, item.getString("updated_at"))
+                }
+            }
         }
         // Older clients stored JSON null as the literal string "null". Repair only
         // those dangling references, inside the pull transaction, retaining every movement.
@@ -949,6 +1012,29 @@ internal class InventorySyncService(
             values,
             SQLiteDatabase.CONFLICT_REPLACE,
         )
+    }
+
+    private fun upsertRemoteTypedEntity(db: SQLiteDatabase, table: String, item: JSONObject) {
+        val allowed = setOf("inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements")
+        require(table in allowed) { "Unsupported typed inventory table." }
+        val keyColumn = if (table == "component_group_assignments") "component_id" else "id"
+        val key = item.getString(keyColumn)
+        val updatedAt = item.getString("updated_at")
+        val existingAt = db.rawQuery("SELECT updated_at FROM $table WHERE $keyColumn = ?", arrayOf(key)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        if (existingAt != null && !SyncProtocol.isRemoteAtLeastAsNew(existingAt, updatedAt)) return
+        val values = ContentValues()
+        val columns = db.rawQuery("PRAGMA table_info($table)", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) } }
+        columns.forEach { column ->
+            if (!item.has(column)) return@forEach
+            if (item.isNull(column)) values.putNull(column)
+            else when (column) {
+                "deleted", "enabled" -> values.put(column, if (item.optBoolean(column)) 1 else 0)
+                "sort_order", "priority", "confidence", "quantity", "min_stock" -> values.put(column, item.optInt(column))
+                else -> values.put(column, item.optString(column))
+            }
+        }
+        if (table == "inventory_groups" && item.isNull("parent_id")) values.putNull("parent_id")
+        db.insertWithOnConflict(table, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     private fun nullableMovementLocation(db: SQLiteDatabase, value: String?): String? {

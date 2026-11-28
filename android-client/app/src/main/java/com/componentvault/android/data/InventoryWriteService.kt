@@ -38,6 +38,7 @@ internal class InventoryWriteService(
                 db.beginTransaction()
                 try {
                     componentId = upsertComponent(db, draft)
+                    InventoryClassificationService.classifyUnassigned(db, listOf(componentId!!))
                     db.setTransactionSuccessful()
                 } finally {
                     db.endTransaction()
@@ -75,6 +76,7 @@ internal class InventoryWriteService(
                 db.beginTransaction()
                 try {
                     componentId = upsertComponent(db, draft)
+                    InventoryClassificationService.classifyUnassigned(db, listOf(componentId!!))
                     if (
                         appPreferences.enableLocalImportLearning &&
                         sourceCandidate != null &&
@@ -346,6 +348,11 @@ internal class InventoryWriteService(
                         BomInboundItem(item.sku, parseImportDescription(item.row.description).model,
                             item.row.packageName)
                     }
+                    InventoryClassificationService.classifyUnassigned(db, planned.mapNotNull { item ->
+                        db.rawQuery("SELECT id FROM components WHERE UPPER(sku)=? AND deleted=0 LIMIT 1", arrayOf(item.sku.uppercase(Locale.ROOT))).use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }
+                    })
                     db.setTransactionSuccessful()
                 } finally {
                     db.endTransaction()

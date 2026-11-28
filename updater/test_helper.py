@@ -11,7 +11,7 @@ import unittest
 MOCK_DOCKER = r'''#!/bin/sh
 set -eu
 case "$1" in
- ps) case "$*" in *service=api*) echo api-id;; *service=admin-web*) [ "${MOCK_WEB:-1}" = 0 ] || echo web-id;; esac;;
+ ps) case "$*" in *service=app*) [ "${MOCK_APP:-1}" = 0 ] || echo app-id;; *service=api*) [ "${MOCK_APP:-1}" = 1 ] || echo api-id;; *service=admin-web*) [ "${MOCK_WEB:-1}" = 0 ] || echo web-id;; esac;;
  inspect) case "$3" in *working_dir*) echo "$MOCK_DIR";; *config_files*) echo "$MOCK_FILES";; *compose-layout*) echo "${MOCK_COMPOSE_LAYOUT:-}";; *image-layout*) echo "${MOCK_RUNNING_IMAGE_LAYOUT:-}";; *Config.Image*) echo rafaelikaros/component_manager:latest;; esac;;
  image)
    web=false; case "$5" in *:web-*) web=true;; esac
@@ -72,7 +72,7 @@ class HelperTests(unittest.TestCase):
         environment = os.environ | {
             "FIXTURE_BIN": self.bin.as_posix(), "MOCK_DIR": self.deployment.as_posix(),
             "MOCK_FILES": ",".join(path.as_posix() for path in self.files),
-            "MOCK_LOG": self.log.as_posix(), "COMPONENT_VAULT_IMAGE": "stale/shell:tag",
+            "MOCK_LOG": self.log.as_posix(), "MOCK_TARGET_LAYOUT": "single", "COMPONENT_VAULT_IMAGE": "stale/shell:tag",
             "COMPONENT_VAULT_WEB_IMAGE": "stale/shell:web-tag",
         } | (extra or {})
         prefix = 'PATH="$FIXTURE_BIN:$PATH";'
@@ -98,31 +98,29 @@ class HelperTests(unittest.TestCase):
     def test_supported_pair_switches_and_writes_only_metadata(self):
         result = self.run_helper()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.result.read_text().splitlines(), ["v0.7.9-dev.6", "abc", "true"])
+        self.assertEqual(self.result.read_text().splitlines(), ["v0.7.9-dev.6", "abc", "true", "single"])
         self.assertIn("COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:dev", self.envfile.read_text())
-        self.assertIn("COMPONENT_VAULT_WEB_IMAGE=rafaelikaros/component_manager:web-dev", self.envfile.read_text())
+        self.assertNotIn("COMPONENT_VAULT_WEB_IMAGE=", self.envfile.read_text())
         self.assertIn(f"<{self.files[1].as_posix()}>", self.log.read_text())
         self.assertIn("<--no-deps>", self.log.read_text())
         self.assertEqual(next(self.deployment.glob(".env.before-channel-*")).read_text(), self.original)
 
-    def test_legacy_project_keeps_web_default_after_api_image_upgrade(self):
-        for running_layout in ("", "unified"):
-            result = self.run_helper({"MOCK_RUNNING_IMAGE_LAYOUT": running_layout})
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("COMPONENT_VAULT_WEB_IMAGE=rafaelikaros/component_manager:web-dev",
-                          self.envfile.read_text().splitlines())
-
-    def test_unified_project_selects_the_same_image_for_api_and_web(self):
-        result = self.run_helper({"MOCK_COMPOSE_LAYOUT": "unified"})
+    def test_single_container_removes_legacy_web_image_override(self):
+        result = self.run_helper()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("COMPONENT_VAULT_WEB_IMAGE=rafaelikaros/component_manager:dev", self.envfile.read_text())
-        self.assertEqual(self.result.read_text().splitlines(), ["v0.7.9-dev.6", "abc", "true"])
+        self.assertNotIn("COMPONENT_VAULT_WEB_IMAGE=", self.envfile.read_text())
+        self.assertEqual(self.result.read_text().splitlines()[-1], "single")
 
-    def test_unified_project_rejects_old_layout_before_recreating_containers(self):
-        result = self.run_helper({"MOCK_COMPOSE_LAYOUT": "unified", "MOCK_TARGET_LAYOUT": "legacy"})
+    def test_single_container_rejects_an_old_split_target_image(self):
+        result = self.run_helper({"MOCK_TARGET_LAYOUT": "unified"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("TARGET_IMAGE_LAYOUT_UNSUPPORTED", result.stderr)
         self.assert_unchanged()
+
+    def test_legacy_split_projects_remain_migratable(self):
+        result = self.run_helper({"MOCK_APP": "0", "MOCK_WEB": "1", "MOCK_COMPOSE_LAYOUT": "unified", "MOCK_TARGET_LAYOUT": "single"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("COMPONENT_VAULT_WEB_IMAGE=rafaelikaros/component_manager:dev", self.envfile.read_text())
 
     @unittest.skipUnless(os.name == "posix", "POSIX ownership/mode require a POSIX filesystem")
     def test_env_and_backup_keep_original_owner_group_and_mode(self):
@@ -146,7 +144,7 @@ class HelperTests(unittest.TestCase):
         copy.chmod(0o755)
         result = self.run_helper()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("preserve .env ownership and permissions", result.stderr)
+        self.assertIn("preserve .env permissions", result.stderr)
         self.assert_unchanged()
         self.assertFalse(self.log.exists())
 
@@ -165,7 +163,7 @@ class HelperTests(unittest.TestCase):
         self.assert_unchanged()
 
     def test_failed_pull_and_mismatched_pair_preserve_env(self):
-        for environment in ({"MOCK_PULL_FAIL": "1"}, {"MOCK_WEB_REVISION": "other-commit"}):
+        for environment in ({"MOCK_PULL_FAIL": "1"}, {"MOCK_TARGET_LAYOUT": "split"}):
             with self.subTest(environment=environment):
                 self.assertNotEqual(self.run_helper(environment).returncode, 0)
                 self.assert_unchanged()

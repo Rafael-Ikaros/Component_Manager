@@ -2,19 +2,19 @@
 
 ## 已发布镜像的部署
 
-群晖可[在界面直接创建 API/Web 容器](docker-manual.md)，也可使用[普通 Compose](docker-quickstart.md)。两种普通部署都无需向应用挂载 Docker socket。重建 API 前先停机备份完整数据目录，保留原 `/data` 映射、端口和生效的自定义 API 环境变量。[容器启动排障](docker-manual.md#分阶段排障) · [正式版与开发版切换](docker-channels.md)
+群晖可[在界面创建单一应用容器](docker-manual.md)，也可使用[普通 Compose](docker-quickstart.md)。该容器同时运行 API 与 Web，不向应用挂载 Docker socket。重建 `app` 前先停机备份完整数据目录，保留原 `/data` 映射、双端口和生效的自定义环境变量。[容器启动排障](docker-manual.md#分阶段排障) · [正式版与开发版切换](docker-channels.md)
 
 可选的网页一键更新使用 `docker-compose.hub-web-update.yml`。Updater 需要真实部署目录中的 `.env`、原项目路径和 Docker 管理访问。[群晖 Compose 实拍步骤与备份恢复](server-web-update.md#群晖一次性配置)
 
 ### 独立 Docker CI 与发布渠道
 
-`docker-ci.yml` 检查镜像构建和 Compose 配置。从 `0.7.9-dev.30` 起，`server-image.yml` 按固定版本发布统一镜像与默认 Web 的兼容标签，完成隔离项目验证后才推进对应渠道。旧版固定标签沿用发布时的镜像结构。Changelog 发布并行生成原生附件及 Docker 镜像，各自报告结果。Docker 失败后可用 `master` 上的独立工作流补发同一 tag，需要推进渠道时勾选 `promote_channel`。[镜像发布指南](dockerhub.md)
+`docker-ci.yml` 检查镜像构建和 Compose 配置。当前 `server-image.yml` 发布单容器应用镜像，并保留仅供旧项目迁移的 Web 兼容标签；完成隔离项目中的单容器更新验证后才推进对应渠道。旧版固定标签沿用发布时的镜像结构。Changelog 发布并行生成原生附件及 Docker 镜像，各自报告结果。Docker 失败后可用 `master` 上的独立工作流补发同一 tag，需要推进渠道时勾选 `promote_channel`。[镜像发布指南](dockerhub.md)
 
 ### 排查镜像与客户端账户接口不一致
 
-Web 版本来自浏览器加载的构建，API 版本来自管理台所连接的服务端。dev.31 起，API 读取镜像内的 `app/_container_build.json`，`/health` 与 `/admin-api/about` 使用同一个构建身份。管理台把 `v0.7.9-dev.31` 显示为 `dw31`。Docker OCI 标签和版本比较沿用正式的发布版本号。
+Web 版本来自浏览器加载的构建，API 版本来自管理台所连接的同一 `app` 容器内的服务端。dev.31 起，API 读取镜像内的 `app/_container_build.json`，`/health` 与 `/admin-api/about` 使用同一个构建身份。管理台把 `v0.7.9-dev.31` 显示为 `dw31`。Docker OCI 标签和版本比较沿用正式的发布版本号。
 
-更新后仍看到旧版本时，先比较直连 API 的 `/health` 与「关于服务端」的 API 地址和版本，再核对运行中容器的 Image ID。目标是 dev.30 或更早的版本时，重建容器应省略旧容器的 `COMPONENT_VAULT_BUILD_VERSION`、`COMPONENT_VAULT_BUILD_REVISION`，由目标镜像提供其版本值。[版本核对与排障](docker-manual.md#核对-web-和-api-版本)
+更新后仍看到旧版本时，先比较直连 API 的 `/health` 与「关于服务端」显示的 API 地址和版本，再核对运行中 `app` 容器的 Image ID。目标是 dev.30 或更早的版本时，重建容器应省略旧容器的 `COMPONENT_VAULT_BUILD_VERSION`、`COMPONENT_VAULT_BUILD_REVISION`，由目标镜像提供其版本值。[版本核对与排障](docker-manual.md#核对-web-和-api-版本)
 
 见[账户接口排障](docker-quickstart.md#7-客户端提示服务端版本过老或无法确认账户身份)。
 先核对实际 API `/health` 版本及认证 `/auth/me`，再检查端口、反向代理和账户密钥。
@@ -623,4 +623,4 @@ API 与 Web 配套更新后，在「库存 → 库存工具 → 库存资料检�
 分析不写入；应用沿用 `WEB_INVENTORY_ENABLED` 或已保存的 Web 库存操作开关。
 先同步各设备，再核对缺项或差异。可以逐条选择，也可在支持的版本中全选本次扫描的可更新资料。确认应用后再同步设备。
 任务预览只存在本次服务进程，重启后重新分析；网络失败可重试，版本冲突需重新预览。
-按[镜像部署指南](docker-quickstart.md)为目标版本选择标签和 Compose 模板，重建 API/Web 时保留原项目和数据。需要源码构建时见[资料更新教程](parameter-enrichment.md)。
+按[镜像部署指南](docker-quickstart.md)为目标版本选择标签和 Compose 模板，重建单一 `app` 容器时保留原项目和数据。需要源码构建时见[资料更新教程](parameter-enrichment.md)。

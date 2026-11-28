@@ -1,17 +1,11 @@
-# Optional override for the published Hub Compose deployment.
-# Use with: docker compose -f docker-compose.hub.yml -f docker-compose.watchtower.yml --profile web up -d
-# The base Compose file alone never starts automatic updates.
+# Optional Watchtower override for the single application container.
+# Use with: docker compose -f docker-compose.hub.yml -f docker-compose.watchtower.yml up -d
 services:
-  api:
-    labels:
-      com.centurylinklabs.watchtower.enable: "true"
-
-  admin-web:
+  app:
     labels:
       com.centurylinklabs.watchtower.enable: "true"
 
   watchtower:
-    # Maintained Watchtower fork; original containrrr/watchtower is archived.
     image: nickfedor/watchtower:latest
     environment:
       WATCHTOWER_LABEL_ENABLE: "true"

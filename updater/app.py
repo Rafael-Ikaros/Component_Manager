@@ -182,7 +182,7 @@ class Engine:
                         self.store.update(job["id"], stage=stage, message={
                             "pulling": "Pulling the selected images.",
                             "validating": "Checking API/Web release identities.",
-                            "recreating": "Recreating the existing services.",
+                            "recreating": "Recreating the application container.",
                         }.get(stage, stage))
                     elif line.startswith("Error: "):
                         last_error = line.removeprefix("Error: ")[:1500]
@@ -190,25 +190,31 @@ class Engine:
             if exit_code:
                 raise RuntimeError(last_error or f"Deployment helper exited with code {exit_code}; check the updater container logs and retry.")
             try:
-                version, revision, has_web = result.read_text(encoding="utf-8").splitlines()
-                if not version or not revision or has_web not in ("true", "false"):
+                metadata_lines = result.read_text(encoding="utf-8").splitlines()
+                if len(metadata_lines) not in (3, 4):
+                    raise ValueError
+                version, revision, has_web = metadata_lines[:3]
+                layout = metadata_lines[3] if len(metadata_lines) == 4 else "split"
+                if not version or not revision or has_web not in ("true", "false") or layout not in ("single", "split"):
                     raise ValueError
             except (OSError, ValueError) as error:
                 raise RuntimeError("Deployment helper did not return release metadata; retry with the current updater image.") from error
-            return {"version": version, "revision": revision, "web": has_web == "true"}
+            return {"version": version, "revision": revision, "web": has_web == "true", "layout": layout}
 
     def wait_for_services(self, metadata: dict) -> None:
         deadline = time.monotonic() + self.health_timeout
         last_problem = "API is not ready."
         while True:
             try:
-                with urlopen("http://api:8787/health", timeout=3) as response:
+                api_host = "app" if metadata.get("layout") == "single" else "api"
+                with urlopen(f"http://{api_host}:8787/health", timeout=3) as response:
                     health = json.load(response)
                 if (str(health.get("version", "")).removeprefix("v") != metadata["version"].removeprefix("v")
                         or health.get("revision") != metadata["revision"]):
                     raise ValueError("API has not reported the selected version and revision yet.")
                 if metadata["web"]:
-                    with urlopen("http://admin-web/", timeout=3) as response:
+                    web_host = "app" if metadata.get("layout") == "single" else "admin-web"
+                    with urlopen(f"http://{web_host}/", timeout=3) as response:
                         if response.status != 200:
                             raise ValueError("Web console is not ready.")
                 return

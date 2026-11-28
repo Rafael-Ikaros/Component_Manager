@@ -62,6 +62,7 @@ import com.componentvault.android.BuildConfig
 import com.componentvault.android.R
 import com.componentvault.android.data.GitHubReleaseUpdateChecker
 import com.componentvault.android.data.ReleaseCheckResult
+import com.componentvault.android.data.ServerAccountLogin
 import com.componentvault.android.data.UpdateChannel
 import com.componentvault.android.data.UpdatePreferences
 import com.componentvault.android.model.AppLanguage
@@ -70,7 +71,9 @@ import com.componentvault.android.model.ImportLearningSummary
 import com.componentvault.android.model.OcrEngineMode
 import com.componentvault.android.model.SyncConfiguration
 import com.componentvault.android.model.StorageLocationRecord
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -210,6 +213,31 @@ internal fun SettingsContent(
     var autoSyncEnabled by rememberSaveable(syncConfiguration.autoSyncEnabled) {
         mutableStateOf(syncConfiguration.autoSyncEnabled)
     }
+    var accountLoginMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var accountLoginBusy by remember { mutableStateOf(false) }
+    val accountLoginScope = rememberCoroutineScope()
+    val loginWithAccount: (String, String) -> Unit = { username, password ->
+        if (accountLoginBusy) Unit else if (serverUrl.isBlank()) {
+            accountLoginMessage = "请先填写服务器地址。"
+        } else {
+            accountLoginBusy = true
+            accountLoginMessage = "正在验证账户…"
+            accountLoginScope.launch {
+                try {
+                    val issuedToken = withContext(Dispatchers.IO) {
+                        ServerAccountLogin.issueDeviceToken(serverUrl, username, password)
+                    }
+                    apiToken = issuedToken
+                    onSaveSyncSettings(serverUrl, issuedToken, autoSyncEnabled, externalServerUrl)
+                    accountLoginMessage = "账户验证成功，已绑定当前 Android 设备。"
+                } catch (error: Exception) {
+                    accountLoginMessage = error.message ?: "账户登录失败。"
+                } finally {
+                    accountLoginBusy = false
+                }
+            }
+        }
+    }
     var defaultImportLocation by rememberSaveable(appPreferences.defaultImportLocation) {
         mutableStateOf(appPreferences.defaultImportLocation)
     }
@@ -318,6 +346,9 @@ internal fun SettingsContent(
                         onExternalServerUrlChange = { externalServerUrl = it },
                         apiToken = apiToken,
                         onApiTokenChange = { apiToken = it },
+                        accountLoginMessage = accountLoginMessage,
+                        accountLoginBusy = accountLoginBusy,
+                        onLoginWithAccount = loginWithAccount,
                         autoSyncEnabled = autoSyncEnabled,
                         onAutoSyncChange = { autoSyncEnabled = it },
                         defaultImportLocation = defaultImportLocation,
@@ -820,6 +851,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
     onExternalServerUrlChange: (String) -> Unit,
     apiToken: String,
     onApiTokenChange: (String) -> Unit,
+    accountLoginMessage: String?,
+    accountLoginBusy: Boolean,
+    onLoginWithAccount: (String, String) -> Unit,
     autoSyncEnabled: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
     defaultImportLocation: String,
@@ -884,56 +918,45 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                 }
             }
             item {
-                val context = LocalContext.current
-                var tokenCopied by remember(apiToken) { mutableStateOf(false) }
+                var accountUsername by rememberSaveable { mutableStateOf("") }
+                var accountPassword by rememberSaveable { mutableStateOf("") }
+                var showPassword by rememberSaveable { mutableStateOf(false) }
                 SectionPane(
-                    title = strings.settings.authTitle,
-                    supporting = strings.settings.authSubtitle,
+                    title = "账户密码登录",
+                    supporting = "使用服务器管理员或普通用户账户登录。服务器会签发可独立撤销的当前设备凭据。",
                 ) {
                     OutlinedTextField(
-                        value = apiToken,
-                        onValueChange = {
-                            tokenCopied = false
-                            onApiTokenChange(it)
-                        },
+                        value = accountUsername,
+                        onValueChange = { accountUsername = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text(strings.common.fieldApiToken) },
-                        supportingText = { Text(stringResource(R.string.settings_api_token_help)) },
+                        label = { Text("用户名") },
                         singleLine = true,
-                        visualTransformation = if (showToken) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
+                        enabled = !accountLoginBusy,
+                    )
+                    OutlinedTextField(
+                        value = accountPassword,
+                        onValueChange = { accountPassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("密码") },
+                        singleLine = true,
+                        enabled = !accountLoginBusy,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onToggleToken) {
-                            Text(
-                                if (showToken) {
-                                    strings.common.actionHideToken
-                                } else {
-                                    strings.common.actionShowToken
-                                },
-                            )
+                        TextButton(onClick = { showPassword = !showPassword }) {
+                            Text(if (showPassword) "隐藏密码" else "显示密码")
                         }
-                        TextButton(
-                            enabled = apiToken.isNotBlank(),
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("API token", apiToken))
-                                tokenCopied = true
-                            },
-                        ) {
-                            Text(stringResource(R.string.settings_api_token_copy))
-                        }
+                        Button(
+                            enabled = !accountLoginBusy && serverUrl.isNotBlank() && accountUsername.isNotBlank() && accountPassword.isNotBlank(),
+                            onClick = { onLoginWithAccount(accountUsername, accountPassword); accountPassword = "" },
+                        ) { Text(if (accountLoginBusy) "正在登录…" else "登录并绑定设备") }
                     }
-                    if (tokenCopied) {
-                        Text(
-                            text = stringResource(R.string.settings_api_token_copied),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    accountLoginMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    Text(
+                        text = if (apiToken.isNotBlank()) "当前设备已配置账户凭据。可在 Web 账户管理中查看或撤销设备令牌。" else "尚未登录。登录后才能执行同步、PACK 备份和恢复。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             item {

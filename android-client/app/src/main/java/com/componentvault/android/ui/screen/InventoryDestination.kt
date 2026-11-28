@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -15,6 +16,7 @@ internal enum class InventoryDestination(
 ) {
     Overview(R.string.destination_overview, Icons.Outlined.Home),
     Inventory(R.string.destination_inventory, Icons.Outlined.Inventory2),
+    TypedInventory(R.string.destination_inventory, Icons.Outlined.Category),
     Movements(R.string.destination_movements, Icons.Outlined.SwapHoriz),
     Settings(R.string.destination_settings, Icons.Outlined.Settings),
 }

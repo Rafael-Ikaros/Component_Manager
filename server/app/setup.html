@@ -15,14 +15,14 @@
   <header><div class="header-row"><div class="brand">COMPONENT VAULT / 服务端</div><div class="language-picker"><label for="language">语言</label><select id="language"><option value="system">跟随系统</option><option value="zh-CN">简体中文</option><option value="en">English</option></select></div></div><h1 id="heading">连接与配置</h1><p id="intro">设置管理员访问凭据，管理服务端配置。</p></header>
   <div id="message" class="notice" role="status" aria-live="polite">正在检查服务端状态…</div>
   <section id="loginCard" class="card" hidden>
-    <h2>管理员登录</h2><p id="loginHelp">使用当前的管理员 API Token。普通用户可在 Web 管理台使用各自的账户密钥登录。</p>
-    <form id="loginForm"><div class="field"><label for="loginToken">管理员 API Token</label><input id="loginToken" type="password" autocomplete="current-password" aria-describedby="loginHelp" required></div>
-      <div class="row"><button class="primary" type="submit">登录</button><button type="button" data-toggle="loginToken">显示令牌</button></div>
+    <h2>管理员登录</h2><p id="loginHelp">使用服务端配置的管理员用户名和密码登录。API Token 仅用于设备及自动化兼容。</p>
+    <form id="loginForm"><div class="field"><label for="loginUsername">管理员用户名</label><input id="loginUsername" autocomplete="username" required></div>
+      <div class="field"><label for="loginPassword">管理员密码</label><input id="loginPassword" type="password" autocomplete="current-password" required></div>
+      <div class="row"><button class="primary" type="submit">登录</button></div>
     </form>
-    <details class="field"><summary>在哪里查找管理员令牌？</summary><p class="hint">通过此页面保存的令牌位于服务端数据目录的配置文件中。容器默认路径为 /data/config.json，字段名为 API_TOKEN。</p><p class="hint">如果部署时显式设置了非空的 API_TOKEN 环境变量，请使用该值。可以在部署配置或 API 容器的环境变量中查看。其他用户请联系管理员。</p></details>
   </section>
   <form id="configuration" hidden>
-    <section class="card"><h2>管理员凭据</h2><p id="tokenHelp">生成令牌，或填写至少 16 个可见 ASCII 字符。请把令牌保存到密码管理器，以便登录服务端配置和 Web 管理台。</p>
+    <section class="card"><h2>管理员账户</h2><p>首次设置时请创建真正的管理员用户名和密码。管理员 API Token 作为设备、自动化及旧版本客户端凭据保留。</p><div class="field"><label for="adminUsername">管理员用户名</label><input id="adminUsername" autocomplete="username" minlength="3" maxlength="120" required></div><div class="field"><label for="adminPassword">管理员密码</label><input id="adminPassword" type="password" autocomplete="new-password" minlength="10" maxlength="256"><p class="hint" id="adminPasswordHelp">首次设置必填，至少 10 个字符。已设置时留空表示保持原密码。</p></div><h2>设备与兼容凭据</h2><p id="tokenHelp">生成令牌，或填写至少 16 个可见 ASCII 字符。</p>
       <div class="field"><label for="apiToken">管理员 API Token</label><input id="apiToken" type="password" autocomplete="new-password" aria-describedby="tokenHelp tokenLock"><p id="tokenLock" class="hint" hidden>此项为只读。要更改令牌，请更新 API_TOKEN 环境变量并重新创建容器。</p></div>
       <div class="row token-actions"><button type="button" id="generate">生成令牌</button><button type="button" data-toggle="apiToken">显示令牌</button><button type="button" id="copyToken" disabled>复制令牌</button></div>
     </section>
@@ -33,7 +33,7 @@
     </details>
     <div class="row"><button id="save" class="primary" type="submit">保存配置</button><button id="logout" type="button" hidden>退出配置</button></div>
   </form>
-  <section id="adminLinkCard" class="card" tabindex="-1" hidden><h2>进入 Web 管理台</h2><p>打开后可使用管理员 API Token 登录。请先保存一份令牌。</p><div class="row"><a id="adminLink" class="primary" href="#">进入管理台</a></div></section>
+  <section id="adminLinkCard" class="card" tabindex="-1" hidden><h2>进入 Web 管理台</h2><p>打开后可使用管理员用户名和密码登录。设备 API Token 独立管理。</p><div class="row"><a id="adminLink" class="primary" href="#">进入管理台</a></div></section>
   <section id="filesCard" class="card" hidden><h2>配置文件与运行日志</h2><p>使用宿主机目录映射时，可在映射目录中找到这些文件。使用 Docker 命名卷时，文件由 Docker 管理。</p><dl><dt>配置文件</dt><dd><code id="configPath"></code></dd><dt>运行日志</dt><dd><code id="logPath"></code></dd></dl><p id="overrides" class="hint"></p><button id="loadLogs" type="button">查看最近日志</button><pre id="logs" tabindex="0" hidden></pre></section>
   <footer>Component Vault · Rafael-Ikaros · <a href="https://github.com/Rafael-Ikaros/Component_Manager" target="_blank" rel="noopener noreferrer">项目与部署教程</a></footer>
 </main>
@@ -45,17 +45,17 @@
     '语言':'Language', '跟随系统':'Follow system', '简体中文':'简体中文',
     '连接与配置':'Connection and settings',
     '设置管理员访问凭据，管理服务端配置。':'Set administrator credentials and manage server settings.',
-    '生成或填写管理员 API Token。通过此页保存的令牌写入服务端数据目录，容器默认路径为 /data/config.json。API_TOKEN 环境变量仅用于高级部署。':'Generate or enter the administrator API Token. This page saves it in the server data directory, at /data/config.json by default in Docker. The API_TOKEN environment variable is an optional override for advanced deployments.',
+    '生成或填写管理员 API Token。通过此页保存的令牌写入服务端数据目录，容器默认路径为 /data/config.json。API_TOKEN 环境变量仅用于高级部署。':'Create administrator username and password, then generate an API Token for legacy devices and automation. The API Token is saved in the server data directory and is not used for Web password login.',
     '管理管理员凭据、Web 管理台访问和运行日志。':'Manage administrator credentials, Web console access, and operational logs.',
     '正在检查服务端状态…':'Checking server status…',
     '管理员登录':'Administrator sign-in',
-    '使用当前的管理员 API Token。普通用户可在 Web 管理台使用各自的账户密钥登录。':'Use the current administrator API Token. Regular users sign in to the Web console with their own account keys.',
-    '管理员 API Token':'Administrator API Token', '登录':'Sign in', '显示令牌':'Show token', '隐藏令牌':'Hide token',
+    '使用服务端配置的管理员用户名和密码登录。API Token 仅用于设备及自动化兼容。':'Sign in with the administrator username and password. API tokens are reserved for device and automation compatibility.',
+    '管理员 API Token':'Administrator API Token', '管理员用户名':'Administrator username', '管理员密码':'Administrator password', '登录':'Sign in', '显示令牌':'Show token', '隐藏令牌':'Hide token',
     '在哪里查找管理员令牌？':'Where can I find the administrator token?',
     '通过此页面保存的令牌位于服务端数据目录的配置文件中。容器默认路径为 /data/config.json，字段名为 API_TOKEN。':'Find a token saved through this page in the server configuration file. In Docker, the default path is /data/config.json and the field is API_TOKEN.',
     '如果部署时显式设置了非空的 API_TOKEN 环境变量，请使用该值。可以在部署配置或 API 容器的环境变量中查看。其他用户请联系管理员。':'If your deployment sets a non-empty API_TOKEN environment variable, use its value. Check your deployment configuration or the API container’s environment. Other users can contact the administrator.',
     '管理员凭据':'Administrator credentials',
-    '生成令牌，或填写至少 16 个可见 ASCII 字符。请把令牌保存到密码管理器，以便登录服务端配置和 Web 管理台。':'Generate a token or enter at least 16 visible ASCII characters. Store the token in your password manager for server settings and Web console sign-in.',
+    '生成令牌，或填写至少 16 个可见 ASCII 字符。请把令牌保存到密码管理器，以便登录服务端配置和 Web 管理台。':'Generate a token or enter at least 16 visible ASCII characters. Keep it for legacy clients and automation; use administrator username and password for browser login.',
     '可显示或复制当前令牌。更换令牌时，可生成新令牌，或填写至少 16 个可见 ASCII 字符。':'You can show or copy the current token. To replace it, generate a new token or enter at least 16 visible ASCII characters.',
     '可显示或复制当前令牌。':'You can show or copy the current token.',
     '此项为只读。要更改令牌，请更新 API_TOKEN 环境变量并重新创建容器。':'Read-only. To change the token, update the API_TOKEN environment variable and recreate the container.',
@@ -72,7 +72,7 @@
     '此项为只读，由 WEB_INVENTORY_ENABLED 环境变量控制。':'Read-only. Controlled by the WEB_INVENTORY_ENABLED environment variable.',
     '保存配置':'Save settings', '保存并完成设置':'Save and finish setup', '退出配置':'Sign out',
     '进入 Web 管理台':'Open Web admin console',
-    '打开后可使用管理员 API Token 登录。请先保存一份令牌。':'Save a copy of the administrator API Token, then use it to sign in to the console.',
+    '打开后可使用管理员用户名和密码登录。设备 API Token 独立管理。':'Sign in to the Web console with the administrator username and password. The API Token is reserved for device and automation compatibility.',
     '进入管理台':'Open console', '配置文件与运行日志':'Configuration file and logs',
     '使用宿主机目录映射时，可在映射目录中找到这些文件。使用 Docker 命名卷时，文件由 Docker 管理。':'With a bind mount, find these files in the mapped host directory. With a named volume, Docker manages the files.',
     '配置文件':'Configuration file', '运行日志':'Operational log',
@@ -83,8 +83,8 @@
     '服务端已配置。请登录以管理配置或查看日志。':'The server is configured. Sign in to manage settings or view logs.',
     '首次设置尚未完成。':'Initial setup is pending.',
     '暂时无法读取服务端状态，请刷新页面重试。':'Cannot read server status right now. Refresh the page and try again.',
-    '已登录。令牌默认隐藏，可按需显示或复制。':'Signed in. The token is hidden by default; you can show or copy it.',
-    '登录失败，请检查令牌。':'Sign-in failed. Check the token.',
+    '已登录。令牌默认隐藏，可按需显示或复制。':'Signed in to server settings. The API Token is hidden by default; use it only for compatible devices and automation.',
+    '登录失败，请检查令牌。':'Sign-in failed. Check the administrator username and password.',
     '请求未成功，请检查配置。HTTP ':'Request failed. Check your settings. HTTP ',
     '当前浏览器无法生成随机令牌，请手动填写至少 16 个字符。':'This browser cannot generate a random token. Enter at least 16 characters manually.',
     '已生成令牌，保存配置后才会生效。':'Token generated. It takes effect after you save the settings.',
@@ -92,10 +92,10 @@
     '浏览器未允许复制，请显示令牌后手动选择复制。':'The browser did not allow copying. Show the token and copy it manually.',
     '新的 API Token 至少需要 16 个字符。':'The new API Token must have at least 16 characters.',
     '正在保存配置…':'Saving settings…',
-    '配置已保存。请先复制并保存 API Token，再点击“进入管理台”；管理台会要求重新登录。':'Settings saved. Copy and store the API Token before opening the console; you will need to sign in again.',
+    '配置已保存。现在可使用管理员用户名和密码进入管理台。':'Settings saved. Sign in to the Web console with the administrator username and password.',
     '配置已保存。可进入 Web 管理台。':'Settings saved. You can open the Web admin console.',
     '配置已保存。未设置 Web 管理台地址，可继续使用此页面修改服务端配置。':'Settings saved. No Web admin console URL is set. You can continue editing server settings here.',
-    '保存失败。若连接中断，请刷新后使用刚填写的令牌登录，确认是否已保存。':'Could not save settings. If the connection was interrupted, refresh and sign in with the token you entered to check whether the settings were saved.',
+    '保存失败。若连接中断，请刷新页面并使用管理员用户名和密码重新登录，检查配置是否已保存。':'Could not save settings. If the connection was interrupted, refresh and sign in with the administrator username and password to verify the saved configuration.',
     '读取日志失败。':'Could not load logs.',
     '已退出配置。':'Signed out of settings.', '暂无运行日志。':'No operational logs yet.',
     '错误详情：':'Details: '
@@ -127,7 +127,7 @@
     el('intro').textContent = translate(configured ? '管理管理员凭据、Web 管理台访问和运行日志。' : firstSetup
       ? '生成或填写管理员 API Token。通过此页保存的令牌写入服务端数据目录，容器默认路径为 /data/config.json。API_TOKEN 环境变量仅用于高级部署。'
       : '设置管理员访问凭据，管理服务端配置。');
-    const tokenHelp = !configured ? '生成令牌，或填写至少 16 个可见 ASCII 字符。请把令牌保存到密码管理器，以便登录服务端配置和 Web 管理台。'
+    const tokenHelp = !configured ? '生成管理员 API Token，供旧版客户端和自动化使用。浏览器和新版 Android 使用用户名与密码登录。'
       : el('apiToken').readOnly ? '可显示或复制当前令牌。' : '可显示或复制当前令牌。更换令牌时，可生成新令牌，或填写至少 16 个可见 ASCII 字符。';
     el('tokenHelp').textContent = translate(tokenHelp);
     el('webHeading').textContent = translate(configured ? 'Web 管理台' : 'Web 管理台（可选）');
@@ -141,10 +141,11 @@
   window.addEventListener('languagechange', () => { if (languageChoice === 'system') applyLanguage(); });
   // Resolve relative to the page so a reverse-proxy path prefix also works.
   const base = location.pathname.replace(/\/$/, '').replace(/\/setup$/, '');
-  let token = '', configured = false, locked = [];
+  let token = '', configured = false, locked = [], sessionCsrf = ''; 
   applyLanguage();
   async function request(path, options = {}) {
-    const response = await fetch(base + path, {...options, headers: {...(token ? {Authorization:'Bearer ' + token} : {}), ...(options.body ? {'Content-Type':'application/json'} : {})}, signal: AbortSignal.timeout(15000)});
+    const method = (options.method || 'GET').toUpperCase();
+    const response = await fetch(base + path, {...options, credentials:'include', headers: {...(token ? {Authorization:'Bearer ' + token} : {}), ...(sessionCsrf && !['GET','HEAD','OPTIONS'].includes(method) ? {'X-CSRF-Token':sessionCsrf} : {}), ...(options.body ? {'Content-Type':'application/json'} : {})}, signal: AbortSignal.timeout(15000)});
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : translate('请求未成功，请检查配置。HTTP ') + response.status);
     return body;
@@ -154,6 +155,10 @@
     el('filesCard').hidden = !configured; el('logout').hidden = !configured;
     locked = data.environment_overrides || [];
     el('apiToken').value = configured ? token : el('apiToken').value;
+    el('adminUsername').value = data.admin_username || el('adminUsername').value || 'admin';
+    el('adminPassword').value = '';
+    el('adminPassword').required = !data.admin_password_configured;
+    el('adminPasswordHelp').textContent = data.admin_password_configured ? '已设置管理员密码。留空表示保持不变，填写新密码将立即更新。' : '首次设置必填，至少 10 个字符。';
     el('apiToken').type = 'password';
     el('apiToken').readOnly = locked.includes('API_TOKEN');
     el('generate').disabled = locked.includes('API_TOKEN');
@@ -183,9 +188,13 @@
     } catch { message('暂时无法读取服务端状态，请刷新页面重试。', true); }
   }
   el('loginForm').onsubmit = async event => { event.preventDefault(); const button = event.submitter; button.disabled = true;
-    token = el('loginToken').value.trim();
-    try { renderConfig(await request('/setup/config')); el('loginToken').value = ''; message('已登录。令牌默认隐藏，可按需显示或复制。'); }
-    catch (error) { token = ''; message('登录失败，请检查令牌。', true, error.message); } finally { button.disabled = false; }
+    try {
+      const session = await request('/auth/session', {method:'POST', body:JSON.stringify({username:el('loginUsername').value.trim(), password:el('loginPassword').value})});
+      sessionCsrf = session.csrf_token || '';
+      renderConfig(await request('/setup/config'));
+      el('loginPassword').value = '';
+      message('已通过管理员账户登录。');
+    } catch (error) { sessionCsrf = ''; message('登录失败，请检查管理员用户名和密码。', true, error.message); } finally { button.disabled = false; }
   };
   el('generate').onclick = () => {
     if (!globalThis.crypto?.getRandomValues) { message('当前浏览器无法生成随机令牌，请手动填写至少 16 个字符。', true); return; }
@@ -222,12 +231,16 @@
     message('正在保存配置…');
     try {
       const firstSetup = !configured;
-      const data = await request('/setup/config', {method:'POST', body:JSON.stringify({api_token: configured && newToken === token ? '' : newToken, admin_web_origins:el('origins').value.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean), admin_web_url:el('adminWebUrl').value.trim(), web_inventory_enabled:el('webWrites').checked})});
+      const adminPasswordChanged = !!el('adminPassword').value;
+      const adminUsername = el('adminUsername').value.trim();
+      const adminPassword = el('adminPassword').value;
+      const data = await request('/setup/config', {method:'POST', body:JSON.stringify({api_token: configured && newToken === token ? '' : newToken, admin_username:adminUsername, admin_password:adminPassword, admin_web_origins:el('origins').value.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean), admin_web_url:el('adminWebUrl').value.trim(), web_inventory_enabled:el('webWrites').checked})});
       token = newToken || token; configured = true; renderConfig(data);
+      if (adminPasswordChanged) { const refreshed = await request('/auth/session', {method:'POST', body:JSON.stringify({username:adminUsername, password:adminPassword})}); sessionCsrf = refreshed.csrf_token || ''; }
       if (firstSetup && data.admin_web_url) {
         el('adminLink').href = data.admin_web_url;
         el('adminLinkCard').hidden = false;
-        message('配置已保存。请先复制并保存 API Token，再点击“进入管理台”；管理台会要求重新登录。');
+        message('配置已保存。现在可使用管理员用户名和密码进入管理台。');
         el('adminLinkCard').focus();
       } else {
         el('adminLinkCard').hidden = !data.admin_web_url;
@@ -235,10 +248,10 @@
         message(data.admin_web_url ? '配置已保存。可进入 Web 管理台。' : '配置已保存。未设置 Web 管理台地址，可继续使用此页面修改服务端配置。');
       }
     } catch (error) {
-      message('保存失败。若连接中断，请刷新后使用刚填写的令牌登录，确认是否已保存。', true, error.message);
+      message('保存失败。若连接中断，请刷新页面并使用管理员用户名和密码重新登录，检查配置是否已保存。', true, error.message);
     } finally { el('save').disabled = false; }
   };
-  el('logout').onclick = () => { token = ''; el('apiToken').value = ''; emptyLogs = false; el('logs').textContent = ''; el('logs').hidden = true; el('configuration').hidden = true; el('filesCard').hidden = true; el('adminLinkCard').hidden = true; el('loginCard').hidden = false; el('loginToken').type = 'password'; applyLanguage(); el('loginToken').focus(); message('已退出配置。'); };
+  el('logout').onclick = async () => { try { await request('/auth/session', {method:'DELETE'}); } catch {} sessionCsrf = ''; token = ''; el('apiToken').value = ''; emptyLogs = false; el('logs').textContent = ''; el('logs').hidden = true; el('configuration').hidden = true; el('filesCard').hidden = true; el('adminLinkCard').hidden = true; el('loginCard').hidden = false; applyLanguage(); el('loginUsername').focus(); message('已退出配置。'); };
   el('loadLogs').onclick = async () => {
     el('loadLogs').disabled = true;
     try { const data = await request('/setup/logs'); emptyLogs = !data.lines?.length; el('logs').hidden = false; el('logs').textContent = emptyLogs ? translate('暂无运行日志。') : data.lines.join('\n'); }

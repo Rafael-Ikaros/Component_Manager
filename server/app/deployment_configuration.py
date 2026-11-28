@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .application_logging import log_event, recent_log_lines
 from .auth import _extract_token
 from .web_sessions import COOKIE_NAME, authenticate_session, csrf_for_token
+from .accounts import hash_password, revoke_admin_password_sessions_and_devices
 from .config import (
     PERSISTED_ENVIRONMENT_FIELDS,
     config_path,
@@ -39,6 +40,18 @@ class DeploymentConfigurationUpdate(BaseModel):
     admin_web_origins: list[str] = Field(default_factory=list, max_length=64)
     admin_web_url: str = Field(default="", max_length=2048)
     web_inventory_enabled: bool = False
+    admin_username: str | None = Field(default=None, min_length=3, max_length=120)
+    admin_password: str = Field(default="", max_length=256)
+
+    @field_validator("admin_username")
+    @classmethod
+    def validate_admin_username(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if not value.replace("_", "").replace("-", "").replace(".", "").isalnum():
+            raise ValueError("Administrator username may contain letters, numbers, dots, underscores and hyphens.")
+        return value
 
     @field_validator("admin_web_url")
     @classmethod
@@ -166,6 +179,8 @@ def setup_config(
         "admin_web_origins": list(settings.admin_web_origins),
         "admin_web_url": settings.admin_web_url,
         "web_inventory_enabled": settings.web_inventory_enabled,
+        "admin_username": settings.admin_username,
+        "admin_password_configured": bool(settings.admin_password_hash),
     }
 
 
@@ -197,6 +212,10 @@ def update_setup_config(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="The first API token must contain at least 16 characters.",
             )
+        if not current.admin_password_hash and len(update.admin_password) < 10:
+            raise HTTPException(status_code=422, detail="首次设置必须配置至少 10 个字符的管理员密码。")
+        if update.admin_password and len(update.admin_password) < 10:
+            raise HTTPException(status_code=422, detail="管理员密码至少需要 10 个字符。")
         if (
             requested_token
             and requested_token != current.api_token
@@ -207,20 +226,30 @@ def update_setup_config(
                 detail="A replacement API token must contain at least 16 characters.",
             )
         saved = read_persisted_configuration()
+        next_password_salt = current.admin_password_salt
+        next_password_hash = current.admin_password_hash
+        if update.admin_password:
+            try:
+                next_password_salt, next_password_hash = hash_password(update.admin_password)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
         candidate = {
             "api_token": requested_token or current.api_token,
             "admin_web_origins": update.admin_web_origins,
-            "admin_web_url": (
-                update.admin_web_url if "admin_web_url" in update.model_fields_set
-                else current.admin_web_url
-            ),
+            "admin_web_url": (update.admin_web_url if "admin_web_url" in update.model_fields_set else current.admin_web_url),
             "web_inventory_enabled": update.web_inventory_enabled,
+            "admin_username": update.admin_username or current.admin_username,
+            "admin_password_salt": next_password_salt,
+            "admin_password_hash": next_password_hash,
         }
         effective = {
             "api_token": current.api_token,
             "admin_web_origins": list(current.admin_web_origins),
             "admin_web_url": current.admin_web_url,
             "web_inventory_enabled": current.web_inventory_enabled,
+            "admin_username": current.admin_username,
+            "admin_password_salt": current.admin_password_salt,
+            "admin_password_hash": current.admin_password_hash,
         }
         for field, env_name in PERSISTED_ENVIRONMENT_FIELDS.items():
             if os.getenv(env_name, "").strip() and candidate[field] != effective[field]:
@@ -231,9 +260,16 @@ def update_setup_config(
         for field in PERSISTED_ENVIRONMENT_FIELDS:
             if os.getenv(PERSISTED_ENVIRONMENT_FIELDS[field], "").strip():
                 candidate[field] = saved.get(field, effective[field])
+        admin_credentials_changed = (
+            candidate["admin_username"] != effective["admin_username"]
+            or candidate["admin_password_salt"] != effective["admin_password_salt"]
+            or candidate["admin_password_hash"] != effective["admin_password_hash"]
+        )
         _write_configuration(candidate)
         get_settings.cache_clear()
         settings = get_settings()
+        if admin_credentials_changed:
+            revoke_admin_password_sessions_and_devices(settings)
         log_event("configuration_saved", environment_overrides=list(environment_overrides()))
     return {
         "configured": True,
@@ -243,6 +279,8 @@ def update_setup_config(
         "admin_web_origins": list(settings.admin_web_origins),
         "admin_web_url": settings.admin_web_url,
         "web_inventory_enabled": settings.web_inventory_enabled,
+        "admin_username": settings.admin_username,
+        "admin_password_configured": bool(settings.admin_password_hash),
     }
 
 

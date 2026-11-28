@@ -19,6 +19,9 @@ PERSISTED_ENVIRONMENT_FIELDS = {
     "admin_web_origins": "ADMIN_WEB_ORIGINS",
     "admin_web_url": "ADMIN_WEB_URL",
     "web_inventory_enabled": "WEB_INVENTORY_ENABLED",
+    "admin_username": "ADMIN_USERNAME",
+    "admin_password_salt": "ADMIN_PASSWORD_SALT",
+    "admin_password_hash": "ADMIN_PASSWORD_HASH",
 }
 
 
@@ -71,6 +74,9 @@ class Settings:
     mqtt_password: str = ""
     mqtt_topic_prefix: str = "component-vault"
     mqtt_client_id: str = "component-vault-server"
+    admin_username: str = "admin"
+    admin_password_salt: str = ""
+    admin_password_hash: str = ""
 
 
 def database_path() -> Path:
@@ -108,7 +114,10 @@ def read_persisted_configuration() -> dict[str, object]:
         ) from error
     if not isinstance(raw, dict):
         raise ConfigurationError(f"Deployment configuration at {path} must be a JSON object.")
-    unexpected = set(raw) - set(PERSISTED_ENVIRONMENT_FIELDS.values())
+    # Older releases stored optional partner-catalog credentials. They are now
+    # intentionally ignored and are removed the next time deployment settings save.
+    legacy_removed_fields = {"LCSC_API_KEY", "LCSC_API_SECRET"}
+    unexpected = set(raw) - set(PERSISTED_ENVIRONMENT_FIELDS.values()) - legacy_removed_fields
     if unexpected:
         raise ConfigurationError(
             f"Deployment configuration at {path} contains unsupported fields: "
@@ -118,6 +127,9 @@ def read_persisted_configuration() -> dict[str, object]:
     origins = raw.get("ADMIN_WEB_ORIGINS", list(DEFAULT_ADMIN_WEB_ORIGINS))
     admin_web_url = raw.get("ADMIN_WEB_URL", "")
     enabled = raw.get("WEB_INVENTORY_ENABLED", False)
+    admin_username = raw.get("ADMIN_USERNAME", "admin")
+    admin_password_salt = raw.get("ADMIN_PASSWORD_SALT", "")
+    admin_password_hash = raw.get("ADMIN_PASSWORD_HASH", "")
     if not isinstance(token, str):
         raise ConfigurationError("Saved api_token must be a string.")
     if not isinstance(origins, list) or not all(
@@ -128,6 +140,8 @@ def read_persisted_configuration() -> dict[str, object]:
         raise ConfigurationError("Saved web_inventory_enabled must be a boolean.")
     if not isinstance(admin_web_url, str):
         raise ConfigurationError("Saved admin_web_url must be a string.")
+    if not all(isinstance(value, str) for value in (admin_username, admin_password_salt, admin_password_hash)):
+        raise ConfigurationError("Saved administrator credentials must be strings.")
     try:
         admin_web_url = normalize_admin_web_url(admin_web_url)
     except ValueError as error:
@@ -137,6 +151,9 @@ def read_persisted_configuration() -> dict[str, object]:
         "admin_web_origins": origins,
         "admin_web_url": admin_web_url,
         "web_inventory_enabled": enabled,
+        "admin_username": admin_username,
+        "admin_password_salt": admin_password_salt,
+        "admin_password_hash": admin_password_hash,
     }
 
 
@@ -295,5 +312,9 @@ def get_settings() -> Settings:
         import_rules_remote_url=os.getenv("IMPORT_RULES_REMOTE_URL", "").strip(),
         import_rules_refresh_hours=int(os.getenv("IMPORT_RULES_REFRESH_HOURS", "24")),
         enable_web_fallback_resolvers=_bool_env("ENABLE_WEB_FALLBACK_RESOLVERS"),
-        web_inventory_enabled=web_enabled, **mqtt_settings,
+        web_inventory_enabled=web_enabled,
+        admin_username=os.getenv("ADMIN_USERNAME", "").strip() or str(persisted.get("admin_username", "admin")),
+        admin_password_salt=os.getenv("ADMIN_PASSWORD_SALT", "").strip() or str(persisted.get("admin_password_salt", "")),
+        admin_password_hash=os.getenv("ADMIN_PASSWORD_HASH", "").strip() or str(persisted.get("admin_password_hash", "")),
+        **mqtt_settings,
     )

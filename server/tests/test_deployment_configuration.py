@@ -37,6 +37,8 @@ def deployment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _payload(token: str = TOKEN, origin: str = "http://nas.local:8081") -> dict:
     return {
         "api_token": token,
+        "admin_username": "vaultadmin",
+        "admin_password": "correct-horse-battery-staple",
         "admin_web_origins": [origin],
         "web_inventory_enabled": True,
     }
@@ -58,8 +60,58 @@ def test_first_setup_and_restart(deployment: Path) -> None:
     saved = json.loads((deployment / "config.json").read_text(encoding="utf-8"))
     assert saved["API_TOKEN"] == TOKEN
     assert set(saved) == {
-        "API_TOKEN", "ADMIN_WEB_ORIGINS", "ADMIN_WEB_URL", "WEB_INVENTORY_ENABLED"
+        "API_TOKEN", "ADMIN_USERNAME", "ADMIN_PASSWORD_SALT", "ADMIN_PASSWORD_HASH",
+        "ADMIN_WEB_ORIGINS", "ADMIN_WEB_URL", "WEB_INVENTORY_ENABLED",
     }
+
+
+def test_setup_page_and_settings_no_longer_expose_partner_category_credentials(deployment: Path) -> None:
+    with TestClient(create_app()) as client:
+        page = client.get("/setup")
+        assert page.status_code == 200
+        html = page.text
+        assert "LCSC_API_KEY" not in html
+        assert "LCSC_API_SECRET" not in html
+        assert "API Secret" not in html
+
+        configured = client.post("/setup/config", json=_payload())
+        assert configured.status_code == 200, configured.text
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        current = client.get("/setup/config", headers=headers)
+        assert current.status_code == 200, current.text
+        assert not any("lcsc" in key.lower() for key in current.json())
+        rejected = client.post("/setup/config", headers=headers, json={**_payload(), "lcsc_api_key": "removed"})
+        assert rejected.status_code == 422
+
+
+def test_legacy_partner_credentials_are_ignored_and_removed_on_save(deployment: Path) -> None:
+    config = deployment / "config.json"
+    config.write_text(json.dumps({
+        "API_TOKEN": TOKEN,
+        "ADMIN_USERNAME": "vaultadmin",
+        "ADMIN_PASSWORD_SALT": "old-salt",
+        "ADMIN_PASSWORD_HASH": "old-hash",
+        "ADMIN_WEB_ORIGINS": ["http://nas.local:8081"],
+        "ADMIN_WEB_URL": "http://nas.local:8081",
+        "WEB_INVENTORY_ENABLED": True,
+        "LCSC_API_KEY": "legacy-partner-key",
+        "LCSC_API_SECRET": "legacy-partner-secret",
+    }), encoding="utf-8")
+    get_settings.cache_clear()
+    assert get_settings().api_token == TOKEN
+    from app.config import read_persisted_configuration
+    assert "lcsc_api_key" not in read_persisted_configuration()
+    with TestClient(create_app()) as client:
+        saved = client.post("/setup/config", headers={"Authorization": f"Bearer {TOKEN}"}, json={
+            "api_token": "", "admin_username": "vaultadmin", "admin_password": "",
+            "admin_web_origins": ["http://nas.local:8081"],
+            "admin_web_url": "http://nas.local:8081", "web_inventory_enabled": True,
+        })
+        assert saved.status_code == 200, saved.text
+    persisted = json.loads(config.read_text(encoding="utf-8"))
+    assert "LCSC_API_KEY" not in persisted
+    assert "LCSC_API_SECRET" not in persisted
+    get_settings.cache_clear()
 
 
 def test_concurrent_first_setup_has_one_winner(

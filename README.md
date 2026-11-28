@@ -45,8 +45,8 @@ Android 将数据保存在本机 SQLite，**不用部署服务器，也可以完
 | 扫描与整理 | 查找与使用 |
 | --- | --- |
 | **嘉立创扫码入库**：扫描包装、输入 C 料号或关键词查询；支持连续采集和订单 Excel 批量入库。 | **型号与参数检索**：组合搜索品牌、型号片段、阻值、容量、封装等信息。 |
-| **多库位库存**：一个元件可存放在多个库位，支持入库、出库、部分及批量转移。 | **项目用料**：导入 BOM、加载预设或手动选料，匹配库存、查看缺料，确认后一次出库。 |
-| **标签与备份**：在 Android 编辑器中选择或保存纸张尺寸，调整文字、字体、字号与位置，导出或通过蓝牙打印。支持汉印 M1、HM-A300E、德佟 P1，开发版另支持 SUPVAN T50 Pro。可通过 Excel 备份和恢复库存。 | **跨设备同步**：同账户同步库存、BOM 预设和原图；Web 可管理账户、设备与同步情况。 |
+| **多库位与分类树**：一个元件可存放在多个库位，支持入库、出库、部分及批量转移；按立创导向分类和封装自动分组，支持自定义分类与人工修正。 | **项目用料**：Android 保留原有 BOM 流程；Web 支持导入、匹配、缺料预览、保存预设和确认出库。 |
+| **三类库存**：电子元器件、3D 打印耗材（品牌、材料、颜色、克数）和零散物品（自定义区域树），均支持库存流水和跨设备同步。 | **标签与备份**：Android 保留 Excel 备份和旧 Excel 导入，新增账户级 PACK 备份、合并导入和完整恢复；Web 同样支持 PACK。 |
 
 ### 扫描入库，保留你熟悉的型号
 
@@ -57,7 +57,7 @@ Android 可在「添加元件」拍摄或选择料盘标签照片。应用在本
 名称保留品牌和型号，阻值、容量、电感量、精度、耐压等放在独立参数信息中，并参与搜索。
 参考价格会注明币种、采购数量档和查询时间，不代表实际购入成本。
 
-Web 管理台在手机上使用底部导航。库存列表优先显示名称、料号、库位和数量，点整行查看详情。「多选」可批量删除当前页选中的元件，
+Web 管理台在手机上使用底部导航。新增「多类型库存」页面管理分类树、3D 耗材、零散物品、分类迁移和 PACK；「BOM 配料」页面支持网页导入与出库。库存列表优先显示名称、料号、库位和数量，点整行查看详情。「多选」可批量删除当前页选中的元件，
 删除会同步到同账户设备并保留历史流水。「库存工具」下的[库存资料检查](docs/parameter-enrichment.md)
 可扫描当前账户、复核目录差异并跨页全选可更新资料。应用前可以逐字段取消，厂商型号匹配须单独确认。数量、库位、名称和用户备注保持原值。
 
@@ -95,17 +95,15 @@ Android 遇到两条不同元件记录共用同一 SKU 时会提示核对，保�
 
 ### 让手机与网页共用库存
 
-可在群晖界面[直接创建 API、Web 容器](docs/docker-manual.md)，无需 Compose、`.env` 或 SSH；也可使用[普通 Compose 模板](docs/docker-quickstart.md)。两种普通部署方式都不向应用挂载 Docker socket，不要求特权模式。
-管理员密钥与 Web 设置在 `/setup` 保存，MQTT 在管理台设置。
-正式版 0.7.9 起使用统一镜像。从 `rafaelikaros/component_manager` 选择正式渠道 `latest`、开发渠道 `dev` 或对应的固定版本标签，分别创建 API 和 Web 容器。API 使用默认命令，Web 指定 `web`。已有配套镜像部署可继续用 `web-latest` 或 `web-dev` 启动 Web。库存、同步和检查更新均不依赖 Updater。
-首次访问 `http://服务器IP:8787/setup` 设置管理员密钥，再在管理台创建普通账户。
-客户端填写 API 地址及对应账户密钥；同一账户的设备共享库存，不同账户相互隔离。
+可在群晖界面[创建单个应用容器](docs/docker-manual.md)，无需 Compose、`.env` 或 SSH；也可使用[普通 Compose 模板](docs/docker-quickstart.md)。普通部署只需一个业务容器，同时运行 API 与 Web，不向该容器挂载 Docker socket，也不要求特权模式。
+管理员账号、密码和 API Token 在 `/setup` 初始化，MQTT 在管理台设置。
+从当前单容器版本起，`rafaelikaros/component_manager:latest` 或 `:dev` 默认启动一个 `app` 容器。该容器内 API 监听 `8787`，Web 监听 `80`；宿主机默认映射 `8787:8787` 和 `8081:80`。Android 继续连接 `http://服务器IP:8787`，浏览器访问 `http://服务器IP:8081/`。历史 `web-latest`、`web-dev` 和固定版本 `web-*` 标签只作为旧拆分部署的兼容入口。
+首次访问 `http://服务器IP:8787/setup` 完成管理员初始化，再从 Web 管理台创建普通账户。同一账户的设备共享库存，不同账户相互隔离。
 
 > [!NOTE]
-> **网页一键更新是可选项。** 手动升级时，先停 API 并备份完整数据目录，再从新镜像重建并沿用原 `/data` 映射。升级后在「关于服务端」分别核对 Web 和 API 版本。[群晖独立容器更新 API](docs/docker-manual.md#更新-api-容器) · [Compose 更新 API 和 Web](docs/docker-quickstart.md#更新-api-和-web)
-> 希望在网页上重建容器时，按[群晖 Compose 与 Updater 图文教程](docs/server-web-update.md#群晖一次性配置)配置。Updater 单独运行，需要 Docker 管理权限。
+> **网页一键更新是可选项。** 普通部署只更新一个 `app` 容器，并沿用原 `/data` 映射。需要在网页触发更新时，再按[群晖 Compose 与 Updater 图文教程](docs/server-web-update.md#群晖一次性配置)增加独立的辅助 Updater 容器；Updater 不承载 API 或 Web，并需要 Docker 管理权限。
 
-若更新后仍显示旧版本，可直连 API 的 `/health`，再核对管理台的 API 地址和容器使用的映像 ID。dev.31 页面显示 `dw31`，镜像固定标签为 `0.7.9-dev.31`。[版本核对与排障](docs/docker-manual.md#核对-web-和-api-版本)
+若更新后仍显示旧版本，可直连 API 的 `/health`，再核对管理台的 API 地址和运行中容器的映像 ID。[版本核对与排障](docs/docker-manual.md#排障)
 
 普通部署默认不会自动安装新镜像。可选的网页 Updater 由管理员确认后执行；
 定时跟随当前渠道可选 [Watchtower](docs/docker-quickstart.md#watchtower-updates)，它同样需要 Docker 管理访问。同一服务只使用一种更新方式。
@@ -118,6 +116,7 @@ Android 遇到两条不同元件记录共用同一 SKU 时会提示核对，保�
 | BOM、预设与配料 | [项目用料](docs/bom-and-migration.md) |
 | 采购金额、库存均价与 PCBA 材料成本 | [购买价格与材料成本](docs/inventory-cost.md) |
 | 库位、转移、Excel 备份和标签 Excel | [库存与备份](docs/storage-and-backup.md) |
+| 三类库存、分类树、PACK 备份恢复和迁移 | [多类型库存升级说明](docs/typed-inventory-upgrade.md) |
 | 元件快捷打印、标签编辑、纸张预设与设备校准 | [标签打印](docs/m1-printing-feature-matrix.md) |
 | 打印机支持范围、蓝牙协议与实测结果 | [打印机兼容性](docs/printer-compatibility.md) |
 | 照片、账户和服务端接入 | [完整文档导航](docs/README.md) |

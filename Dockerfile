@@ -17,8 +17,7 @@ RUN npm run build
 FROM docker:28-cli AS docker-cli
 
 FROM python:3.12-slim AS runtime
-LABEL io.componentvault.server-update="1" \
-      io.componentvault.image-layout="unified"
+LABEL io.componentvault.server-update="1"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -43,11 +42,12 @@ COPY updater/app.py updater/app.py
 COPY tools/deployment/switch-channel.sh /app/switch-channel.sh
 COPY tools/deployment/docker-entrypoint.sh /usr/local/bin/componentvault-entrypoint
 COPY tools/deployment/docker-healthcheck.sh /usr/local/bin/componentvault-healthcheck
+COPY tools/deployment/container_supervisor.py /usr/local/bin/componentvault-supervisor
 COPY admin-web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=web-build /app/dist /usr/share/nginx/html
 
-RUN sed -i 's/\r$//' /app/switch-channel.sh /usr/local/bin/componentvault-entrypoint /usr/local/bin/componentvault-healthcheck \
-    && chmod +x /usr/local/bin/componentvault-entrypoint /usr/local/bin/componentvault-healthcheck \
+RUN sed -i 's/\r$//' /app/switch-channel.sh /usr/local/bin/componentvault-entrypoint /usr/local/bin/componentvault-healthcheck /usr/local/bin/componentvault-supervisor \
+    && chmod +x /usr/local/bin/componentvault-entrypoint /usr/local/bin/componentvault-healthcheck /usr/local/bin/componentvault-supervisor \
     && mkdir -p /data \
     && nginx -t \
     && docker --version \
@@ -62,9 +62,15 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 ENTRYPOINT ["/usr/local/bin/componentvault-entrypoint"]
 
 FROM runtime AS legacy-web
-EXPOSE 80 8790
+EXPOSE 80
 CMD ["web"]
 
 FROM runtime AS api
 EXPOSE 8787
 CMD ["api"]
+
+# The default release image runs both services in one container.
+FROM runtime AS app
+LABEL io.componentvault.image-layout="single"
+EXPOSE 80 8787
+CMD ["all"]

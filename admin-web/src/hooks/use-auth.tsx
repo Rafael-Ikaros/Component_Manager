@@ -7,7 +7,7 @@ import {
   type PropsWithChildren,
 } from "react";
 
-import { ApiError, openSession, deleteJson, normalizeBaseUrl } from "@/lib/api";
+import { ApiError, openSession, deleteJson, normalizeBaseUrl, type SessionCredentials } from "@/lib/api";
 import { clearStoredSession, loadStoredSession, saveStoredSession } from "@/lib/storage";
 import type { AccountIdentity, AdminSession } from "@/lib/types";
 
@@ -15,7 +15,7 @@ interface AuthContextValue {
   isReady: boolean;
   session: AdminSession | null;
   identity: AccountIdentity | null;
-  login: (apiBaseUrl: string, token: string) => Promise<void>;
+  login: (apiBaseUrl: string, credentials: SessionCredentials) => Promise<void>;
   logout: () => void;
   logoutError: string | null;
 }
@@ -48,9 +48,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
       session,
       identity,
       logoutError,
-      async login(apiBaseUrl: string, token: string) {
+      async login(apiBaseUrl: string, credentials: SessionCredentials) {
         const normalizedUrl = normalizeBaseUrl(apiBaseUrl);
-        await openSession(normalizedUrl, token.trim());
+        await openSession(normalizedUrl, credentials);
         // Confirm the browser accepted the cookie before entering the console.
         const result = await openSession(normalizedUrl);
         const next = { apiBaseUrl: normalizedUrl, csrfToken: result.csrf_token };

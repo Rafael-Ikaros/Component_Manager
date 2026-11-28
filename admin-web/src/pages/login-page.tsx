@@ -1,190 +1,66 @@
-import { useI18n } from "@/lib/i18n";
 import { useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { Copy, Eye, EyeOff, LockKeyhole, Server } from "lucide-react";
-
+import { LockKeyhole, Server, UserRound } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useAuth } from "@/hooks/use-auth";
-import { copyText, serverSetupUrl } from "@/lib/clipboard";
 import { LanguageSelect } from "@/components/language-select";
+import { useAuth } from "@/hooks/use-auth";
+import { serverSetupUrl } from "@/lib/clipboard";
 import { loadStoredSession } from "@/lib/storage";
+import { useI18n } from "@/lib/i18n";
 
-const DEFAULT_API_BASE_URL = import.meta.env.VITE_DEFAULT_API_BASE_URL
-  || `${window.location.protocol}//${window.location.hostname}:8787`;
+const DEFAULT_API_BASE_URL = import.meta.env.VITE_DEFAULT_API_BASE_URL || `${window.location.protocol}//${window.location.hostname}:8787`;
 
 export function LoginPage() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const { login, session } = useAuth();
   const [apiBaseUrl, setApiBaseUrl] = useState(() => session?.apiBaseUrl ?? loadStoredSession()?.apiBaseUrl ?? DEFAULT_API_BASE_URL);
-  const [token, setToken] = useState("");
-  const [showToken, setShowToken] = useState(false);
-  const [tokenCopied, setTokenCopied] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const routeState = location.state as { from?: unknown; reason?: unknown } | null;
   const returnTo = safeReturnTo(routeState?.from);
   const sessionReason = typeof routeState?.reason === "string" ? routeState.reason : null;
+  if (session) return <Navigate to={returnTo} replace />;
 
-  if (session) {
-    return <Navigate to={returnTo} replace />;
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setIsSubmitting(true); setError(null);
+    try {
+      await login(apiBaseUrl, { username: username.trim(), password });
+      navigate(returnTo, { replace: true });
+    } catch (reason) { setError(reason instanceof Error ? reason.message : t("无法登录管理台。")); }
+    finally { setIsSubmitting(false); }
   }
 
-  return (
-    <div className="flex min-h-dvh items-start justify-center px-4 py-4 lg:items-center lg:py-10">
-      <div className="grid w-full max-w-5xl gap-6 lg:grid-cols-[1.1fr,0.9fr]">
-        <Card className="hidden border-white/70 bg-white/85 backdrop-blur lg:block">
-          <CardHeader>
-            <div className="mb-2 flex justify-end"><LanguageSelect compact /></div>
-            <div className="flex items-center gap-3">
-              <img src="/component-vault-logo.png" alt={locale === "zh-CN" ? "Component Vault 标志" : "Component Vault logo"} width={48} height={48} className="h-12 w-12 shrink-0 object-contain" />
-              <CardTitle className="text-3xl">{t("Component Vault 管理台")}</CardTitle>
-            </div>
-            <CardDescription className="max-w-xl text-base">
-              {t("使用管理员或用户密钥连接自托管同步服务。每个账户拥有独立库存；服务端启用 Web 库存操作后，可以创建库位和元件并办理入出库。")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-4 text-sm text-slate-600">
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
-              <p className="font-medium text-slate-900">{t("管理台提供的功能")}</p>
-              <ul className="mt-3 space-y-2">
-                <li>{t("服务端库存统计与低库存提醒")}</li>
-                <li>{t("完整库存检索与同步记录核对")}</li>
-                <li>{t("运行配置与部署状态")}</li>
-                <li>{t("供下次服务重启使用的 MQTT Broker 配置")}</li>
-              </ul>
-            </div>
-            <div className="rounded-2xl border border-sky-100 bg-sky-50/80 p-4">
-              <p className="font-medium text-sky-950">{t("连接地址提示")}</p>
-              <p className="mt-2">{t("通常在 API 地址中填写服务器 IP 和 8787 端口；Web 管理台默认使用 8081 端口。")}</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-white/70 bg-white/92">
-          <CardHeader>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 lg:hidden">
-              <img src="/component-vault-logo.png" alt="" width={36} height={36} className="h-9 w-9 object-contain" />
-              <LanguageSelect compact />
-            </div>
-            <h1 className="text-xl font-semibold tracking-tight lg:hidden">{t("Component Vault 管理台")}</h1>
-            <h2 className="text-lg font-semibold tracking-tight">{t("连接 API")}</h2>
-            <CardDescription>
-              {t("验证账户密钥后，加载此账户的库存。")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              className="space-y-4 lg:space-y-5"
-              onSubmit={async (event) => {
-                event.preventDefault();
-                setIsSubmitting(true);
-                setError(null);
-                try {
-                  await login(apiBaseUrl, token);
-                  navigate(returnTo, { replace: true });
-                } catch (loginError) {
-                  setError(
-                    loginError instanceof Error
-                      ? loginError.message
-                      : t("无法登录管理台。"),
-                  );
-                } finally {
-                  setIsSubmitting(false);
-                }
-              }}
-            >
-              {sessionReason ? (
-                <Alert>
-                  <AlertTitle>{t("需要重新登录")}</AlertTitle>
-                  <AlertDescription>{sessionReason}</AlertDescription>
-                </Alert>
-              ) : null}
-              <label className="block space-y-2">
-                <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
-                  <Server className="h-4 w-4" />
-                  {t("API 地址")}
-                </span>
-                <Input
-                  autoComplete="url"
-                  inputMode="url"
-                  value={apiBaseUrl}
-                  onChange={(event) => setApiBaseUrl(event.target.value)}
-                  placeholder="http://localhost:8787"
-                />
-              </label>
-
-              <label className="block space-y-2">
-                <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
-                  <LockKeyhole className="h-4 w-4" />
-                  API Token
-                </span>
-                <Input
-                  type={showToken ? "text" : "password"}
-                  autoComplete="current-password"
-                  value={token}
-                  onChange={(event) => { setToken(event.target.value); setTokenCopied(false); }}
-                  placeholder={t("粘贴部署时设置的 API_TOKEN")}
-                />
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" variant="outline" className="min-h-11 lg:min-h-0" onClick={() => setShowToken((value) => !value)}>
-                    {showToken ? <EyeOff className="mr-2 h-4 w-4" /> : <Eye className="mr-2 h-4 w-4" />}
-                    {showToken ? t("隐藏令牌") : t("显示令牌")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="min-h-11 lg:min-h-0"
-                    disabled={!token.trim()}
-                    onClick={async () => {
-                      const copied = await copyText(token);
-                      setTokenCopied(copied);
-                      if (!copied) setError(t("浏览器未允许复制，请显示令牌后手动复制。"));
-                    }}
-                  >
-                    <Copy className="mr-2 h-4 w-4" />
-                    {tokenCopied ? t("已复制") : t("复制令牌")}
-                  </Button>
-                </div>
-                <p className="text-xs text-muted-foreground">{t("管理员可在账户管理中创建用户并获取其密钥。")}</p>
-              </label>
-
-              {error ? (
-                <Alert variant="destructive">
-                  <AlertTitle>{t("连接失败")}</AlertTitle>
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              ) : null}
-
-              <Button className="min-h-11 w-full lg:min-h-0" disabled={isSubmitting} type="submit">
-                {isSubmitting ? t("正在验证令牌…") : t("进入管理台")}
-              </Button>
-              {serverSetupUrl(apiBaseUrl) ? <a className="flex min-h-11 items-center text-sm font-medium text-teal-700 underline lg:min-h-0" href={serverSetupUrl(apiBaseUrl)} target="_blank" rel="noopener noreferrer">{t("首次部署？打开服务端配置与日志")}</a> : null}
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+  return <div className="flex min-h-dvh items-start justify-center px-4 py-4 lg:items-center lg:py-10">
+    <div className="grid w-full max-w-5xl gap-6 lg:grid-cols-[1.1fr,0.9fr]">
+      <Card className="hidden border-white/70 bg-white/85 backdrop-blur lg:block">
+        <CardHeader><div className="mb-2 flex justify-end"><LanguageSelect compact /></div><div className="flex items-center gap-3"><img src="/component-vault-logo.png" alt="Component Vault" width={48} height={48} className="h-12 w-12 object-contain"/><CardTitle className="text-3xl">Component Vault 管理台</CardTitle></div><CardDescription className="text-base">{t("使用账户密码连接自托管库存服务。管理员可管理账户、角色和细粒度权限。")}</CardDescription></CardHeader>
+        <CardContent className="grid gap-4 text-sm text-slate-600"><div className="rounded-2xl border bg-slate-50/80 p-4"><p className="font-medium text-slate-900">{t("管理台功能")}</p><ul className="mt-3 space-y-2"><li>{t("库存和 BOM 管理")}</li><li>{t("三类库存及分类标签")}</li><li>{t("账户、设备令牌及权限管理")}</li></ul></div><div className="rounded-2xl border border-sky-100 bg-sky-50/80 p-4"><p className="font-medium text-sky-950">{t("连接地址")}</p><p className="mt-2">{t("API 默认端口为 8787，Web 管理台默认端口为 8081。")}</p></div></CardContent>
+      </Card>
+      <Card className="border-white/70 bg-white/92">
+        <CardHeader><div className="mb-3 flex items-center justify-between lg:hidden"><img src="/component-vault-logo.png" alt="" width={36} height={36}/><LanguageSelect compact /></div><h1 className="text-xl font-semibold lg:hidden">Component Vault</h1><CardTitle>{t("账户登录")}</CardTitle><CardDescription>{t("使用管理员或普通用户账户名和密码登录。")}</CardDescription></CardHeader>
+        <CardContent><form className="space-y-4" onSubmit={submit}>
+          {sessionReason ? <Alert><AlertTitle>{t("需要重新登录")}</AlertTitle><AlertDescription>{sessionReason}</AlertDescription></Alert> : null}
+          <label className="block space-y-2 text-sm font-medium"><span className="flex items-center gap-2"><Server className="h-4 w-4"/>{t("API 地址")}</span><Input autoComplete="url" value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="http://localhost:8787"/></label>
+          <label className="block space-y-2 text-sm font-medium"><span className="flex items-center gap-2"><UserRound className="h-4 w-4"/>{t("用户名")}</span><Input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required/></label>
+          <label className="block space-y-2 text-sm font-medium"><span className="flex items-center gap-2"><LockKeyhole className="h-4 w-4"/>{t("密码")}</span><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required/></label>
+          {error ? <Alert variant="destructive"><AlertTitle>{t("登录失败")}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
+          <Button className="w-full min-h-11" disabled={isSubmitting} type="submit">{isSubmitting ? t("正在验证…") : t("登录管理台")}</Button>
+          <div className="flex justify-end text-sm">{serverSetupUrl(apiBaseUrl) ? <a className="text-teal-700 underline" href={serverSetupUrl(apiBaseUrl)} target="_blank" rel="noopener noreferrer">{t("服务端首次配置")}</a> : null}</div>
+        </form></CardContent>
+      </Card>
     </div>
-  );
+  </div>;
 }
 
 function safeReturnTo(value: unknown) {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) {
-    return "/dashboard";
-  }
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return "/dashboard";
   const parsed = new URL(value, "https://component-vault.local");
-  return ["/dashboard", "/inventory", "/sync", "/settings"].includes(parsed.pathname)
-    ? `${parsed.pathname}${parsed.search}${parsed.hash}`
-    : "/dashboard";
+  return ["/dashboard", "/inventory", "/inventory-types", "/bom", "/bom-presets", "/sync", "/settings"].includes(parsed.pathname) ? `${parsed.pathname}${parsed.search}${parsed.hash}` : "/dashboard";
 }

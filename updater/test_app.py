@@ -86,7 +86,7 @@ class UpdateAppTests(unittest.TestCase):
     def test_health_checks_target_identity_and_web(self):
         engine = self.app.state.engine
         engine.health_timeout = 0
-        metadata = {"version": "v0.7.9-dev.6", "revision": "abc", "web": True}
+        metadata = {"version": "v0.7.9-dev.6", "revision": "abc", "web": True, "layout": "single"}
         def response(value, status=200):
             value = io.BytesIO(json.dumps(value).encode())
             value.status = status
@@ -96,7 +96,8 @@ class UpdateAppTests(unittest.TestCase):
                 engine.wait_for_services(metadata)
         with patch("updater.app.urlopen", side_effect=[response(metadata | {"version": "0.7.9-dev.6"}), response({})]) as http:
             engine.wait_for_services(metadata)
-        self.assertEqual(http.call_args_list[1].args[0], "http://admin-web/")
+        self.assertEqual([call.args[0] for call in http.call_args_list],
+                         ["http://app:8787/health", "http://app/"])
 
 
 if __name__ == "__main__":

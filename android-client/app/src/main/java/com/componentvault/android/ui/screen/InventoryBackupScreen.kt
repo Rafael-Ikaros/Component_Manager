@@ -48,6 +48,14 @@ internal fun InventoryBackupScreen(
     var labelExportBusy by remember { mutableStateOf(false) }
     var selectedLocationsOnly by remember { mutableStateOf(false) }
     var selectedLocationIds by remember { mutableStateOf<Set<String?>>(emptySet()) }
+    var packBusy by remember { mutableStateOf(false) }
+    var packMessage by remember { mutableStateOf("") }
+    var packRestoreMode by remember { mutableStateOf("merge") }
+    var confirmPackReplace by remember { mutableStateOf(false) }
+    val packOperations = remember(context.applicationContext) { InventoryPackRemoteOperations(context.applicationContext) }
+    val syncConfiguration = viewModel.uiState.syncConfiguration
+    val hasPendingSync = syncConfiguration.pendingInventory != 0 || syncConfiguration.pendingBomPresets != 0
+    val packReady = syncConfiguration.serverBaseUrl.isNotBlank() && syncConfiguration.apiToken.isNotBlank() && !hasPendingSync
     var pendingLabelRows by remember { mutableStateOf<List<LabelWorkbookExporter.Row>>(emptyList()) }
     var pendingLabelColumns by remember { mutableStateOf<Set<LabelWorkbookColumn>>(emptySet()) }
     val allocations = viewModel.uiState.inventory.allocations
@@ -68,6 +76,40 @@ internal fun InventoryBackupScreen(
     ) { uri -> uri?.let(viewModel::exportInventoryBackup) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::previewInventoryBackup)
+    }
+    val createPack = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.component-vault.pack+zip"),
+    ) { uri ->
+        if (uri != null) {
+            packBusy = true
+            packMessage = ""
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        packOperations.export(uri, syncConfiguration.serverBaseUrl, syncConfiguration.apiToken)
+                    }
+                }.onSuccess { packMessage = "账户 PACK 备份已导出。" }
+                    .onFailure { packMessage = it.message ?: "PACK 备份导出失败。" }
+                packBusy = false
+            }
+        }
+    }
+    val openPack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            packBusy = true
+            packMessage = ""
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        packOperations.restore(uri, syncConfiguration.serverBaseUrl, syncConfiguration.apiToken, packRestoreMode)
+                    }
+                }.onSuccess {
+                    packMessage = if (packRestoreMode == "merge") "PACK 合并导入完成，正在同步到本机。" else "PACK 完整恢复完成，正在同步到本机。"
+                    viewModel.runSync()
+                }.onFailure { packMessage = it.message ?: "PACK 导入失败。" }
+                packBusy = false
+            }
+        }
     }
     val createLabels = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
@@ -109,6 +151,36 @@ internal fun InventoryBackupScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(stringResource(R.string.backup_description))
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("PACK 账户完整备份", style = MaterialTheme.typography.titleMedium)
+                    Text("PACK 通过已配置的同步服务器备份整个账户数据，包括三类库存、分类树、BOM、流水和图片资源。建议先完成同步再导出。", style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = { createPack.launch("component-vault-backup.pack") },
+                        enabled = !packBusy && packReady,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("导出 PACK") }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        RadioButton(selected = packRestoreMode == "merge", onClick = { packRestoreMode = "merge" })
+                        Text("合并导入")
+                        RadioButton(selected = packRestoreMode == "replace", onClick = { packRestoreMode = "replace" })
+                        Text("完整恢复")
+                    }
+                    OutlinedButton(
+                        onClick = { if (packRestoreMode == "replace") confirmPackReplace = true else openPack.launch(arrayOf("application/vnd.component-vault.pack+zip", "application/zip")) },
+                        enabled = !packBusy && packReady,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("选择 PACK 并导入") }
+                    Text("合并导入保留备份中没有的现存数据，双方同 ID 记录按更新时间处理。完整恢复会替换当前账户库存，请先导出当前备份。导入后本机将执行同步。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (packBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (packMessage.isNotBlank()) Text(packMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    if (syncConfiguration.serverBaseUrl.isBlank() || syncConfiguration.apiToken.isBlank()) {
+                        Text("请先在同步设置中配置服务器地址和 API Token。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    } else if (hasPendingSync) {
+                        Text("检测到尚未同步的本地库存或 BOM 修改。请先完成同步，再导出或导入 PACK，以免覆盖离线修改。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
             Button(
                 onClick = { create.launch("component-vault-backup.xlsx") },
                 enabled = !state.loading,
@@ -153,6 +225,20 @@ internal fun InventoryBackupScreen(
                 }
             }
         }
+    }
+    if (confirmPackReplace) {
+        AlertDialog(
+            onDismissRequest = { confirmPackReplace = false },
+            title = { Text("确认完整恢复 PACK？") },
+            text = { Text("此操作会将服务器账户库存恢复为所选 PACK 的内容，并通过同步将结果传播到其他设备。建议先导出当前 PACK 备份。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmPackReplace = false
+                    openPack.launch(arrayOf("application/vnd.component-vault.pack+zip", "application/zip"))
+                }) { Text("继续选择文件") }
+            },
+            dismissButton = { TextButton(onClick = { confirmPackReplace = false }) { Text("取消") } },
+        )
     }
     if (labelExportDialogVisible) {
         AlertDialog(

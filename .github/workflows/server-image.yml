@@ -94,7 +94,7 @@ jobs:
             echo 'unified=true' >> "$GITHUB_OUTPUT"
             echo 'api_context=.' >> "$GITHUB_OUTPUT"
             echo 'api_file=Dockerfile' >> "$GITHUB_OUTPUT"
-            echo 'api_target=api' >> "$GITHUB_OUTPUT"
+            echo 'api_target=app' >> "$GITHUB_OUTPUT"
             echo 'web_file=Dockerfile' >> "$GITHUB_OUTPUT"
             echo 'web_target=legacy-web' >> "$GITHUB_OUTPUT"
           else
@@ -184,9 +184,11 @@ jobs:
           cache-from: type=gha,scope=web-image
           cache-to: type=gha,mode=max,scope=web-image
 
-      - name: Verify container role dispatch and shared image layers
+      - name: Verify container supervisor and role dispatch
         if: steps.build_identity.outputs.unified == 'true'
-        run: python -m unittest discover -s tools/deployment -p test_container_entrypoint.py -v
+        run: |
+          python -m unittest discover -s tools/deployment -p test_container_supervisor.py -v
+          python -m unittest discover -s tools/deployment -p test_container_entrypoint.py -v
 
       - name: Verify Compose first-run configuration schema
         run: python tools/deployment/verify-compose-config.py
@@ -206,10 +208,9 @@ jobs:
           EXPECTED_REVISION: ${{ steps.build_identity.outputs.revision }}
         run: python tools/deployment/verify-v078-upgrade.py .upgrade-baseline/docker-compose.hub.yml
 
-      - name: Verify all roles start from one image in Compose
+      - name: Verify single-container API and Web startup with optional updater
         if: steps.build_identity.outputs.unified == 'true'
         env:
-          SMOKE_IMAGE_LAYOUT: unified
           SMOKE_STARTUP_ONLY: 'true'
         run: bash tools/deployment/verify-web-update.sh
 
@@ -389,7 +390,7 @@ jobs:
           EXPECTED_REVISION: ${{ steps.build_identity.outputs.revision }}
         run: python "$RELEASE_TOOLS/fixed_docker_tags.py"
 
-      - name: Publish fixed multi-platform unified image
+      - name: Publish fixed multi-platform single-container application image
         if: steps.image_tags.outputs.api_missing == 'true'
         id: published_api
         uses: docker/build-push-action@v7
@@ -410,7 +411,7 @@ jobs:
           cache-from: type=gha,scope=server-image
           cache-to: type=gha,mode=max,scope=server-image
 
-      - name: Publish legacy Web default using the same runtime
+      - name: Publish legacy Web compatibility image (optional, for old split deployments)
         if: steps.image_tags.outputs.web_missing == 'true'
         id: published_web
         uses: docker/build-push-action@v7
@@ -455,9 +456,8 @@ jobs:
           script=tools/deployment/verify-web-update.sh
           if [[ -f ".release-tools/$script" ]]; then script=".release-tools/$script"; fi
           bash "$script"
-          if [ -f Dockerfile ]; then SMOKE_IMAGE_LAYOUT=unified bash "$script"; fi
 
-      - name: Promote the verified image pair to the channel
+      - name: Promote the verified application image and legacy Web compatibility alias
         if: env.PROMOTE_CHANNEL == 'true' && steps.verified_images.outcome == 'success'
         env:
           IMAGE: ${{ vars.DOCKERHUB_IMAGE }}

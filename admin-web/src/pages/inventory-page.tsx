@@ -14,6 +14,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { ComponentPhoto } from "@/components/component-photo";
+import { ComponentCategoryAssignment } from "@/components/component-category-assignment";
 import { InventoryBulkDelete } from "@/components/inventory-bulk-delete";
 import { InventoryActions } from "@/components/inventory-actions";
 import { OrderMetadataPanel } from "@/components/order-metadata-panel";
@@ -360,6 +361,7 @@ export function InventoryPage() {
                   <Detail label={t("更新时间")} value={formatDateTime(detail.data.updated_at, locale)} />
                 </dl></>
               ) : detail.loading ? <p className="text-sm text-muted-foreground" aria-live="polite">{t("正在加载详情…")}</p> : null}
+              <ComponentCategoryAssignment componentId={detail.data.id} enabled={inventoryEnabled} />
               <InventoryActions
                 scope="component"
                 enabled={inventoryEnabled}

@@ -27,10 +27,10 @@
 
 | 需要完成的操作 | 文档 |
 | --- | --- |
-| 群晖手动创建 API/Web，不使用 Compose、不授予 Docker 控制权限 | [手动部署与更新](docker-manual.md) |
+| 群晖手动创建一个同时运行 API/Web 的应用容器，不使用 Compose、不授予 Docker 控制权限 | [单容器部署与更新](docker-manual.md) |
 | 使用 Compose 安装、配置账户密钥和排障 | [Docker Compose 部署](docker-quickstart.md) |
-| 更换 API 或 Web 镜像并沿用原库存 | [群晖独立容器更新](docker-manual.md#更新-api-容器) · [Compose 更新](docker-quickstart.md#更新-api-和-web) |
-| 查看 dw31，排查更新后仍显示旧版本 | [核对 Web 和 API 版本](docker-manual.md#核对-web-和-api-版本) |
+| 更新单一应用容器并沿用原库存 | [群晖单容器更新](docker-manual.md#5-更新单容器) · [Compose 更新](docker-quickstart.md#7-更新单容器) |
+| 核对容器版本及 API/Web 构建信息 | [单容器排障](docker-manual.md#6-排障) |
 | 正式版升级 dev、选择更新渠道 | [渠道切换](docker-channels.md) |
 | 在群晖用 Compose 部署 Updater、恢复备份和验证更新 | [群晖 Compose 图文教程](server-web-update.md#群晖一次性配置) |
 | 维护者向 Docker Hub 发布镜像、核对发布结果 | [镜像发布](dockerhub.md) |

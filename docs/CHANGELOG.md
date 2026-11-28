@@ -17,6 +17,48 @@ bump: patch
 
 <!-- Add unreleased notes below this line. -->
 
+- Docker 默认部署改为单一 `app` 容器，同时运行 API 与 Web；Compose 仅创建一个业务服务并映射 API `8787` 与 Web `8081 → 80`，不再拆分 API/Web 容器。
+- 新增容器内 API 与 Nginx 进程监管及双端健康检查。普通部署不需要 Docker socket；网页一键更新仍可选用独立 updater 辅助容器。
+- 保留旧 `api`、`web` 命令和 `web-*` 镜像标签作为诊断及历史部署兼容入口，并为旧 `api` + `admin-web` Compose 项目保留渠道迁移逻辑。
+- 更新 Compose、群晖、Docker Hub、运维文档和 CI 发布演练，验证单容器更新后 `/data`、API/Web 端口映射和库存数据保持不变。
+
+- 移除 LCSC 合作伙伴分类 API Key、Secret、签名导入接口及部署配置入口。元器件库存分类统一使用本地“元件库 → 元件类型 → 元件封装”三级树，支持用户扩展类型和封装，并在服务端、Web 与 Android 之间同步。
+- 旧版本配置文件中遗留的 LCSC 合作伙伴凭据会被忽略，并在下一次保存部署设置时清除。旧版多层官方分类会迁移为三级封装节点，保留分类关系、库存数量、成本、流水及物理库位。
+- Web 和 Android 分类界面隐藏历史外部分类 ID；Android 分类标签仅打印本地完整分类路径和本地节点二维码。
+
+## [0.7.10] - 2026-11-29
+
+### Added
+- Added LCSC-oriented, extensible component classification trees, automatic package grouping, manual assignment, filament and miscellaneous inventory, Web BOM issue workflow, and typed inventory synchronization across server, Web, and Android.
+- Added account-level `.pack` export, merge import, and complete restore from Web and Android while preserving the existing Excel backup workflow.
+- Added a signed LCSC partner-category import that preserves original category IDs and arbitrary parent-child depth, alongside a built-in extensible component-library/type/package hierarchy.
+- Added Android category-node label printing with full category path, official LCSC ID when available, and a stable local-node QR payload.
+- Added username/password login for administrators and ordinary users, PBKDF2 password hashes, individually revocable device tokens, role templates, fine-grained API permissions, and administrator account/device-token management.
+- Added regression coverage for official category import and source-ID preservation, role-based permission enforcement, deactivation token revocation, and administrator device-token revocation.
+
+### Notes
+- Complete official LCSC IDs are loaded from the LCSC partner category API when the operator supplies approved credentials. Without partner credentials, the system remains usable with the built-in `元件库 → 元件类型 → 元件封装` classification tree and custom extensions.
+- LCSC partner API credentials are issued by LCSC and may require source-IP allowlisting. The public product navigation is not used as an invented substitute for official category IDs.
+- Full Vite and Android Gradle builds require local dependency caches or network access.
+
+
+<!-- Add unreleased notes below this line. -->
+
+### 多类型库存与分类树
+
+- 新增元器件分类树、独立零散物品区域树、耗材库存及独立库存流水。元器件分类提供立创导向基础根节点、用户规则、封装层级和人工分类覆盖。
+- Web 管理台新增多类型库存页面、自动分类规则、旧库存分类迁移、库存流水查询、分类标签打印，以及 BOM 导入、匹配预览、原子化批量出库和预设保存。
+- Android 新增多类型库存本地数据库、同步队列和库存入口，支持分类与人工指定、耗材和零散物品入库、出库、编辑、删除及零散物品区域转移。
+- 同步协议增加 `typed_inventory_protocol=1`，覆盖分类树、规则、分类关系、耗材、零散物品和对应流水。
+- 新增 `.pack` ZIP 备份格式，提供 SHA-256 清单校验、照片资源、合并导入和完整恢复。Web/API 提供 PACK 导入导出；Android 原有 Excel 备份入口继续保留。
+- 旧库存分类迁移只建立分类关系，不改动库存数量、成本、流水和物理库位。未识别的类别保持待分类。此版本曾提供外部分类目录导入，后续版本已移除该集成并迁移为本地三级分类树。
+- Android 标签附加完整分类路径和本地稳定节点二维码。
+- 管理员与普通用户使用用户名和密码登录；Android 换取独立设备令牌。停用账户、重置密码或撤销设备令牌都会使旧凭据失效。
+- 当前服务端定向回归测试 46 项通过；Web 65 个 TS/TSX 文件通过转译语法检查。当前环境未能安装 npm 依赖或下载 Gradle 8.11.1，完整 Web 类型检查、Vite 构建及 Android APK 构建需在依赖可用环境补验。
+
+详细说明见[多类型库存升级说明](typed-inventory-upgrade.md)。
+
+
 ## [0.7.9] - 2026-11-27
 
 本版更新 Android、Web 管理台和 Docker 服务端，汇总 0.7.9 开发周期的功能与修复。Windows 独立客户端停止更新，历史安装包和源码继续可查。

@@ -21,6 +21,7 @@ import { serverSetupUrl } from "@/lib/clipboard";
 import { LanguageSelect } from "@/components/language-select";
 import { ServerAboutCard } from "@/components/server-about-card";
 import { AccountsSettingsCard } from "@/components/accounts-settings-card";
+import { AccountPasswordCard } from "@/components/account-password-card";
 
 export function SettingsPage() {
   const { t, locale } = useI18n();
@@ -56,6 +57,10 @@ export function SettingsPage() {
         <ServerAboutCard />
       </SettingsSection>
 
+      <SettingsSection title={locale === "zh-CN" ? "账户安全" : "Account security"} icon={Users} desktop={desktop}>
+        <AccountPasswordCard />
+      </SettingsSection>
+
       {isAdmin ? <>
         <SettingsSection title={t("账户管理")} icon={Users} desktop={desktop}>
           <AccountsSettingsCard />
@@ -72,8 +77,8 @@ export function SettingsPage() {
         <Alert>
           <AlertTitle>{t("后端会话认证")}</AlertTitle>
           <AlertDescription className="mt-2 space-y-3">
-            <p>{t("账户密钥仅用于登录。浏览器通过 HttpOnly 会话 Cookie 访问服务端，不保存原始密钥。")}</p>
-            <p>{isAdmin ? t("管理员密钥可在部署环境的 API_TOKEN 或数据目录 config.json 中查看；普通用户密钥由管理员创建或重置后发放。") : t("如需在其他设备登录，请使用管理员发放的账户密钥。")}</p>
+            <p>{t("浏览器使用用户名和密码登录，服务端通过 HttpOnly 会话 Cookie 维护会话，不在浏览器持久化密码或 API Token。")}</p>
+            <p>{isAdmin ? t("管理员 API Token 供旧版客户端和自动化任务兼容使用。新设备请使用管理员用户名和密码申请独立设备令牌。") : t("Android 等设备可使用本账户用户名和密码绑定设备，生成的设备令牌可由管理员独立撤销。")}</p>
             {isAdmin && session && serverSetupUrl(session.apiBaseUrl) ? <a className="flex min-h-11 items-center underline lg:min-h-0" href={serverSetupUrl(session.apiBaseUrl)} target="_blank" rel="noopener noreferrer">{t("打开服务端配置与日志")}</a> : null}
           </AlertDescription>
         </Alert>

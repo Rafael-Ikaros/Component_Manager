@@ -116,6 +116,8 @@ fun ComponentVaultApp(
     var labelToolTemplate by rememberSaveable { mutableStateOf(LabelToolTemplate.Component) }
     var labelPrintFromToolPicker by rememberSaveable { mutableStateOf(false) }
     var locationLabelTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var inventoryGroupLabelTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var inventoryGroupLabelPayload by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(inventoryScanMessage) {
         inventoryScanMessage?.let { message ->
@@ -519,18 +521,20 @@ fun ComponentVaultApp(
                 initialSeed = labelPrintSeed,
                 initialComponentIds = labelPrintComponentIds,
                 initialToolTemplate = if (labelPrintSeed != null) LabelToolTemplate.Component else labelToolTemplate,
-                initialFreeTitle = locationLabelTargetId?.let { id ->
+                initialFreeTitle = inventoryGroupLabelTitle ?: locationLabelTargetId?.let { id ->
                     uiState.inventory.storageLocations.firstOrNull { it.id == id }?.let { location ->
                         context.getString(R.string.location_qr_label_description, location.name, location.id)
                     }
                 },
-                initialFreeQrPayload = locationLabelTargetId?.let(LocationQrCodec::encode),
+                initialFreeQrPayload = inventoryGroupLabelPayload ?: locationLabelTargetId?.let(LocationQrCodec::encode),
                 onDismiss = {
                     labelPrintVisible = false
                     labelPrintSeed = null
                     labelPrintComponentIds = emptyList()
                     if (locationLabelTargetId != null) storageLocationsVisible = true
                     locationLabelTargetId = null
+                    inventoryGroupLabelTitle = null
+                    inventoryGroupLabelPayload = null
                     if (labelPrintFromToolPicker) labelToolPickerVisible = true
                 },
             )
@@ -598,6 +602,16 @@ fun ComponentVaultApp(
                                 labelPrintSeed = component.toLabelSeed()
                                 labelPrintVisible = true
                             }
+                        },
+                        onPrintInventoryGroupLabel = { groupId, path ->
+                            inventoryGroupLabelTitle = path
+                            inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
+                            locationLabelTargetId = null
+                            labelPrintSeed = null
+                            labelPrintComponentIds = emptyList()
+                            labelToolTemplate = LabelToolTemplate.Qr
+                            labelPrintFromToolPicker = false
+                            labelPrintVisible = true
                         },
                         onOpenBluetoothPrint = {
                             locationLabelTargetId = null

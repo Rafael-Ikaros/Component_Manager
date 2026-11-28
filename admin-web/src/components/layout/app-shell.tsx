@@ -1,5 +1,5 @@
 import { useI18n } from "@/lib/i18n";
-import { ClipboardList, DatabaseZap, LayoutDashboard, LogOut, Settings, ShieldCheck, UserRound } from "lucide-react";
+import { Archive, ClipboardList, DatabaseZap, LayoutDashboard, LogOut, Package, Settings, ShieldCheck, UserRound } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -10,7 +10,9 @@ import { useAuth } from "@/hooks/use-auth";
 
 const navigationItems = [
   { to: "/dashboard", label: "概览", icon: LayoutDashboard },
-  { to: "/inventory", label: "库存", icon: DatabaseZap },
+  { to: "/inventory", label: "元件库存", icon: DatabaseZap },
+  { to: "/inventory-types", label: "其他库存", icon: Package },
+  { to: "/bom", label: "BOM 配料", icon: ClipboardList },
   { to: "/bom-presets", label: "BOM 预设", icon: ClipboardList },
   { to: "/sync", label: "同步", icon: ShieldCheck },
   { to: "/settings", label: "设置", icon: Settings },
@@ -20,6 +22,12 @@ export function AppShell() {
   const { t, locale } = useI18n();
   const { identity, logout, session, logoutError } = useAuth();
   const { pathname } = useLocation();
+  const hasPermission = (permission: "inventory.read" | "bom.read") => identity?.role === "admin" || (identity?.permissions ?? []).includes(permission);
+  const visibleNavigationItems = navigationItems.filter(({ to }) => {
+    if (to === "/settings") return true;
+    if (to === "/bom" || to === "/bom-presets") return hasPermission("bom.read");
+    return hasPermission("inventory.read");
+  });
   const accountDialog = useRef<HTMLDialogElement>(null);
   const accountLabel = locale === "zh-CN" ? "当前账户" : "Current account";
 
@@ -47,7 +55,7 @@ export function AppShell() {
           </div>
 
           <nav className="mt-4 grid grid-cols-2 gap-1.5 lg:mt-8 lg:grid-cols-1 lg:gap-2">
-            {navigationItems.map(({ icon: Icon, label, to }) => (
+            {visibleNavigationItems.map(({ icon: Icon, label, to }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -110,8 +118,8 @@ export function AppShell() {
             {logoutError ? <p role="alert" className="mb-4 text-red-700">{t("退出失败，请重试。")}{logoutError}</p> : null}
             <Outlet />
           </main>
-          <nav aria-label={locale === "zh-CN" ? "主导航" : "Main navigation"} className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden">
-            {navigationItems.map(({ icon: Icon, label, to }) => (
+          <nav aria-label={locale === "zh-CN" ? "主导航" : "Main navigation"} className="fixed inset-x-0 bottom-0 z-20 grid border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden" style={{ gridTemplateColumns: `repeat(${Math.max(1, visibleNavigationItems.length)}, minmax(0, 1fr))` }}>
+            {visibleNavigationItems.map(({ icon: Icon, label, to }) => (
               <NavLink key={to} to={to} aria-label={t(label)} className={({ isActive }) =>
                 cn("flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring",
                   isActive ? "text-primary" : "text-muted-foreground")}>
@@ -119,7 +127,7 @@ export function AppShell() {
                   <span className={cn("flex h-6 w-10 items-center justify-center rounded-lg", isActive && "bg-primary text-primary-foreground")}>
                     <Icon className="h-4 w-4" aria-hidden="true" />
                   </span>
-                  <span>{to === "/bom-presets" ? "BOM" : t(label)}</span>
+                  <span>{to === "/bom" || to === "/bom-presets" ? "BOM" : to === "/inventory-types" ? "其他" : t(label)}</span>
                 </>}
               </NavLink>
             ))}

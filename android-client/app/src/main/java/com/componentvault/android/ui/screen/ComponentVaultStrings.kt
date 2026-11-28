@@ -38,6 +38,7 @@ internal data class ShellStrings(
 ) {
     fun destinationLabel(destination: InventoryDestination): String = when (destination) {
         InventoryDestination.Inventory -> inventoryDestination
+        InventoryDestination.TypedInventory -> "其他库存"
         InventoryDestination.Movements -> movementsDestination
         InventoryDestination.Overview -> overviewDestination
         InventoryDestination.Settings -> settingsDestination

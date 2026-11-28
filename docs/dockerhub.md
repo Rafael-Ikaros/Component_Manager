@@ -2,7 +2,7 @@
 
 ## 部署者入口
 
-- **[群晖界面部署图文教程](docker-manual.md)**。跟随 DSM 实机截图创建两个独立容器，包含备份、替换和启动排障步骤。
+- **[群晖界面单容器部署图文教程](docker-manual.md)**。跟随 DSM 实机截图创建一个同时运行 API 与 Web 的应用容器，包含旧双容器迁移、备份和排障步骤。
 - [可选的 Compose 部署](docker-quickstart.md)。包含端口、挂载、首次配置和账户密钥说明。
 - [切换正式版与开发版](docker-channels.md) · [可选的网页一键更新](server-web-update.md)。
 
@@ -10,7 +10,7 @@
 
 `0.7.8` 和 `0.7.9-dev.29` 等旧固定版本使用配套的 API、Web 标签。从 `0.7.9-dev.8` 起，旧开发版的 Web 与 Updater 共用 `web-*` 管理镜像。
 
-正式版自 `0.7.9`、开发版自 `0.7.9-dev.30` 使用统一镜像。新部署选择 `rafaelikaros/component_manager:latest`、`dev` 或固定版本标签。API、Web 和可选 Updater 分别运行在独立容器，使用 `api`、`web`、`updater` 命令，默认启动 API。`web-*` 标签继续为已有部署提供默认启动 Web 的兼容入口。
+当前正式版与开发版的新部署均使用单容器布局：`rafaelikaros/component_manager:latest`、`:dev` 或固定版本标签默认启动 `app`，同一容器内同时运行 API 和 Web。只有可选 Updater 继续使用单独辅助容器。`web-*` 标签及 `web` 命令仅为旧版 API/Web 拆分部署保留兼容入口。
 
 ## 先分清账号、仓库和两种 Token
 
@@ -23,7 +23,7 @@
 | Docker Hub repository | `component_manager` |
 | 完整镜像名 | `rafaelikaros/component_manager` |
 
-GitHub 用户名和 Docker Hub namespace 不要求相同。填写 `DOCKERHUB_IMAGE` 时使用 `rafaelikaros/component_manager`，末尾不要加 `/`，也不要附加版本或 `latest`；API 与 Web 容器使用这个仓库。
+GitHub 用户名和 Docker Hub namespace 不要求相同。填写 `DOCKERHUB_IMAGE` 时使用 `rafaelikaros/component_manager`，末尾不要加 `/`，也不要附加版本或 `latest`；单容器应用及历史 Web 兼容镜像使用这个仓库。
 
 还要区分两种完全不同的凭据：
 
@@ -109,10 +109,10 @@ GitHub Secrets 的官方说明见 [Using secrets in GitHub Actions](https://docs
 6. 运行并等待 Docker 任务结束。
 
 `source_ref` 决定源码，`release_tag` 决定版本与渠道；发布前会检查二者指向同一提交。
-独立重跑只处理 Docker 镜像，沿用已有 Git tag。普通部署者可按[群晖独立容器教程](docker-manual.md#5-手动更新或切换渠道)或 [Compose 更新步骤](docker-quickstart.md#更新-api-和-web)更新容器。
+独立重跑只处理 Docker 镜像，沿用已有 Git tag。普通部署者可按[群晖单容器教程](docker-manual.md#5-更新单容器)或 [Compose 更新步骤](docker-quickstart.md#7-更新单容器)更新应用容器。
 手动触发方式见 [GitHub 官方说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)。
 
-旧版保留原有镜像布局。例如 dev.14 的固定标签是 `0.7.9-dev.14` 和 `web-0.7.9-dev.14`。统一版本的固定标签仍为 `<version>`，保留 `web-<version>` 作为旧配置兼容入口；推进渠道时使用 `dev / web-dev` 或 `latest / web-latest`。旧版 `updater-*` 标签保留，迁移方式见[网页更新指南](server-web-update.md#从独立-updater-镜像迁移)。
+旧版保留原有镜像布局。例如 dev.14 的固定标签是 `0.7.9-dev.14` 和 `web-0.7.9-dev.14`。当前应用固定标签 `<version>` 与渠道标签 `dev` / `latest` 启动单一 `app`；仍保留 `web-<version>`、`web-dev` 和 `web-latest` 作为旧 Web-only 容器兼容入口。历史 `updater-*` 标签保留，迁移方式见[网页更新指南](server-web-update.md#从独立-updater-镜像迁移)。
 
 补发时，CI 先核对已有固定标签的版本、提交和两种架构，复用符合预期的摘要，只推送缺失的镜像。标签存在但身份不匹配，或 Docker Hub 查询失败时，任务会停止。需要发布修订后的镜像时使用新的版本号。
 
@@ -124,25 +124,26 @@ Docker job 明确失败。changelog 发布并行执行原生附件与 Docker job
 
 ## 六、确认发布确实成功
 
-1. 确认 **Verify fixed images on Docker Hub** 成功。默认 API 与默认 Web 的固定标签都已核对摘要、架构和发布身份，发布步骤中已有镜像的构建应显示跳过。
-2. 如启用了 `promote_channel`，确认 **Verify real Web-triggered Compose update using fixed images** 成功。该步骤通过管理员 API 在隔离项目触发更新，检查 API/Web 容器替换、Updater 持续运行，以及测试库存、挂载和端口是否保留。
+1. 确认 **Verify fixed images on Docker Hub** 成功。单容器应用固定标签和旧 Web-only 兼容标签都已核对摘要、架构和发布身份，发布步骤中已有镜像的构建应显示跳过。
+2. 如启用了 `promote_channel`，确认 **Verify real Web-triggered Compose update using fixed images** 成功。该步骤通过管理员 API 在隔离项目触发更新，检查单一 `app` 容器替换、Updater 持续运行，以及测试库存、挂载和两个端口是否保留。
 3. 推进渠道时，确认渠道推进步骤成功。工作流按摘要更新两个浮动标签并回读验证。如果推进失败，工作流会尝试恢复已记录的上一组摘要。
 
 再到 [Docker Hub Tags](https://hub.docker.com/r/rafaelikaros/component_manager/tags) 确认：
 
-- 默认 API 和默认 Web 的固定标签均可查到，OCI `version` 和 `revision` 对应同一发布源。
+- 默认应用镜像与历史 Web 兼容标签均可查到，OCI `version` 和 `revision` 对应同一发布源。Web 兼容标签仅供旧拆分部署迁移使用。
 - 推进渠道后，同一镜像的固定标签与浮动标签摘要一致。
 - 清单包含 `linux/amd64` 和 `linux/arm64`。
 
-OCI 标签用于核对仓库中的镜像。容器启动后，从 API 的 `/health` 读取实际构建版本。从 dev.31 起，该版本由构建时写入镜像的文件提供，Web 版本由 Web 构建产物提供。排查部署时以[运行中容器和 API 的核对步骤](docker-manual.md#核对-web-和-api-版本)为准。
+OCI 标签用于核对仓库中的镜像。容器启动后，从单一 `app` 的 API `/health` 读取服务端构建版本；Web 构建版本来自同一镜像内的 Web 资源。排查部署时以[群晖单容器排障步骤](docker-manual.md#6-排障)为准。
 
-统一镜像发布工作流的验收包括在 `linux/amd64` 启动 API、Web、updater，验证健康、认证、任务持久化和 Web 资源。
+统一镜像发布工作流的验收包括在 `linux/amd64` 以单一 `app` 容器启动 API 与 Web，并单独启动可选 updater，验证两个服务健康、认证、任务持久化和 Web 资源。
 `linux/arm64` 参与构建与发布，容器启动和更新验证在 `linux/amd64` 运行器执行。
 
 本地有 Docker 时可额外检查；维护者通过 Actions 发布并不要求本机安装 Docker：
 
 ```sh
 docker buildx imagetools inspect rafaelikaros/component_manager:dev
+# Historical Web-only compatibility image; not used for new deployments.
 docker buildx imagetools inspect rafaelikaros/component_manager:web-dev
 ```
 

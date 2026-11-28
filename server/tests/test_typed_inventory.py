@@ -1,0 +1,427 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.config import get_settings
+from app.main import create_app
+
+HEADERS = {"Authorization": "Bearer test-token"}
+
+
+def _client(tmp_path: Path, monkeypatch) -> TestClient:
+    monkeypatch.setenv("API_TOKEN", "test-token")
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "typed-inventory.db"))
+    monkeypatch.setenv("MQTT_ENABLED", "false")
+    monkeypatch.setenv("WEB_INVENTORY_ENABLED", "true")
+    get_settings.cache_clear()
+    return TestClient(create_app())
+
+
+def _component(component_id: str, sku: str, *, category: str = "Resistor", package: str = "0603") -> dict:
+    return {
+        "id": component_id,
+        "sku": sku,
+        "name": "10K resistor",
+        "category": category,
+        "package_name": package,
+        "location": "Drawer A",
+        "description": None,
+        "quantity": 20,
+        "min_stock": 1,
+        "updated_at": "2026-06-01T00:00:00Z",
+        "deleted": False,
+    }
+
+
+def test_category_tree_and_server_auto_classification(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        groups = client.get("/admin-api/inventory/groups?inventory_type=component", headers=HEADERS)
+        assert groups.status_code == 200
+        all_groups = groups.json()["items"]
+        root = next(item for item in all_groups if item["id"] == "lcsc-component-library")
+        assert root["name"] == "元件库"
+        assert root["parent_id"] is None
+        resistor = next(item for item in all_groups if item["source_key"] == "resistor")
+        assert resistor["parent_id"] == root["id"]
+
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "test-phone",
+            "components": [_component("res-1", "R-10K-0603")],
+        })
+        assert pushed.status_code == 200, pushed.text
+        pulled = client.get("/sync/pull", headers=HEADERS)
+        assert pulled.status_code == 200, pulled.text
+        assignments = pulled.json()["component_group_assignments"]
+        assert len(assignments) == 1
+        assert assignments[0]["classification_method"] == "automatic"
+        leaf = next(item for item in pulled.json()["inventory_groups"] if item["id"] == assignments[0]["group_id"])
+        assert leaf["parent_id"] is not None
+        group_index = {item["id"]: item for item in pulled.json()["inventory_groups"]}
+        # New hierarchy is Library -> component type -> package leaf.
+        assert leaf["parent_id"] == resistor["id"]
+        assert group_index[resistor["id"]]["parent_id"] == root["id"]
+
+        manual = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "component-custom-resistors", "inventory_type": "component",
+            "parent_id": resistor["id"], "name": "精密电阻", "source": "custom",
+        })
+        assert manual.status_code == 201, manual.text
+        assigned = client.put("/admin-api/inventory/components/res-1/assignment", headers=HEADERS,
+                              json={"group_id": "component-custom-resistors"})
+        assert assigned.status_code == 200, assigned.text
+        assert assigned.json()["classification_method"] == "manual"
+
+        unknown = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "test-phone",
+            "components": [_component("unknown-1", "UNKNOWN-1", category="Unmapped catalog category", package="DIP")],
+        })
+        assert unknown.status_code == 200, unknown.text
+        preview = client.get("/admin-api/inventory/classification-migration/preview", headers=HEADERS)
+        assert preview.status_code == 200
+        assert preview.json()["unclassified"] == 1
+
+
+def test_component_tree_uses_only_library_type_and_package_levels(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        groups = client.get("/admin-api/inventory/groups?inventory_type=component", headers=HEADERS).json()["items"]
+        root = next(group for group in groups if group["id"] == "lcsc-component-library")
+        resistor = next(group for group in groups if group["source_key"] == "resistor")
+        assert resistor["parent_id"] == root["id"]
+
+        custom_type = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "component-custom-passives", "inventory_type": "component",
+            "parent_id": root["id"], "name": "无源器件", "source": "custom",
+        })
+        assert custom_type.status_code == 201, custom_type.text
+        custom_package = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "component-custom-package-0402", "inventory_type": "component",
+            "parent_id": custom_type.json()["id"], "name": "0402", "source": "custom",
+        })
+        assert custom_package.status_code == 201, custom_package.text
+
+        too_deep = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "component-custom-fourth-level", "inventory_type": "component",
+            "parent_id": custom_package.json()["id"], "name": "高精度", "source": "custom",
+        })
+        assert too_deep.status_code == 422
+        missing_parent = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "component-rootless", "inventory_type": "component",
+            "parent_id": None, "name": "根外分类", "source": "custom",
+        })
+        assert missing_parent.status_code == 422
+        assert client.post("/admin-api/inventory/groups/sync-lcsc", headers=HEADERS, json={}).status_code == 405
+
+
+def test_legacy_external_category_sync_is_stored_as_local_custom_node(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "legacy-category-phone",
+            "typed_inventory_protocol": 1,
+            "inventory_groups": [{
+                "id": "legacy-local-package", "inventory_type": "component",
+                "parent_id": "lcsc-root-resistor", "name": "0805",
+                "source": "lcsc-baseline", "source_key": "lcsc:12345",
+                "sort_order": 0, "updated_at": "2026-06-02T00:00:00Z",
+                "deleted": False,
+            }],
+        })
+        assert pushed.status_code == 200, pushed.text
+        groups = client.get("/admin-api/inventory/groups?inventory_type=component", headers=HEADERS).json()["items"]
+        package = next(group for group in groups if group["id"] == "legacy-local-package")
+        assert package["source"] == "custom"
+        assert package["source_key"] is None
+        assert package["parent_id"] == "lcsc-root-resistor"
+
+
+def test_legacy_deep_tree_migrates_to_package_nodes_without_losing_assignment(tmp_path: Path, monkeypatch) -> None:
+    from app.config import get_settings
+    from app.database import init_db
+    import sqlite3
+
+    with _client(tmp_path, monkeypatch) as client:
+        client.post("/sync/push", headers=HEADERS, json={"device_id": "legacy-tree-phone", "components": [
+            _component("legacy-tree-component", "LEGACY-0603"),
+        ]})
+    settings = get_settings()
+    connection = sqlite3.connect(settings.database_path)
+    connection.row_factory = sqlite3.Row
+    try:
+        now = "2026-06-02T00:00:00Z"
+        connection.execute("INSERT INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at) VALUES('legacy-package-mid','component','lcsc-root-resistor','贴片电阻','lcsc-baseline','lcsc:111',0,?)", (now,))
+        connection.execute("INSERT INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at) VALUES('legacy-package-leaf','component','legacy-package-mid','0603','lcsc-baseline','lcsc:11106',0,?)", (now,))
+        connection.execute("UPDATE component_group_assignments SET group_id='legacy-package-leaf' WHERE component_id='legacy-tree-component'")
+        connection.commit()
+    finally:
+        connection.close()
+    init_db(settings)
+    connection = sqlite3.connect(settings.database_path)
+    connection.row_factory = sqlite3.Row
+    try:
+        assignment = connection.execute("SELECT group_id FROM component_group_assignments WHERE component_id='legacy-tree-component'").fetchone()
+        group = connection.execute("SELECT * FROM inventory_groups WHERE id=?", (assignment['group_id'],)).fetchone()
+        parent = connection.execute("SELECT * FROM inventory_groups WHERE id=?", (group['parent_id'],)).fetchone()
+        assert group['name'] == "贴片电阻 / 0603"
+        expected_digest = __import__("hashlib").sha256(
+            "lcsc-root-resistor\0贴片电阻 / 0603".encode("utf-8")
+        ).hexdigest()[:24]
+        assert group['id'] == f"local-package-{expected_digest}"
+        assert parent['id'] == "lcsc-root-resistor"
+        assert connection.execute("SELECT deleted FROM inventory_groups WHERE id='legacy-package-leaf'").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        filament = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
+            "material": "PLA", "brand": "Example", "color_name": "Blue", "color_hex": "#3366ff",
+            "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "1000",
+        })
+        assert filament.status_code == 201, filament.text
+        filament_id = filament.json()["id"]
+        movement = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
+            "movement_type": "outbound", "quantity": "125", "reason": "打印消耗",
+        })
+        assert movement.status_code == 201, movement.text
+        assert movement.json()["remaining_weight_g"] == "875"
+        edited = client.put(f"/admin-api/inventory/filaments/{filament_id}", headers=HEADERS, json={
+            "material": "PLA", "brand": "Example Updated", "color_name": "Blue", "color_hex": "#3366ff",
+            "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "800",
+            "sku": "PLA-BLUE", "spool_weight_g": "220", "note": "sample spool",
+        })
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["brand"] == "Example Updated"
+        adjustments = client.get("/admin-api/inventory/movements?inventory_type=filament", headers=HEADERS).json()["items"]
+        assert any(row["movement_type"] == "adjustment" and row["quantity"] == "-75" for row in adjustments)
+        insufficient = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
+            "movement_type": "outbound", "quantity": "900", "reason": "过量测试",
+        })
+        assert insufficient.status_code == 409
+
+        area = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "misc-workbench", "inventory_type": "misc", "name": "工作台", "source": "custom",
+        })
+        assert area.status_code == 201, area.text
+        item = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
+            "name": "M3 螺丝", "sku": "SCREW-M3", "group_id": "misc-workbench",
+            "unit": "颗", "quantity": 30, "min_stock": 5,
+        })
+        assert item.status_code == 201, item.text
+        item_id = item.json()["id"]
+        rejected_silent_stock_edit = client.put(f"/admin-api/inventory/misc/{item_id}", headers=HEADERS, json={
+            "name": "M3 螺丝", "sku": "SCREW-M3", "group_id": "misc-workbench",
+            "unit": "颗", "quantity": 99, "min_stock": 5,
+        })
+        assert rejected_silent_stock_edit.status_code == 409
+        outbound = client.post(f"/admin-api/inventory/misc/{item_id}/movements", headers=HEADERS, json={
+            "movement_type": "outbound", "quantity": "6", "reason": "装配使用",
+        })
+        assert outbound.status_code == 201, outbound.text
+        listed = client.get("/admin-api/inventory/misc?group_id=misc-workbench", headers=HEADERS)
+        assert listed.status_code == 200
+        assert listed.json()["items"][0]["quantity"] == 24
+
+
+def test_pack_export_merge_and_replace_tombstones(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        first = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "test-phone", "components": [_component("pack-a", "PACK-A")],
+        })
+        assert first.status_code == 200, first.text
+        exported = client.get("/admin-api/backup/pack", headers=HEADERS)
+        assert exported.status_code == 200
+        assert exported.content[:2] == b"PK"
+
+        second = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "test-phone", "components": [_component("pack-b", "PACK-B")],
+        })
+        assert second.status_code == 200, second.text
+        imported = client.post("/admin-api/backup/pack/import?mode=replace", headers=HEADERS,
+                               files={"file": ("snapshot.pack", exported.content, "application/vnd.component-vault.pack+zip")})
+        assert imported.status_code == 200, imported.text
+        body = imported.json()
+        assert body["mode"] == "replace"
+        assert body["restored"]["tombstoned"] >= 1
+
+        pulled = client.get("/sync/pull", headers=HEADERS)
+        records = {item["id"]: item for item in pulled.json()["components"]}
+        assert records["pack-a"]["deleted"] is False
+        assert records["pack-a"]["updated_at"] > "2026-06-01T00:00:00"
+        assert records["pack-b"]["deleted"] is True
+
+
+def test_pack_rejects_corrupt_payload(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        result = client.post("/admin-api/backup/pack/import", headers=HEADERS,
+                             files={"file": ("broken.pack", b"not a zip", "application/octet-stream")})
+        assert result.status_code == 422
+
+
+def test_bom_preview_aggregates_duplicate_component_demand(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "test-phone", "components": [_component("bom-1", "BOM-1")],
+        })
+        assert pushed.status_code == 200, pushed.text
+        preview = client.post("/admin-api/bom/preview", headers=HEADERS, json={
+            "project_name": "Duplicate demand", "production_sets": 1,
+            "lines": [
+                {"id": "line-a", "component_id": "bom-1", "quantity_per_set": 12},
+                {"id": "line-b", "component_id": "bom-1", "quantity_per_set": 9},
+            ],
+        })
+        assert preview.status_code == 200, preview.text
+        result = preview.json()
+        assert result["can_issue"] is False
+        assert result["shortage_count"] == 1
+        assert result["lines"][0]["shortage"] == 1
+        assert result["lines"][1]["shortage"] == 0
+
+
+def test_pack_merge_keeps_items_absent_from_imported_snapshot(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        first = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "test-phone", "components": [_component("merge-a", "MERGE-A")],
+        })
+        assert first.status_code == 200, first.text
+        exported = client.get("/admin-api/backup/pack", headers=HEADERS)
+        assert exported.status_code == 200
+
+        second = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "test-phone", "components": [_component("merge-b", "MERGE-B")],
+        })
+        assert second.status_code == 200, second.text
+        imported = client.post("/admin-api/backup/pack/import?mode=merge", headers=HEADERS,
+                               files={"file": ("snapshot.pack", exported.content, "application/vnd.component-vault.pack+zip")})
+        assert imported.status_code == 200, imported.text
+        pulled = client.get("/sync/pull", headers=HEADERS)
+        records = {item["id"]: item for item in pulled.json()["components"]}
+        assert records["merge-a"]["deleted"] is False
+        assert records["merge-b"]["deleted"] is False
+
+
+def test_typed_inventory_sync_push_pull_roundtrip(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        updated = "2026-11-29T00:00:00Z"
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "android-test",
+            "typed_inventory_protocol": 1,
+            "components": [_component("sync-component", "SYNC-COMPONENT")],
+            "inventory_groups": [{
+                "id": "sync-misc-area", "inventory_type": "misc", "parent_id": None,
+                "name": "同步区域", "source": "custom", "sort_order": 2, "updated_at": updated,
+            }],
+            "component_group_assignments": [{
+                "component_id": "sync-component", "group_id": "lcsc-root-resistor",
+                "classification_method": "manual", "confidence": 100, "updated_at": updated,
+            }],
+            "filament_inventory": [{
+                "id": "sync-filament", "material": "PETG", "brand": "Sync Brand", "color_name": "Gray",
+                "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "920",
+                "updated_at": updated,
+            }],
+            "misc_inventory": [{
+                "id": "sync-misc", "name": "M4 螺母", "group_id": "sync-misc-area", "unit": "颗",
+                "quantity": 18, "min_stock": 2, "updated_at": updated,
+            }],
+            "typed_inventory_movements": [{
+                "id": "sync-misc-movement", "inventory_type": "misc", "item_id": "sync-misc",
+                "movement_type": "inbound", "quantity": "18", "unit": "颗", "reason": "初始入库",
+                "happened_at": updated, "updated_at": updated,
+            }],
+        })
+        assert pushed.status_code == 200, pushed.text
+        assert pushed.json()["accepted_typed_inventory"] == 5
+        pulled = client.get("/sync/pull", headers=HEADERS).json()
+        assert any(row["id"] == "sync-misc-area" for row in pulled["inventory_groups"])
+        assert any(row["id"] == "sync-filament" for row in pulled["filament_inventory"])
+        assert any(row["id"] == "sync-misc" for row in pulled["misc_inventory"])
+        assert any(row["id"] == "sync-misc-movement" for row in pulled["typed_inventory_movements"])
+        assert any(row["component_id"] == "sync-component" and row["classification_method"] == "manual"
+                   for row in pulled["component_group_assignments"])
+
+
+def test_pack_replace_restores_filament_misc_groups_and_movements(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        area = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "pack-misc-area", "inventory_type": "misc", "parent_id": None,
+            "name": "PACK 区域", "source": "custom",
+        })
+        assert area.status_code == 201, area.text
+        filament = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
+            "id": "pack-filament", "material": "PLA", "brand": "Pack Brand", "color_name": "Red",
+            "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "1000",
+        })
+        assert filament.status_code == 201, filament.text
+        misc = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
+            "id": "pack-misc", "name": "PACK 螺丝", "group_id": "pack-misc-area",
+            "unit": "颗", "quantity": 10, "min_stock": 2,
+        })
+        assert misc.status_code == 201, misc.text
+        snapshot = client.get("/admin-api/backup/pack", headers=HEADERS)
+        assert snapshot.status_code == 200
+
+        consumed = client.post("/admin-api/inventory/filaments/pack-filament/movements", headers=HEADERS, json={
+            "movement_type": "outbound", "quantity": "250", "reason": "恢复测试前消耗",
+        })
+        assert consumed.status_code == 201
+        client.post("/admin-api/inventory/misc/pack-misc/movements", headers=HEADERS, json={
+            "movement_type": "outbound", "quantity": "3", "reason": "恢复测试前出库",
+        })
+        extra = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
+            "id": "pack-extra", "name": "恢复后应删除", "group_id": "pack-misc-area",
+            "unit": "件", "quantity": 1,
+        })
+        assert extra.status_code == 201, extra.text
+
+        restored = client.post("/admin-api/backup/pack/import?mode=replace", headers=HEADERS,
+                               files={"file": ("snapshot.pack", snapshot.content, "application/vnd.component-vault.pack+zip")})
+        assert restored.status_code == 200, restored.text
+        filaments = client.get("/admin-api/inventory/filaments", headers=HEADERS).json()["items"]
+        assert next(item for item in filaments if item["id"] == "pack-filament")["remaining_weight_g"] == "1000"
+        misc_items = client.get("/admin-api/inventory/misc", headers=HEADERS).json()["items"]
+        assert next(item for item in misc_items if item["id"] == "pack-misc")["quantity"] == 10
+        assert all(item["id"] != "pack-extra" for item in misc_items)
+        pulled = client.get("/sync/pull", headers=HEADERS).json()
+        assert next(item for item in pulled["misc_inventory"] if item["id"] == "pack-extra")["deleted"] is True
+        assert any(item["id"] == "pack-misc-area" for item in pulled["inventory_groups"])
+
+
+def test_pack_merge_does_not_restore_allocations_from_an_older_component_snapshot(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        location = client.post("/admin-api/storage-locations", headers=HEADERS, json={
+            "request_id": "loc-pack-merge", "id": "pack-shelf", "name": "PACK Shelf",
+        })
+        assert location.status_code == 201, location.text
+        component = client.post("/admin-api/components", headers=HEADERS, json={
+            "request_id": "component-pack-merge", "sku": "PACK-MERGE-ALLOC", "name": "Allocation test",
+            "category": "Resistor", "package_name": "0603", "description": "merge allocation",
+            "min_stock": 0, "location_id": "pack-shelf",
+        })
+        assert component.status_code == 201, component.text
+        component_id = component.json()["id"]
+        first_movement = client.post(f"/admin-api/components/{component_id}/movements", headers=HEADERS, json={
+            "request_id": "movement-pack-merge-1", "expected_updated_at": component.json()["updated_at"],
+            "movement_type": "inbound", "quantity": 10, "reason": "initial stock", "location_id": "pack-shelf",
+        })
+        assert first_movement.status_code == 200, first_movement.text
+        old_snapshot = client.get("/admin-api/backup/pack", headers=HEADERS)
+        assert old_snapshot.status_code == 200
+
+        current = first_movement.json()
+        second_movement = client.post(f"/admin-api/components/{component_id}/movements", headers=HEADERS, json={
+            "request_id": "movement-pack-merge-2", "expected_updated_at": current["updated_at"],
+            "movement_type": "inbound", "quantity": 10, "reason": "new stock", "location_id": "pack-shelf",
+        })
+        assert second_movement.status_code == 200, second_movement.text
+        assert second_movement.json()["allocations"] == [{"location_id": "pack-shelf", "quantity": 20}]
+
+        merged = client.post("/admin-api/backup/pack/import?mode=merge", headers=HEADERS,
+                             files={"file": ("older.pack", old_snapshot.content, "application/vnd.component-vault.pack+zip")})
+        assert merged.status_code == 200, merged.text
+        after = client.get(f"/admin-api/components/{component_id}", headers=HEADERS)
+        assert after.status_code == 200, after.text
+        assert after.json()["allocations"] == [{"location_id": "pack-shelf", "quantity": 20}]
+        assert after.json()["quantity"] == 20

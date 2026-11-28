@@ -40,7 +40,7 @@ export function ServerAboutCard() {
   const apiBuild = info.data?.version ? info.data : health.data;
   const apiVersion = apiBuild?.version;
   const manualGuideUrl = info.data
-    ? `${info.data.repository_url}/blob/master/docs/docker-manual.md#更新-api-容器`
+    ? `${info.data.repository_url}/blob/master/docs/docker-manual.md#5-更新单容器`
     : "";
   const versionsDiffer = apiVersion && apiVersion !== "source" && WEB_BUILD.version !== "source"
     && withoutTagPrefix(apiVersion) !== withoutTagPrefix(WEB_BUILD.version);
@@ -70,7 +70,7 @@ export function ServerAboutCard() {
     </dl>
     {versionsDiffer ? <p className="text-sm text-muted-foreground">
       {t("Web 与 API 版本不同。请核对管理台连接的 API 地址和该容器的镜像。")}
-      {manualGuideUrl ? <> <a className="underline" href={manualGuideUrl} target="_blank" rel="noreferrer">{t("更新 API 容器")}</a></> : null}
+      {manualGuideUrl ? <> <a className="underline" href={manualGuideUrl} target="_blank" rel="noreferrer">{t("更新应用容器")}</a></> : null}
     </p> : null}
     {info.data ? <>
       <div className="space-y-2">
