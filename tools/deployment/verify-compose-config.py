@@ -69,11 +69,16 @@ def main() -> None:
             assert app_override["environment"]["API_TOKEN"] == "compose-ci-token"
             assert app_override["environment"]["ADMIN_WEB_ORIGINS"] == "http://localhost:8081"
             assert app_override["environment"]["WEB_INVENTORY_ENABLED"] in (True, "true")
-            for channel in ("latest", "dev"):
-                selected = render(compose_file, os.devnull, {"COMPONENT_VAULT_DOCKER_CHANNEL": channel})
-                assert selected["services"]["app"]["image"] == f"rafaelikaros/component_manager:{channel}"
             assert not any(volume["target"] == "/var/run/docker.sock"
                            for service in empty["services"].values() for volume in service.get("volumes", []))
+
+        # Only the Docker Hub template selects the published latest/dev channels.
+        # The local-build template intentionally keeps its fixed component-vault:local image.
+        for channel in ("latest", "dev"):
+            selected = render(COMPOSE_FILES[1], os.devnull, {"COMPONENT_VAULT_DOCKER_CHANNEL": channel})
+            image = selected["services"]["app"]["image"]
+            expected = f"rafaelikaros/component_manager:{channel}"
+            assert image == expected, (channel, image)
 
         watched = render(COMPOSE_FILES[1], os.devnull, extra_files=(ROOT / "docker-compose.watchtower.yml",))
         assert set(watched["services"]) == {"app", "watchtower"}
