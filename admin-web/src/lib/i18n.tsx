@@ -197,8 +197,6 @@ export const en = {
   "刷新": "Refresh",
   "暂无记录": "No records yet",
   "结果": "Result", "成功": "Success", "冲突": "Conflict", "拒绝": "Rejected", "服务端数据来源：": "Server data source: ",
-  "同步": "Sync",
-  "设置": "Settings",
   "元件库存": "Component inventory",
   "其他库存": "Other inventory",
   "BOM 配料": "BOM kitting",

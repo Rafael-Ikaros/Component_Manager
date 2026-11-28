@@ -872,7 +872,7 @@ class BluetoothLabelPrintUiTest {
                     offset.xMm, offset.yMm)).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText(context.getString(R.string.label_ui_paper_summary,
-                "40.0", "60.0", "90"), substring = true).assertExists()
+                "40.0", "60.0", "90"), substring = true, useUnmergedTree = true).assertExists()
             assertEquals(m1Offset, preferences.loadOffset(m1.first))
             assertEquals(p1Offset, preferences.loadOffset(p1.first))
         }
