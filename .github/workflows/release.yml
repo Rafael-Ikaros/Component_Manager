@@ -33,13 +33,13 @@ on:
         type: boolean
     secrets:
       ANDROID_KEYSTORE_BASE64:
-        required: true
+        required: false
       ANDROID_KEYSTORE_PASSWORD:
-        required: true
+        required: false
       ANDROID_KEY_ALIAS:
-        required: true
+        required: false
       ANDROID_KEY_PASSWORD:
-        required: true
+        required: false
   workflow_dispatch:
     inputs:
       source_ref:
@@ -176,6 +176,8 @@ jobs:
   android-release:
     runs-on: ubuntu-latest
     needs: prepare
+    outputs:
+      asset_name: ${{ steps.normalize_android_artifact.outputs.asset_name }}
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -218,42 +220,73 @@ jobs:
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Validate Android signing secrets
+      - name: Configure Android release signing
+        id: signing
+        shell: bash
         run: |
-          for key in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!key}" ]; then
-              echo "Missing required GitHub secret: $key"
-              exit 1
-            fi
+          keys=(ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD)
+          provided=0
+          for key in "${keys[@]}"; do
+            if [ -n "${!key}" ]; then ((provided+=1)); fi
           done
+          if (( provided == ${#keys[@]} )); then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-release.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/android-release.keystore" >> "$GITHUB_ENV"
+            echo 'signed=true' >> "$GITHUB_OUTPUT"
+          elif (( provided == 0 )); then
+            echo '::notice::Android signing secrets are not configured. Building a debug-signed fallback APK; configure all four secrets for a production release APK.'
+            echo 'signed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo '::error::Configure all four Android signing secrets or leave all four empty.'
+            exit 1
+          fi
 
-      - name: Decode Android keystore
-        run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-release.keystore"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/android-release.keystore" >> "$GITHUB_ENV"
-
-      - name: Build signed Android release APK
+      - name: Build Android APK
+        id: build_android
         env:
           COMPONENT_VERSION: ${{ needs.prepare.outputs.component_version }}
           ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.android_version_code }}
+          ANDROID_SIGNED: ${{ steps.signing.outputs.signed }}
+        shell: bash
         run: |
           version_args=()
           if [ -n "$COMPONENT_VERSION" ]; then
             version_args+=("-PcomponentVersionName=$COMPONENT_VERSION" "-PcomponentVersionCode=$ANDROID_VERSION_CODE")
           fi
-          gradle -p android-client assembleRelease "${version_args[@]}"
+          if [ "$ANDROID_SIGNED" = 'true' ]; then
+            gradle -p android-client assembleRelease "${version_args[@]}"
+            echo 'variant=release' >> "$GITHUB_OUTPUT"
+          else
+            gradle -p android-client assembleDebug "${version_args[@]}"
+            echo 'variant=debug' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Normalize Android artifact name
+        id: normalize_android_artifact
+        env:
+          ANDROID_VARIANT: ${{ steps.build_android.outputs.variant }}
+        shell: bash
         run: |
           mkdir -p artifacts/android
-          APK_PATH=$(find android-client/app/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
-          cp "$APK_PATH" artifacts/android/component-vault-android-release.apk
+          if [ "$ANDROID_VARIANT" = 'release' ]; then
+            APK_PATH=$(find android-client/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+            ASSET_NAME='component-vault-android-release.apk'
+          else
+            APK_PATH=$(find android-client/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+            ASSET_NAME='component-vault-android-debug-fallback.apk'
+          fi
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo '::error::Android APK output was not found.'
+            exit 1
+          fi
+          cp "$APK_PATH" "artifacts/android/$ASSET_NAME"
+          echo "asset_name=$ASSET_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v7
         with:
           name: android-release-apk
-          path: artifacts/android/component-vault-android-release.apk
+          path: artifacts/android/*.apk
           if-no-files-found: error
 
   admin-web-release:
@@ -339,8 +372,9 @@ jobs:
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           COMPONENT_VERSION: ${{ needs.prepare.outputs.component_version }}
           ANDROID_ONLY: ${{ inputs.android_only }}
+          ANDROID_ASSET_NAME: ${{ needs.android-release.outputs.asset_name }}
         run: |
-          release_assets=(release-assets/android/component-vault-android-release.apk)
+          release_assets=("release-assets/android/$ANDROID_ASSET_NAME")
           if [ "$ANDROID_ONLY" != "true" ]; then
             release_assets+=(release-assets/admin-web/component-vault-admin-web.zip)
           fi

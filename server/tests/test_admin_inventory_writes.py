@@ -787,8 +787,10 @@ def test_bulk_delete_uses_only_authenticated_accounts_inventory(
     tmp_path: Path, monkeypatch
 ) -> None:
     with _client(tmp_path, monkeypatch, True) as client:
-        users = [client.post("/admin-api/accounts", headers=HEADERS, json={"name": name}).json()
-                 for name in ("Alice", "Bob")]
+        users = [client.post("/admin-api/accounts", headers=HEADERS, json={
+            "name": name,
+            "permissions": ["inventory.read", "inventory.write", "inventory.delete"],
+        }).json() for name in ("Alice", "Bob")]
         item = {
             "id": "shared-id", "sku": "SHARED", "name": "Part", "category": "Test",
             "package_name": "SMD", "location": "Shelf", "quantity": 3,

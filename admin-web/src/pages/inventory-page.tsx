@@ -361,23 +361,25 @@ export function InventoryPage() {
                   <Detail label={t("更新时间")} value={formatDateTime(detail.data.updated_at, locale)} />
                 </dl></>
               ) : detail.loading ? <p className="text-sm text-muted-foreground" aria-live="polite">{t("正在加载详情…")}</p> : null}
-              <ComponentCategoryAssignment componentId={detail.data.id} enabled={inventoryEnabled} />
-              <InventoryActions
-                scope="component"
-                enabled={inventoryEnabled}
-                component={detail.data}
-                locations={locations.data ?? []}
-                onLocationsChanged={() => void locations.reload()}
-                onChanged={(value) => {
-                  if (value) setSelectedId(value.id);
-                  void reload();
-                  void detail.reload();
-                }}
-                onDeleted={() => {
-                  setSelectedId(null);
-                  void reload();
-                }}
-              />
+              {detail.data ? <>
+                <ComponentCategoryAssignment componentId={detail.data.id} enabled={inventoryEnabled} />
+                <InventoryActions
+                  scope="component"
+                  enabled={inventoryEnabled}
+                  component={detail.data}
+                  locations={locations.data ?? []}
+                  onLocationsChanged={() => void locations.reload()}
+                  onChanged={(value) => {
+                    if (value) setSelectedId(value.id);
+                    void reload();
+                    void detail.reload();
+                  }}
+                  onDeleted={() => {
+                    setSelectedId(null);
+                    void reload();
+                  }}
+                />
+              </> : null}
             </CardContent>
           </Card>
         </ResponsiveInventoryDetail>
