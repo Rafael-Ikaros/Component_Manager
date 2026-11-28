@@ -34,6 +34,21 @@ def render(path: Path, env_file: str, overrides: dict[str, str] | None = None,
     return json.loads(result.stdout)
 
 
+def published_port_mappings(service: dict) -> set[str]:
+    """Normalize Compose JSON port objects to host:container mappings."""
+    mappings: set[str] = set()
+    for port in service.get("ports", []):
+        if isinstance(port, dict):
+            published = port.get("published")
+            target = port.get("target")
+            if published is not None and target is not None:
+                mappings.add(f"{published}:{target}")
+        elif isinstance(port, str):
+            # Keep compatibility with Compose implementations returning short syntax.
+            mappings.add(port)
+    return mappings
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as directory:
         fake_env = Path(directory) / "fake.env"
@@ -47,7 +62,7 @@ def main() -> None:
             assert set(empty["services"]) == {"app"}, (compose_file.name, empty["services"].keys())
             app = empty["services"]["app"]
             app_override = overridden["services"]["app"]
-            assert set(app["ports"]) == {"8787:8787", "8081:80"}, app["ports"]
+            assert published_port_mappings(app) == {"8787:8787", "8081:80"}, app["ports"]
             assert any(volume.get("target") == "/data" for volume in app["volumes"])
             assert app["labels"]["io.componentvault.compose-layout"] == "single"
             assert all(app["environment"].get(key) in (None, "") for key in ENV_KEYS)
@@ -72,7 +87,7 @@ def main() -> None:
         assert services["app"]["labels"]["io.componentvault.compose-layout"] == "single"
         assert services["app"]["environment"]["UPDATER_URL"] == "http://updater:8790"
         assert services["app"]["image"] == services["updater"]["image"]
-        assert set(services["app"]["ports"]) == {"8787:8787", "8081:80"}
+        assert published_port_mappings(services["app"]) == {"8787:8787", "8081:80"}, services["app"]["ports"]
         updater = services["updater"]
         assert updater["command"] == ["updater"] and not updater.get("ports")
         assert any(volume["target"] == "/var/run/docker.sock" for volume in updater["volumes"])
