@@ -417,7 +417,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             var current: String? = id
             while (current != null && seen.add(current)) {
                 path += current
-                if (current == PARTS_ROOT_ID) return path
+                if (current == WarehouseTreeRepository.PARTS_ROOT_ID) return path
                 current = parentById[current]
             }
             return null
@@ -448,8 +448,8 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         }
 
         if (enqueueChanges) {
-            enqueueEntity(db, "inventory_group", FILAMENT_ROOT_ID, now)
-            enqueueEntity(db, "inventory_group", PARTS_ROOT_ID, now)
+            enqueueEntity(db, "inventory_group", WarehouseTreeRepository.FILAMENT_ROOT_ID, now)
+            enqueueEntity(db, "inventory_group", WarehouseTreeRepository.PARTS_ROOT_ID, now)
         }
         InventoryClassificationService.classifyUnassigned(db)
         normalizeComponentPackageLocations(db, now, enqueueChanges)

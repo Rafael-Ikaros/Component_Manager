@@ -117,8 +117,8 @@ internal object WarehouseTreeRepository {
                 val parts = location.name.split('/', limit = 2)
                 if (parts.size != 2) return@mapNotNull null
                 val kind = normalize(parts[0])
-                val package = normalize(parts[1])
-                if (package != packageText) return@mapNotNull null
+                val packageName = normalize(parts[1])
+                if (packageName != packageText) return@mapNotNull null
                 val kindKey = componentTypeKey(kind)
                 val matches = if (categoryKey != null && kindKey != null) {
                     categoryKey == kindKey

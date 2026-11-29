@@ -61,7 +61,9 @@ class ComponentPayload(BaseModel):
     name: str = Field(min_length=1, max_length=4000)
     category: str = Field(min_length=1, max_length=120)
     package_name: str = Field(min_length=1, max_length=120)
-    location: str = Field(min_length=1, max_length=120)
+    # Empty location represents a deliberately unassigned component. Do not
+    # synthesize a default warehouse location during sync serialization.
+    location: str = Field(max_length=120)
     description: str | None = None
     quantity: int = Field(ge=0, le=2147483647, strict=True)
     min_stock: int = Field(default=0, ge=0, le=2147483647, strict=True)

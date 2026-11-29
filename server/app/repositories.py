@@ -150,7 +150,7 @@ def pull_sync_snapshot(
             ).fetchall()
         components = [
             _row_to_component(
-                row, load_allocations(connection, row["id"])
+                row, (load_allocations(connection, row["id"]) or None)
                 if row["inventory_managed"] else None,
             )
             for row in component_rows

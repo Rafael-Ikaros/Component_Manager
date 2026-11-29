@@ -137,6 +137,9 @@ def test_accounts_isolate_sync_and_web_inventory(tmp_path: Path, monkeypatch) ->
             "/sync/pull", headers=_headers(bob["api_token"], bob["account_id"]),
         ).json()
         assert pulled["components"][0]["quantity"] == 9
+        web_component = next(item for item in pulled["components"] if item["sku"] == "WEB-SKU")
+        assert web_component["location"] == ""
+        assert web_component["allocations"] is None
         assert restarted.get("/auth/me", headers=_headers(new_token)).status_code == 401
     get_settings.cache_clear()
 
