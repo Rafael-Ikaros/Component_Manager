@@ -118,30 +118,6 @@ class BatchJlcDatabaseTest {
         assertEquals(2, number("SELECT quantity FROM components WHERE id='${saved.id}'"))
     }
 
-    @Test
-    fun batchJlcCommitAutomaticallyCreatesMissingKindAndPackageLeaf() = runBlocking {
-        val scanned = row("scan-with-new-package", "C99999", "2", "").copy(
-            category = "自定义高速器件",
-            packageName = "QFN-32",
-        )
-
-        val result = repository.commitBatchJlc("auto-created-tree", listOf(scanned))
-        assertTrue(result.isSuccess, result.message)
-
-        val saved = repository.loadComponents().single { it.sku == "C99999" }
-        assertTrue(saved.location.isNotBlank())
-        assertEquals("自定义高速器件 / QFN-32", scalarText(
-            "SELECT name FROM storage_locations WHERE id='${saved.location}' AND deleted=0",
-        ))
-        assertEquals(saved.location, scalarText(
-            "SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}' AND deleted=0",
-        ))
-        assertEquals(2, number(
-            "SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='${saved.location}'",
-        ))
-        assertEquals(2, number("SELECT quantity FROM components WHERE id='${saved.id}'"))
-    }
-
     @Test fun versionFiveCostMigrationPreservesExistingData() {
         val helper = InventoryDatabaseHelper(context)
         SQLiteDatabase.create(null).use { db ->

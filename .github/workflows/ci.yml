@@ -209,6 +209,7 @@ jobs:
           --tests 'com.componentvault.android.data.IssueReportBuilderTest'
           --tests 'com.componentvault.android.data.ImportLookupRequestGateTest'
           --tests 'com.componentvault.android.data.BatchJlcDatabaseTest'
+          --tests 'com.componentvault.android.data.WarehouseTreeRepositoryTest'
           --tests 'com.componentvault.android.data.BatchJlcModelsTest'
           --tests 'com.componentvault.android.data.BatchCodeImportParserTest'
           --tests 'com.componentvault.android.data.ScannedBarcodeSelectorTest'

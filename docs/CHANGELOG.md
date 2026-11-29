@@ -17,6 +17,8 @@ bump: patch
 
 <!-- Add unreleased notes below this line. -->
 
+- 修复 Android 库存回归测试中重复定义的扫码自动建类用例；将 `WarehouseTreeRepositoryTest` 纳入 CI，确保空根仓库、分类创建、自动封装叶节点与数据库迁移路径实际参与回归验证。
+
 - 修复 Android 耗材/零件库存页面中的数据库变更 Lambda 参数绑定；补齐预览环境的耗材和零件导航标题，使主源码编译与运行时导航字符串模型保持一致。
 
 - Android 耗材库存和零件库存调整为与元件库存并列的独立页面；两页均使用与元件库存一致的悬浮导入入口。
