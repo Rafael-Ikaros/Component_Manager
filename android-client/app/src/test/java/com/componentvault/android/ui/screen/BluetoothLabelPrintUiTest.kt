@@ -5,6 +5,7 @@ import android.app.Application
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -12,9 +13,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -66,6 +69,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -719,15 +723,27 @@ class BluetoothLabelPrintUiTest {
 
     @Test
     fun emptySavedQueueWithoutNewLabelIntentKeepsRotation() {
-        val store = LabelPrintQueueStore(context)
-        LabelPaperPresetStore(context) // Complete migration before clearing the more recent paper selection.
-        val paperPreferences = context.getSharedPreferences("m1_label_print", Context.MODE_PRIVATE)
+        val fixtureContext = object : ContextWrapper(compose.activity) {
+            private val fixtureFiles = File(context.filesDir, "empty-queue-rotation").apply { mkdirs() }
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = fixtureFiles
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("empty-queue-rotation-$name", mode)
+        }
+        val store = LabelPrintQueueStore(fixtureContext)
+        val paper = M1TestPaperProfile(40f, 60f, 90)
+        val papers = LabelPaperPresetStore(fixtureContext)
+        val paperPreferences = fixtureContext.getSharedPreferences("m1_label_print", Context.MODE_PRIVATE)
         paperPreferences.edit().remove("last_paper").commit()
-        store.save(LabelPrintQueue(paper = M1TestPaperProfile(40f, 60f, 90)))
+        store.save(LabelPrintQueue(paper = paper))
         try {
+            assertEquals(paper, store.load().paper)
+            assertEquals(null, papers.last())
             val paperSummary = context.getString(R.string.label_ui_paper_summary, "40.0", "60.0", "90")
             setLabelContent {
-                MaterialTheme { BluetoothLabelPrintScreen(emptyList(), null, onDismiss = {}) }
+                CompositionLocalProvider(LocalContext provides fixtureContext) {
+                    MaterialTheme { BluetoothLabelPrintScreen(emptyList(), null, onDismiss = {}) }
+                }
             }
             compose.waitUntil(10_000) {
                 compose.onAllNodes(hasTestTag("label_editor_paper") and isEnabled() and hasText(paperSummary))
