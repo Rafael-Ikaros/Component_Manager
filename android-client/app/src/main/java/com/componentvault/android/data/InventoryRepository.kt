@@ -689,16 +689,18 @@ class InventoryRepository(
         val result = mutableListOf<TypedLowStockItem>()
         db.rawQuery(
             """
-            SELECT id, 'filament' AS inventory_type,
-                COALESCE(brand,'') || ' / ' || COALESCE(material,'') || ' / ' || COALESCE(color_name,'') AS name,
-                COALESCE(sku,'') AS subtitle, remaining_weight_g AS quantity, 'g' AS unit, min_stock_g AS minimum
-            FROM filament_inventory
-            WHERE deleted=0 AND CAST(min_stock_g AS REAL)>0 AND CAST(remaining_weight_g AS REAL)<=CAST(min_stock_g AS REAL)
-            UNION ALL
-            SELECT id, 'misc' AS inventory_type, name, COALESCE(sku,'') AS subtitle,
-                CAST(quantity AS TEXT) AS quantity, unit, CAST(min_stock AS TEXT) AS minimum
-            FROM misc_inventory
-            WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock
+            SELECT * FROM (
+                SELECT id, 'filament' AS inventory_type,
+                    COALESCE(brand,'') || ' / ' || COALESCE(material,'') || ' / ' || COALESCE(color_name,'') AS name,
+                    COALESCE(sku,'') AS subtitle, remaining_weight_g AS quantity, 'g' AS unit, min_stock_g AS minimum
+                FROM filament_inventory
+                WHERE deleted=0 AND CAST(min_stock_g AS REAL)>0 AND CAST(remaining_weight_g AS REAL)<=CAST(min_stock_g AS REAL)
+                UNION ALL
+                SELECT id, 'misc' AS inventory_type, name, COALESCE(sku,'') AS subtitle,
+                    CAST(quantity AS TEXT) AS quantity, unit, CAST(min_stock AS TEXT) AS minimum
+                FROM misc_inventory
+                WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock
+            ) AS typed_low_stock
             ORDER BY CAST(quantity AS REAL) ASC
             LIMIT 6
             """.trimIndent(), null,

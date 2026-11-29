@@ -7,6 +7,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.runBlocking
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -16,7 +17,7 @@ class TypedInventorySchemaMigrationTest {
     private val context: Application get() = RuntimeEnvironment.getApplication()
 
     @Test
-    fun versionFifteenAddsMiscMinimumStockWithoutLosingExistingRows() {
+    fun versionFifteenAddsMiscMinimumStockAndDashboardQueriesWithoutLosingExistingRows() = runBlocking {
         context.deleteDatabase("component-vault.db")
         val schemaHelper = InventoryDatabaseHelper(context)
         try {
@@ -56,11 +57,16 @@ class TypedInventorySchemaMigrationTest {
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
             }
             assertTrue("min_stock" in columns)
+            db.execSQL("UPDATE misc_inventory SET min_stock=8 WHERE id='legacy-part'")
             db.rawQuery("SELECT quantity,min_stock FROM misc_inventory WHERE id='legacy-part'", null).use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals(7, cursor.getInt(0))
-                assertEquals(0, cursor.getInt(1))
+                assertEquals(8, cursor.getInt(1))
             }
+            // Exercise the exact SQL used by the home low-stock dashboard.
+            val dashboard = InventoryRepository(context).loadDashboardSnapshot()
+            assertEquals(1, dashboard.lowStockCount)
+            assertTrue(dashboard.typedLowStockItems.any { it.id == "legacy-part" && it.inventoryType == "misc" })
         } finally {
             upgradeHelper.close()
         }

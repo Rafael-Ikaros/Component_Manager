@@ -155,6 +155,7 @@ jobs:
           --tests 'com.componentvault.android.ui.screen.ComponentPhotoSessionTest'
           --tests 'com.componentvault.android.data.InventoryPhotoSyncTest'
           --tests 'com.componentvault.android.data.ImportLearningPersistenceTest'
+          --tests 'com.componentvault.android.data.TypedInventorySchemaMigrationTest'
           --tests 'com.componentvault.android.model.ImportMappingPriorityTest'
           --tests 'com.componentvault.android.ui.screen.QuantityStepperTest'
           --info --console=plain 2>&1 | tee android-stock-tests.log

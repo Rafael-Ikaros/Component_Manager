@@ -151,15 +151,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             normalizeWarehouseTree(db, enqueueChanges = true)
         }
         if (oldVersion < 13 && newVersion >= 13) {
-            val miscColumns = db.rawQuery("PRAGMA table_info(misc_inventory)", null).use { cursor ->
-                buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
-            }
-            if ("image_url" !in miscColumns) db.execSQL("ALTER TABLE misc_inventory ADD COLUMN image_url TEXT")
-        // Version 16 introduced the typed-parts minimum-stock field. Older databases
-        // already had misc_inventory, so CREATE TABLE IF NOT EXISTS cannot add it.
-        if ("min_stock" !in miscColumns) {
-            db.execSQL("ALTER TABLE misc_inventory ADD COLUMN min_stock INTEGER NOT NULL DEFAULT 0 CHECK(min_stock >= 0)")
-        }
             normalizeComponentCategoryTree(db, enqueueChanges = true)
             normalizeWarehouseTree(db, enqueueChanges = true)
         }
@@ -353,6 +344,11 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
         }
         if ("image_url" !in miscColumns) db.execSQL("ALTER TABLE misc_inventory ADD COLUMN image_url TEXT")
+        // misc_inventory existed before v16. Always inspect its real schema here:
+        // a v15 -> v16 upgrade does not enter the older (<13) migration branch.
+        if ("min_stock" !in miscColumns) {
+            db.execSQL("ALTER TABLE misc_inventory ADD COLUMN min_stock INTEGER NOT NULL DEFAULT 0 CHECK(min_stock >= 0)")
+        }
 
         db.execSQL("UPDATE inventory_groups SET name='元件仓库',parent_id=NULL,source='builtin',source_key='component-library-root',updated_at=?,deleted=0 WHERE id='lcsc-component-library'", arrayOf(now))
         db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('filament-warehouse-root','misc',NULL,'耗材仓库','builtin','filament-warehouse-root',-900,?,0)", arrayOf(now))
