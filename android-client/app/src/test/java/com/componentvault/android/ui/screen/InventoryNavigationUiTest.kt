@@ -96,7 +96,12 @@ class InventoryNavigationUiTest {
         BatchJlcDraftStore(context).save(BatchJlcDraft(rows = rows))
         compose.setContent {
             MaterialTheme {
-                BatchJlcInboundScreen(AppPreferences(), SyncConfiguration("", "", "", false, "", ""), "A", {}, {})
+                BatchJlcInboundScreen(
+                    appPreferences = AppPreferences(),
+                    syncConfiguration = SyncConfiguration("", "", "", false, "", ""),
+                    onDismiss = {},
+                    onCommitted = {},
+                )
             }
         }
         val reviewTitle = context.getString(R.string.batch_tab_review, rows.size)

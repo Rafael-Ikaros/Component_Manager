@@ -58,8 +58,12 @@ class BatchCodeImportUiTest {
     private fun open() {
         compose.setContent {
             MaterialTheme {
-                BatchJlcInboundScreen(AppPreferences(), SyncConfiguration("test", "", "", false, "", ""),
-                    "A", onDismiss = {}, onCommitted = { committed = true })
+                BatchJlcInboundScreen(
+                    appPreferences = AppPreferences(),
+                    syncConfiguration = SyncConfiguration("test", "", "", false, "", ""),
+                    onDismiss = {},
+                    onCommitted = { committed = true },
+                )
             }
         }
         val action = hasText(context.getString(R.string.batch_codes_title))
