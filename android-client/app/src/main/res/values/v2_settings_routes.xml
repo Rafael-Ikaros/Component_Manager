@@ -28,6 +28,10 @@
     <string name="v2_feedback_preview_title">Feedback preview</string>
     <string name="v2_feedback_caption">Preview the report before choosing how to submit it</string>
     <string name="v2_settings_default_location">Default import location</string>
+    <string name="v2_import_defaults">Import defaults</string>
+    <string name="v2_import_next_location">Suggested next location %1$s</string>
+    <string name="v2_import_recognition">Recognition and catalog lookup</string>
+    <string name="v2_import_learning">Learning history</string>
     <string name="v2_settings_no_default_location">No default location</string>
     <string name="v2_settings_manual_location">Enter a location code</string>
     <string name="v2_settings_language_zh">简体中文</string>
@@ -54,4 +58,6 @@
     <string name="v2_backup_skipped_parts">Skipped parts</string>
     <string name="v2_backup_label_location_code">%1$s (%2$s)</string>
     <string name="v2_backup_review_warning">Review warnings</string>
+    <string name="v2_update_show_notes">Show release notes</string>
+    <string name="v2_update_hide_notes">Hide release notes</string>
 </resources>

@@ -28,6 +28,10 @@
     <string name="v2_feedback_preview_title">反馈预览</string>
     <string name="v2_feedback_caption">先预览，再决定如何提交</string>
     <string name="v2_settings_default_location">默认导入库位</string>
+    <string name="v2_import_defaults">导入默认值</string>
+    <string name="v2_import_next_location">下次建议库位 %1$s</string>
+    <string name="v2_import_recognition">识别与资料查询</string>
+    <string name="v2_import_learning">学习记录</string>
     <string name="v2_settings_no_default_location">不指定</string>
     <string name="v2_settings_manual_location">手动输入库位码</string>
     <string name="v2_settings_language_zh">简体中文</string>
@@ -54,4 +58,6 @@
     <string name="v2_backup_skipped_parts">跳过元件</string>
     <string name="v2_backup_label_location_code">%1$s (%2$s)</string>
     <string name="v2_backup_review_warning">核对提示</string>
+    <string name="v2_update_show_notes">查看更新日志</string>
+    <string name="v2_update_hide_notes">收起更新日志</string>
 </resources>

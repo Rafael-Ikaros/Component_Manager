@@ -22,6 +22,7 @@ import com.componentvault.android.model.AppLanguage
 import com.componentvault.android.model.AppPreferences
 import com.componentvault.android.model.ImportLearningSummary
 import com.componentvault.android.model.OperationResult
+import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.model.SyncConfiguration
 import com.componentvault.android.ui.screen.preview.CompactPreviewLayout
 import com.componentvault.android.ui.screen.preview.ExpandedPreviewLayout
@@ -40,6 +41,28 @@ import kotlin.test.assertTrue
 @Config(sdk = [28], application = Application::class)
 class SettingsDraftUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun defaultImportLocationSearchDistinguishesIdenticalNames() {
+        val value = mutableStateOf("")
+        val locations = listOf(
+            StorageLocationRecord("SHELF-A", "Same shelf", "now"),
+            StorageLocationRecord("SHELF-B", "Same shelf", "now"),
+        )
+        compose.setContent {
+            MaterialTheme {
+                DefaultImportLocationSetting(locations, value.value, "SHELF-A") { value.value = it }
+            }
+        }
+        compose.onNodeWithTag("import-default-location").performClick()
+        compose.onNodeWithTag("import-location-SHELF-A").assert(hasText("SHELF-A"))
+        compose.onNodeWithTag("import-location-SHELF-B").assert(hasText("SHELF-B"))
+        compose.onNodeWithTag("import-location-search").performTextReplacement("shelf-b")
+        compose.onNodeWithTag("import-location-SHELF-A").assertDoesNotExist()
+        compose.onNodeWithTag("import-location-SHELF-B").performClick()
+        compose.onNodeWithTag("import-default-location").assert(hasText("Same shelf (SHELF-B)"))
+        compose.runOnIdle { assertEquals("SHELF-B", value.value) }
+    }
 
     @Test
     fun groupListShowsLoadedLocalCountAndCurrentSettings() {

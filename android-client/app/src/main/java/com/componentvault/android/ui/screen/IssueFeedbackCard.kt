@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.componentvault.android.BuildConfig
 import com.componentvault.android.R
 import com.componentvault.android.data.AppDiagnostics
@@ -76,6 +82,20 @@ internal fun IssueFeedbackCard() {
     )
     fun copy(value: String) = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
         .setPrimaryClip(ClipData.newPlainText("Component Vault issue", value))
+    fun openGitHub(body: String) {
+        when (val result = IssueReportBuilder.issueUrl(title, body)) {
+            is IssueUrlResult.Full -> runCatching { uriHandler.openUri(result.url) }.onFailure {
+                copy(body)
+                message = browserFailedText
+            }
+            is IssueUrlResult.TooLong -> {
+                copy(body)
+                runCatching { uriHandler.openUri(result.titleOnlyUrl) }
+                    .onFailure { message = browserFailedText }
+                    .onSuccess { message = tooLongText }
+            }
+        }
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         uri?.let {
             val snapshot=pendingExport
@@ -124,19 +144,21 @@ internal fun IssueFeedbackCard() {
             placeholder = { Text(stringResource(R.string.v2_feedback_steps_hint)) },
             modifier = Modifier.fillMaxWidth(), minLines = 3,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(includeDiagnostics, { includeDiagnostics = it })
-            Text(stringResource(R.string.feedback_attach_diagnostics))
-        }
+        FeedbackAttachmentOption(
+            label = stringResource(R.string.feedback_attach_diagnostics),
+            checked = includeDiagnostics,
+            onCheckedChange = { includeDiagnostics = it },
+        )
         if (includeDiagnostics) {
             SettingsTextField(diagnostics, { diagnostics = it },
                 label = { Text(stringResource(R.string.feedback_diagnostics_preview)) },
                 modifier = Modifier.fillMaxWidth(), minLines = 5)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(includeDevice, { includeDevice = it })
-            Text(stringResource(R.string.feedback_attach_device))
-        }
+        FeedbackAttachmentOption(
+            label = stringResource(R.string.feedback_attach_device),
+            checked = includeDevice,
+            onCheckedChange = { includeDevice = it },
+        )
         if (includeDevice) {
             SettingsTextField(deviceInfo, { deviceInfo = it },
                 label = { Text(stringResource(R.string.feedback_device_preview)) }, modifier = Modifier.fillMaxWidth())
@@ -164,6 +186,35 @@ internal fun IssueFeedbackCard() {
             SettingsRouteScaffold(
                 title = stringResource(R.string.v2_feedback_preview_title),
                 onBack = { previewVisible = false },
+                bottomBar = {
+                    Surface(color = MaterialTheme.colorScheme.background) {
+                        Column(
+                            Modifier.fillMaxWidth().navigationBarsPadding()
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (message.isNotBlank()) {
+                                Text(message, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            }
+                            Button(
+                                onClick = { copy(body); message = copiedText },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(15.dp),
+                            ) { Text(stringResource(R.string.feedback_copy)) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    pendingExport = body
+                                    export.launch("component-vault-issue.txt")
+                                }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.feedback_export)) }
+                                OutlinedButton(
+                                    onClick = { openGitHub(body) },
+                                    modifier = Modifier.weight(1f),
+                                ) { Text(stringResource(R.string.feedback_open_github)) }
+                            }
+                        }
+                    }
+                },
             ) { padding ->
                 Column(
                     Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
@@ -187,39 +238,21 @@ internal fun IssueFeedbackCard() {
                         SelectionContainer { Text(deviceInfo, style = MaterialTheme.typography.bodySmall) }
                     }
                     SettingsFormNote(stringResource(R.string.feedback_public_notice))
-                    Button(
-                        onClick = { previewVisible = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(15.dp),
-                    ) {
-                        Text(stringResource(R.string.prototype_movement_modify))
-                    }
-                    TextButton(onClick = { copy(body); message = copiedText }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.feedback_copy))
-                    }
-                    OutlinedButton(onClick = {
-                        pendingExport = body
-                        export.launch("component-vault-issue.txt")
-                    }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.feedback_export)) }
-                    OutlinedButton(
-                        onClick = {
-                            when (val result = IssueReportBuilder.issueUrl(title, body)) {
-                                is IssueUrlResult.Full -> runCatching { uriHandler.openUri(result.url) }.onFailure {
-                                    copy(body)
-                                    message = browserFailedText
-                                }
-                                is IssueUrlResult.TooLong -> {
-                                    copy(body)
-                                    runCatching { uriHandler.openUri(result.titleOnlyUrl) }
-                                        .onFailure { message = browserFailedText }
-                                        .onSuccess { message = tooLongText }
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.feedback_open_github)) }
-                    if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FeedbackAttachmentOption(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Text(label, modifier = Modifier.weight(1f))
     }
 }
