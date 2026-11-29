@@ -131,9 +131,7 @@ internal fun JlcImportSurface(
     var model by remember { mutableStateOf("") }
     var brand by remember { mutableStateOf("") }
     var quantityText by remember { mutableStateOf("1") }
-    var location by remember(appPreferences.suggestedImportLocation) {
-        mutableStateOf(appPreferences.suggestedImportLocation)
-    }
+    var location by remember { mutableStateOf("") }
     var availableLocations by remember(storageLocations) { mutableStateOf(storageLocations.filterNot { it.deleted }) }
     var locationMenuExpanded by remember { mutableStateOf(false) }
     var minStockText by remember(appPreferences.defaultImportMinStock) {
@@ -457,7 +455,7 @@ internal fun JlcImportSurface(
         return candidate.toComponentDraft(
             quantity = quantityText.toIntOrNull()?.takeIf { it >= 0 }
                 ?: (candidate.suggestedQuantity ?: 0).coerceAtLeast(0),
-            location = location.ifBlank { appPreferences.suggestedImportLocation },
+            location = location,
             minStock = minStockText.toIntOrNull()?.takeIf { it >= 0 }
                 ?: appPreferences.defaultImportMinStock.coerceAtLeast(0),
             skuOverride = sku,
@@ -475,7 +473,7 @@ internal fun JlcImportSurface(
         val minStock = minStockText.toIntOrNull()?.coerceAtLeast(0) ?: 0
         return candidate.toComponentDraft(
             quantity = quantity,
-            location = location.ifBlank { appPreferences.suggestedImportLocation },
+            location = location,
             minStock = minStock,
             skuOverride = sku.ifBlank { candidate.sku },
             nameOverride = name.ifBlank { candidate.name.ifBlank { candidate.referenceDisplayName().orEmpty() } },

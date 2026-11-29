@@ -671,7 +671,7 @@ def test_old_database_initialization_preserves_data_and_adds_receipts(
         )
         connection.execute(
             "INSERT INTO components VALUES "
-            "('old','OLD','Old','Legacy','DIP','L',NULL,7,1,'2026-01-01T00:00:00Z',0)"
+            "('old','OLD','Old','电阻','DIP','L',NULL,7,1,'2026-01-01T00:00:00Z',0)"
         )
     monkeypatch.setenv("DATABASE_PATH", str(path))
     get_settings.cache_clear()
@@ -682,13 +682,13 @@ def test_old_database_initialization_preserves_data_and_adds_receipts(
         ).fetchone()
         assert component[0] == 7
         assert component[2] == 0
-        assert component[1].startswith("auto-package-lcsc-root-other-")
+        assert component[1].startswith("auto-package-lcsc-root-resistor-")
         assignment = connection.execute(
             "SELECT a.group_id, g.parent_id FROM component_group_assignments a "
             "JOIN inventory_groups g ON g.id=a.group_id WHERE a.component_id='old'"
         ).fetchone()
         assert assignment[0] == component[1]
-        assert assignment[1] == "lcsc-root-other"
+        assert assignment[1] == "lcsc-root-resistor"
         assert connection.execute(
             "SELECT COUNT(*) FROM admin_operation_receipts"
         ).fetchone()[0] == 0

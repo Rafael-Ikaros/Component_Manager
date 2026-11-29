@@ -9,17 +9,20 @@ import java.util.Locale
 /** Local classifier for offline and manual component inventory workflows. */
 internal object InventoryClassificationService {
     fun classifyUnassigned(db: SQLiteDatabase, componentIds: Collection<String>? = null): Int {
-        val roots = mutableMapOf<String, String>()
+        val packageLeaves = mutableMapOf<String, String>()
         db.rawQuery(
-            "SELECT id,source_key FROM inventory_groups WHERE inventory_type='component' AND parent_id='lcsc-component-library' AND deleted=0",
+            "SELECT package.id,package.parent_id FROM inventory_groups package " +
+                "JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 " +
+                "WHERE package.inventory_type='component' AND package.deleted=0 " +
+                "AND kind.inventory_type='component' AND kind.parent_id='lcsc-component-library'",
             null,
-        ).use { cursor -> while (cursor.moveToNext()) roots[cursor.getString(1).orEmpty()] = cursor.getString(0) }
+        ).use { cursor -> while (cursor.moveToNext()) packageLeaves[cursor.getString(0)] = cursor.getString(1) }
 
         val requested = componentIds?.filter(String::isNotBlank)?.toSet()
         if (componentIds != null && requested.isNullOrEmpty()) return 0
         val rows = mutableListOf<ComponentRow>()
         val sql = buildString {
-            append("SELECT c.id,c.sku,c.name,c.category,c.package_name,a.group_id FROM components c ")
+            append("SELECT c.id,c.sku,c.name,c.category,c.package_name,c.location,a.group_id FROM components c ")
             append("LEFT JOIN component_group_assignments a ON a.component_id=c.id AND a.deleted=0 ")
             append("WHERE c.deleted=0 AND (a.component_id IS NULL OR NOT EXISTS (")
             append("SELECT 1 FROM inventory_groups package JOIN inventory_groups kind ON kind.id=package.parent_id ")
@@ -31,7 +34,8 @@ internal object InventoryClassificationService {
                 rows += ComponentRow(
                     id = cursor.getString(0), sku = cursor.getString(1).orEmpty(),
                     name = cursor.getString(2).orEmpty(), category = cursor.getString(3).orEmpty(),
-                    packageName = cursor.getString(4).orEmpty(), assignedGroupId = cursor.getString(5),
+                    packageName = cursor.getString(4).orEmpty(), locationId = cursor.getString(5).orEmpty(),
+                    assignedGroupId = cursor.getString(6),
                 )
             }
         }
@@ -46,41 +50,37 @@ internal object InventoryClassificationService {
         var classified = 0
         rows.forEach { component ->
             val ruleGroup = rules.firstOrNull { matches(JSONObject(it.matcherJson), component) }?.groupId
-            val categoryKey = categoryKey(component.category) ?: "other"
+            val categoryTypeId = resolveComponentTypeId(db, component.category)
+            val locationGroup = component.locationId.takeIf { it in packageLeaves }
             val previousGroup = component.assignedGroupId
             val previousParent = previousGroup?.let { groupId -> db.rawQuery(
                 "SELECT parent_id FROM inventory_groups WHERE id=? AND inventory_type='component' AND deleted=0",
                 arrayOf(groupId),
             ).use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null } }
-            val selectedGroup = ruleGroup
+            val selectedGroup = locationGroup
+                ?: ruleGroup
                 ?: (if (previousParent == "lcsc-component-library") previousGroup else null)
-                ?: roots[categoryKey] ?: roots["other"] ?: return@forEach
+                ?: categoryTypeId
+                ?: return@forEach
             val selectedParent = db.rawQuery(
                 "SELECT parent_id FROM inventory_groups WHERE id=? AND inventory_type='component' AND deleted=0",
                 arrayOf(selectedGroup),
             ).use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null }
             val typeId = when {
-                selectedGroup == "lcsc-component-library" -> roots[categoryKey] ?: roots["other"]
+                selectedGroup == "lcsc-component-library" -> null
                 selectedParent == "lcsc-component-library" -> selectedGroup
                 selectedParent != null -> null // A rule may already point directly at a package leaf.
-                else -> roots[categoryKey] ?: roots["other"]
+                else -> categoryTypeId
             }
-            var finalGroup = if (typeId == null) selectedGroup else {
-                val packageName = component.packageName.trim().ifBlank { "未指定封装" }
-                val digest = MessageDigest.getInstance("SHA-256")
-                    .digest(packageName.lowercase(Locale.ROOT).toByteArray(Charsets.UTF_8))
-                    .take(12).joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-                val packageId = "auto-package-$typeId-$digest"
-                val packageAdded = db.insertWithOnConflict(
-                    "inventory_groups", null,
-                    ContentValues().apply {
-                        put("id", packageId); put("inventory_type", "component"); put("parent_id", typeId)
-                        put("name", packageName); put("source", "custom"); put("source_key", "package:$packageName")
-                        put("sort_order", 0); put("updated_at", utcNow()); put("deleted", 0)
-                    }, SQLiteDatabase.CONFLICT_IGNORE,
-                ) != -1L
-                if (packageAdded) enqueueEntity(db, "inventory_group", packageId, utcNow())
-                packageId
+            // A component without a parsed package must remain unassigned. Creating an
+            // "unspecified package" node would reintroduce the removed default location.
+            if (typeId != null && component.packageName.isBlank()) return@forEach
+            val finalGroup = if (typeId == null) selectedGroup else {
+                val packageName = component.packageName.trim()
+                db.rawQuery(
+                    "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id=? AND deleted=0 AND name=? COLLATE NOCASE ORDER BY sort_order,id LIMIT 1",
+                    arrayOf(typeId, packageName),
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else return@forEach }
             }
             val now = utcNow()
             db.insertWithOnConflict(
@@ -102,6 +102,23 @@ internal object InventoryClassificationService {
         return classified
     }
 
+    fun resolveComponentTypeId(db: SQLiteDatabase, category: String): String? {
+        val key = categoryKey(category)
+        if (key != null) {
+            val byKey = db.rawQuery(
+                "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id='lcsc-component-library' " +
+                    "AND deleted=0 AND source_key=? ORDER BY sort_order,id LIMIT 1",
+                arrayOf(key),
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            if (byKey != null) return byKey
+        }
+        return db.rawQuery(
+            "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id='lcsc-component-library' " +
+                "AND deleted=0 AND name=? COLLATE NOCASE ORDER BY sort_order,id LIMIT 1",
+            arrayOf(category.trim()),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }
+
     private fun categoryKey(category: String): String? {
         val value = category.lowercase(Locale.ROOT)
         return when {
@@ -117,7 +134,7 @@ internal object InventoryClassificationService {
             "电源管理" in value || "power management" in value || "稳压" in value -> "power"
             "保护" in value || "protection" in value || "保险丝" in value -> "protection"
             "其他" in value || "other" in value || "miscellaneous" in value -> "other"
-            else -> "other"
+            else -> null
         }
     }
 
@@ -142,7 +159,7 @@ internal object InventoryClassificationService {
 
     private data class ComponentRow(
         val id: String, val sku: String, val name: String, val category: String, val packageName: String,
-        val assignedGroupId: String?,
+        val locationId: String, val assignedGroupId: String?,
     )
     private data class RuleRow(val groupId: String, val matcherJson: String)
 }

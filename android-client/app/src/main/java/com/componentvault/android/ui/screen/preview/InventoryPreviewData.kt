@@ -356,10 +356,7 @@ internal object InventoryPreviewData {
     )
 
     private fun previewAppPreferences(): AppPreferences = AppPreferences(
-        defaultImportLocation = "A-01-03",
-        lastImportLocation = "B-04-02",
         defaultImportMinStock = 12,
-        rememberLastImportLocation = true,
         syncAfterLocalChanges = true,
         enableLocalAutoRecognition = true,
         preferAggressiveAutoRecognition = true,

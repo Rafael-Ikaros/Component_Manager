@@ -21,15 +21,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
-import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.data.CodeImportOverlap
 import com.componentvault.android.data.CodeImportResolution
 
 @Composable
 internal fun BatchCodeImportDialog(
-    location: String,
-    locations: List<StorageLocationRecord>,
-    onLocationChange: (String) -> Unit,
     busy: Boolean,
     error: String?,
     onText: (String) -> Unit,
@@ -47,9 +43,7 @@ internal fun BatchCodeImportDialog(
                 if (overlaps.isNotEmpty()) {
                     Text(stringResource(R.string.batch_codes_overlap_hint))
                     overlaps.forEach { overlap ->
-                        Text(stringResource(R.string.batch_codes_overlap_row, overlap.incoming.sku,
-                            overlap.incoming.location, overlap.existing.joinToString(" + ") { it.quantityText },
-                            overlap.incoming.quantityText))
+                        Text("${overlap.incoming.sku}：原有 ${overlap.existing.joinToString(" + ") { it.quantityText }}，导入 ${overlap.incoming.quantityText}。库位将根据分类和封装重新匹配。")
                         if (overlap.quantityChanges) overlap.existing.singleOrNull()?.purchaseAmount?.let { amount ->
                             Text(stringResource(R.string.batch_codes_overlap_amount_review, amount),
                                 style = MaterialTheme.typography.bodySmall)
@@ -58,8 +52,7 @@ internal fun BatchCodeImportDialog(
                     if (overlaps.any { it.committed }) Text(stringResource(R.string.batch_codes_overlap_committed))
                     if (overlaps.any { it.ambiguousReplacement }) Text(stringResource(R.string.batch_codes_overlap_multiple))
                 } else {
-                    Text(stringResource(R.string.batch_codes_hint))
-                    if (!busy) ImportLocationPicker(location, onLocationChange, locations)
+                    Text("粘贴 C 编码和数量，每行一条。导入后查询商品资料，并按识别到的元件种类与封装自动匹配仓库库位。")
                     OutlinedTextField(text, { if (it.length <= 64 * 1024) text = it },
                         label = { Text(stringResource(R.string.batch_codes_input)) },
                         placeholder = { Text("C25804 100\nC14663 50") }, minLines = 3, maxLines = 6,

@@ -83,6 +83,29 @@ def test_category_tree_and_server_auto_classification(tmp_path: Path, monkeypatc
         assert preview.json()["unclassified"] == 1
 
 
+def test_custom_component_type_is_used_for_automatic_package_routing(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        groups = client.get("/admin-api/inventory/groups?inventory_type=component", headers=HEADERS).json()["items"]
+        root = next(group for group in groups if group["id"] == "lcsc-component-library")
+        custom_type = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "component-custom-power-module", "inventory_type": "component",
+            "parent_id": root["id"], "name": "自定义电源模块", "source": "custom",
+        })
+        assert custom_type.status_code == 201, custom_type.text
+
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "custom-type-phone",
+            "components": [_component("custom-type-component", "CUSTOM-POWER-1", category="自定义电源模块", package="BGA-64")],
+        })
+        assert pushed.status_code == 200, pushed.text
+        pulled = client.get("/sync/pull", headers=HEADERS).json()
+        assignments = [item for item in pulled["component_group_assignments"] if item["component_id"] == "custom-type-component"]
+        assert len(assignments) == 1
+        package = next(group for group in pulled["inventory_groups"] if group["id"] == assignments[0]["group_id"])
+        assert package["name"] == "BGA-64"
+        assert package["parent_id"] == custom_type.json()["id"]
+
+
 def test_component_tree_uses_only_library_type_and_package_levels(tmp_path: Path, monkeypatch) -> None:
     with _client(tmp_path, monkeypatch) as client:
         groups = client.get("/admin-api/inventory/groups?inventory_type=component", headers=HEADERS).json()["items"]

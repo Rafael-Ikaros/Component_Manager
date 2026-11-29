@@ -38,7 +38,7 @@ internal data class ShellStrings(
 ) {
     fun destinationLabel(destination: InventoryDestination): String = when (destination) {
         InventoryDestination.Inventory -> inventoryDestination
-        InventoryDestination.TypedInventory -> "耗材库存"
+        InventoryDestination.TypedInventory -> "耗材与零件库存"
         InventoryDestination.Movements -> movementsDestination
         InventoryDestination.Overview -> overviewDestination
         InventoryDestination.Settings -> settingsDestination
@@ -262,8 +262,6 @@ internal data class SettingsStrings(
     val syncOnLaunchDescription: String,
     val syncAfterWrites: String,
     val syncAfterWritesDescription: String,
-    val rememberLastImportLocation: String,
-    val rememberLastImportLocationDescription: String,
     val localAutoRecognition: String,
     val localAutoRecognitionDescription: String,
     val aggressiveRecognition: String,
@@ -672,8 +670,6 @@ internal fun runtimeComponentVaultStrings(): ComponentVaultStrings {
             syncOnLaunchDescription = stringResource(R.string.settings_sync_on_launch_description),
             syncAfterWrites = stringResource(R.string.settings_sync_after_writes),
             syncAfterWritesDescription = stringResource(R.string.settings_sync_after_writes_description),
-            rememberLastImportLocation = stringResource(R.string.settings_remember_last_import_location),
-            rememberLastImportLocationDescription = stringResource(R.string.settings_remember_last_import_location_description),
             localAutoRecognition = stringResource(R.string.settings_local_auto_recognition),
             localAutoRecognitionDescription = stringResource(R.string.settings_local_auto_recognition_description),
             aggressiveRecognition = stringResource(R.string.settings_aggressive_recognition),

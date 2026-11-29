@@ -409,10 +409,15 @@ def _component_suggested_group(db: sqlite3.Connection, component_id: str, *, cre
                 chosen = next((row for row in roots if row["source_key"] == key or row["id"] == f"lcsc-root-{key}"), None)
                 break
         if chosen is None:
+            category_label = str(component["category"] or "").strip()
+            chosen = next((row for row in roots if str(row["name"]).casefold() == category_label.casefold()), None)
+        if chosen is None:
             return None
         type_group = chosen
 
-    package_name = str(component["package_name"] or "").strip() or "未指定封装"
+    package_name = str(component["package_name"] or "").strip()
+    if not package_name:
+        return None
     digest = hashlib.sha256(package_name.casefold().encode("utf-8")).hexdigest()[:24]
     package_id = f"auto-package-{type_group['id']}-{digest}"
     package = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (package_id,)).fetchone()
@@ -432,9 +437,7 @@ def _component_suggested_group(db: sqlite3.Connection, component_id: str, *, cre
         )
         package = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (package_id,)).fetchone()
     if package is None:
-        # A dry-run may identify a type node when its package leaf has not yet
-        # been materialized. Applying the classification always creates the leaf.
-        return {"group_id": type_group["id"], "method": method, "confidence": confidence}
+        return None
     return {"group_id": package_id, "method": method, "confidence": confidence}
 
 
@@ -496,8 +499,13 @@ def classify_component(component_id: str, apply: bool = False, settings: Setting
 
 @router.get("/classification-migration/preview")
 def classification_migration_preview(db: sqlite3.Connection = Depends(get_db)):
-    rows = db.execute("SELECT id FROM components WHERE deleted=0 ORDER BY id").fetchall()
-    pending = db.execute("SELECT COUNT(*) FROM components c LEFT JOIN component_group_assignments a ON a.component_id=c.id WHERE c.deleted=0 AND a.component_id IS NULL").fetchone()[0]
+    total = int(db.execute("SELECT COUNT(*) FROM components WHERE deleted=0").fetchone()[0])
+    rows = db.execute(
+        "SELECT c.id FROM components c LEFT JOIN component_group_assignments a "
+        "ON a.component_id=c.id AND a.deleted=0 "
+        "WHERE c.deleted=0 AND a.component_id IS NULL ORDER BY c.id"
+    ).fetchall()
+    pending = len(rows)
     counts: dict[str, int] = {}
     unclassified = 0
     for row in rows:
@@ -508,7 +516,7 @@ def classification_migration_preview(db: sqlite3.Connection = Depends(get_db)):
         group = db.execute("SELECT name FROM inventory_groups WHERE id=?", (suggestion["group_id"],)).fetchone()
         name = str(group["name"]) if group else "未知分类"
         counts[name] = counts.get(name, 0) + 1
-    return {"total_components": len(rows), "pending_components": int(pending), "already_classified": len(rows) - int(pending), "unclassified": unclassified, "suggested_groups": counts}
+    return {"total_components": total, "pending_components": pending, "already_classified": total - pending, "unclassified": unclassified, "suggested_groups": counts}
 
 
 @router.post("/classification-migration/apply")

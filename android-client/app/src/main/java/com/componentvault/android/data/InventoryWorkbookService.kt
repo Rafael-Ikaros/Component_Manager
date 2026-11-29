@@ -35,7 +35,6 @@ internal class InventoryWorkbookService(
                 try {
                     val ids = querySet(db, "SELECT id FROM components")
                     val skus = querySet(db, "SELECT UPPER(sku) FROM components")
-                    val locations = querySet(db, "SELECT id FROM storage_locations")
                     val movementIds = querySet(db, "SELECT id FROM stock_movements")
                     val conflictingComponents = workbook.movements
                         .filter { it.id in movementIds }
@@ -52,8 +51,10 @@ internal class InventoryWorkbookService(
                         workbook = workbook,
                         newComponentCount = fresh.size,
                         skippedComponentCount = workbook.components.size - fresh.size,
-                        newLocationCount = workbook.locations.count { it.id !in locations },
-                        warnings = warnings,
+                        // Legacy backup shelf names are intentionally excluded. The
+                        // restore step will map components to current package leaves.
+                        newLocationCount = 0,
+                        warnings = warnings + "旧备份中的库位名称将被忽略；元件将按当前分类和封装映射到新版仓库树，未匹配项保留数量并进入待分配分类。",
                     )
                 } finally {
                     db.endTransaction()
@@ -86,23 +87,8 @@ internal class InventoryWorkbookService(
                         .map { attachImage(it, workbook, createdImages) }
                     val selectedIds = selected.map { it.id }.toSet()
                     val now = utcNow()
-                    val deletedLocations = querySet(db, "SELECT id FROM storage_locations WHERE deleted = 1")
-                    check(workbook.allocations.none {
-                        it.componentId in selectedIds && it.quantity > 0 && it.locationId in deletedLocations
-                    }) { "导入的正库存不能分配到本地已删除库位。" }
-
-                    workbook.locations.forEach { location ->
-                        db.insertWithOnConflict(
-                            "storage_locations", null,
-                            ContentValues().apply {
-                                put("id", location.id)
-                                put("name", location.name)
-                                put("updated_at", location.updatedAt)
-                                put("deleted", if (location.deleted) 1 else 0)
-                            },
-                            SQLiteDatabase.CONFLICT_IGNORE,
-                        )
-                    }
+                    // Old backup locations and allocation IDs belong to the retired
+                    // physical-shelf model. Do not import them into the current database.
                     selected.forEach { component ->
                         db.insertOrThrow("components", null, ContentValues().apply {
                             put("id", component.id)
@@ -110,7 +96,7 @@ internal class InventoryWorkbookService(
                             put("name", component.name)
                             put("category", component.category)
                             put("package_name", component.packageName)
-                            put("location", component.location)
+                            put("location", "")
                             put("description", component.description)
                             put("quantity", component.quantity)
                             put("min_stock", component.minStock)
@@ -120,21 +106,23 @@ internal class InventoryWorkbookService(
                             put("inventory_unit_cost", component.inventoryUnitCost)
                         })
                     }
-                    workbook.allocations.filter { it.componentId in selectedIds }.forEach { allocation ->
-                        setAllocationQuantity(db, allocation.componentId, allocation.locationId, allocation.quantity)
-                    }
                     if (workbook.source == WorkbookSource.ComponentVault) {
                         restoreOriginalMovements(db, workbook, selectedIds)
                     } else {
                         createInitialMovements(db, workbook, selected, now)
                     }
-                    selected.forEach { component ->
-                        verifyAllocationTotal(db, component.id, component.quantity)
-                        enqueueEntity(db, "component", component.id, component.updatedAt)
-                    }
-                    // Legacy Excel/workbook restores are automatically assigned to the
-                    // current type -> package tree without changing stock totals or movements.
+                    selected.forEach { component -> enqueueEntity(db, "component", component.id, component.updatedAt) }
+                    // Apply the same category/package classifier and leaf-location
+                    // normalization used by database upgrades. No legacy bin survives.
                     InventoryClassificationService.classifyUnassigned(db, selectedIds)
+                    databaseHelper.normalizeComponentPackageLocations(db, now, enqueueChanges = true)
+                    selected.forEach { component ->
+                        val assigned = db.rawQuery(
+                            "SELECT 1 FROM component_group_assignments WHERE component_id=? AND deleted=0",
+                            arrayOf(component.id),
+                        ).use { it.moveToFirst() }
+                        if (assigned) verifyAllocationTotal(db, component.id, component.quantity)
+                    }
                     db.insertOrThrow("inventory_backup_imports", null, ContentValues().apply {
                         put("fingerprint", workbook.fingerprint)
                         put("source", workbook.source.name)
@@ -207,8 +195,9 @@ internal class InventoryWorkbookService(
                 put("happened_at", movement.happenedAt)
                 put("updated_at", movement.updatedAt)
                 put("deleted", if (movement.deleted) 1 else 0)
-                put("location_id", movement.locationId)
-                put("destination_location_id", movement.destinationLocationId)
+                // Movement location IDs in older backups point at retired physical bins.
+                putNull("location_id")
+                putNull("destination_location_id")
                 put("purchase_amount", movement.purchaseAmount)
                 put("cost_amount", movement.costAmount)
             })
@@ -223,23 +212,21 @@ internal class InventoryWorkbookService(
         now: String,
     ) {
         selected.filter { it.quantity > 0 }.forEach { component ->
-            workbook.allocations.filter { it.componentId == component.id && it.quantity > 0 }
-                .forEach { allocation ->
-                    val id = "mov-" + randomId()
-                    db.insertOrThrow("stock_movements", null, ContentValues().apply {
-                        put("id", id)
-                        put("component_id", component.id)
-                        put("movement_type", "inbound")
-                        put("quantity", allocation.quantity)
-                        put("reason", "LCSC schema1 initial inventory")
-                        put("note", "Imported source fingerprint " + workbook.fingerprint)
-                        put("happened_at", now)
-                        put("updated_at", now)
-                        put("deleted", 0)
-                        put("location_id", allocation.locationId)
-                    })
-                    enqueueEntity(db, "stock_movement", id, now)
-                }
+            val id = "mov-" + randomId()
+            db.insertOrThrow("stock_movements", null, ContentValues().apply {
+                put("id", id)
+                put("component_id", component.id)
+                put("movement_type", "inbound")
+                put("quantity", component.quantity)
+                put("reason", "Legacy backup initial inventory")
+                put("note", "Imported source fingerprint " + workbook.fingerprint)
+                put("happened_at", now)
+                put("updated_at", now)
+                put("deleted", 0)
+                putNull("location_id")
+                putNull("destination_location_id")
+            })
+            enqueueEntity(db, "stock_movement", id, now)
         }
     }
 

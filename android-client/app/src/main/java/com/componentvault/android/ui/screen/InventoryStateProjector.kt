@@ -13,6 +13,7 @@ import com.componentvault.android.model.InventoryStockFilter
 import com.componentvault.android.model.OverviewUiState
 import com.componentvault.android.model.StockMovementRecord
 import com.componentvault.android.model.StorageLocationRecord
+import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.model.officialRclSpecificationSummary
 
 /** Builds the inventory and overview screens from one loaded repository snapshot. */
@@ -22,6 +23,8 @@ internal class InventoryStateProjector(
     private val issuedQuantities: Map<String, Long>,
     private val locations: List<StorageLocationRecord>,
     private val allocations: List<ComponentAllocationRecord>,
+    private val warehouseFilter: WarehouseTreeRepository.ComponentFilterSnapshot =
+        WarehouseTreeRepository.ComponentFilterSnapshot(emptyList(), emptyMap(), emptySet()),
 ) {
     fun overview(snapshot: DashboardSnapshot): OverviewUiState = OverviewUiState(
         componentCount = snapshot.componentCount,
@@ -45,13 +48,19 @@ internal class InventoryStateProjector(
         return InventoryScreenUiState(
             totalComponentCount = components.count { !it.deleted },
             filters = filters,
-            availableCategories = CategoryFilterSemantics.options(components.map { it.category }),
-            availableLocations = (locations.filterNot { it.deleted }.map { it.id } +
+            availableCategories = if (warehouseFilter.hasTree) {
+                (warehouseFilter.categories + if (components.any { !it.deleted && it.id !in warehouseFilter.categoryByComponentId }) listOf("待分配分类") else emptyList())
+                    .distinct().sortedBy { it.lowercase() }
+            } else CategoryFilterSemantics.options(components.map { it.category }),
+            availableLocations = if (warehouseFilter.hasTree) {
+                warehouseFilter.packageLeafIds.filter { id -> locations.any { it.id == id && !it.deleted } }.sortedBy { id ->
+                    locations.firstOrNull { it.id == id }?.name?.substringAfterLast(" / ")?.lowercase().orEmpty()
+                }
+            } else (locations.filterNot { it.deleted }.map { it.id } +
                 components.filterNot { it.deleted }.map { it.location } +
                 allocations.filter { it.quantity > 0 && it.componentId in activeComponentIds }
                     .map { it.locationId })
-                .filter { it.isNotBlank() }
-                .distinct().sortedBy { it.lowercase() },
+                .filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() },
             list = InventoryListUiState(
                 items = filtered.map(::listItem),
                 selectedComponentId = selected?.id,
@@ -86,8 +95,12 @@ internal class InventoryStateProjector(
         val filtered = components.filter { component ->
             val matchesLowStock = filters.stockFilter != InventoryStockFilter.LowStock || component.isLowStock
             val matchesQuery = InventorySearch.matches(component, filters.query)
+            val componentCategory = if (warehouseFilter.hasTree) {
+                warehouseFilter.categoryByComponentId[component.id] ?: "待分配分类"
+            } else component.category
             val matchesCategory = filters.category.isNullOrBlank() ||
-                CategoryFilterSemantics.sameCategory(component.category, filters.category.orEmpty())
+                if (warehouseFilter.hasTree) componentCategory.equals(filters.category, ignoreCase = true)
+                else CategoryFilterSemantics.sameCategory(component.category, filters.category.orEmpty())
             val componentAllocations = allocationsByComponent[component.id].orEmpty()
             val matchesLocation = filters.location.isNullOrBlank() ||
                 (component.quantity == 0 && component.location == filters.location) ||
@@ -116,7 +129,9 @@ internal class InventoryStateProjector(
         id = component.id,
         name = component.name,
         sku = component.sku,
-        category = component.category,
+        category = if (warehouseFilter.hasTree) {
+            warehouseFilter.categoryByComponentId[component.id] ?: "待分配分类"
+        } else component.category,
         packageName = component.packageName,
         location = component.location,
         quantity = component.quantity,

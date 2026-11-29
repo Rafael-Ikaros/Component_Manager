@@ -8,7 +8,7 @@
     <string name="importer_location_duplicate">A location with this name already exists. Select it from the list.</string>
     <string name="top_bar_title">元件仓库</string>
 
-    <string name="destination_inventory">Inventory</string>
+    <string name="destination_inventory">Component inventory</string>
     <string name="destination_movements">Records</string>
     <string name="destination_overview">Home</string>
     <string name="destination_settings">Settings</string>
@@ -280,8 +280,6 @@
     <string name="settings_sync_on_launch_description">Try syncing automatically when the app launches.</string>
     <string name="settings_sync_after_writes">Sync after local writes</string>
     <string name="settings_sync_after_writes_description">Push changes automatically after create, edit, delete, and movement writes.</string>
-    <string name="settings_remember_last_import_location">Remember last import location</string>
-    <string name="settings_remember_last_import_location_description">Reuse the most recent import location as the next default.</string>
     <string name="settings_local_auto_recognition">Local auto recognition</string>
     <string name="settings_local_auto_recognition_description">Use built-in package and model-family rules even when no server recognition is available.</string>
     <string name="settings_aggressive_recognition">Aggressive recognition</string>
@@ -575,15 +573,14 @@
     <string name="batch_clear_confirm">Clear</string>
     <string name="batch_processing">Processing packages…</string>
     <string name="batch_committing">Committing inventory…</string>
-    <string name="batch_default_location">Default storage location</string>
-    <string name="batch_unrecognized">Unrecognized part number</string>
+        <string name="batch_unrecognized">Unrecognized part number</string>
     <string name="batch_row_summary">Quantity %1$s · Location %2$s</string>
     <string name="batch_edit_title">Review package</string>
     <string name="batch_sku">C part number</string>
     <string name="batch_quantity">Package quantity</string>
     <string name="batch_invalid_selection">A selected row has an invalid or overflowing quantity. Edit it before committing.</string>
     <string name="batch_positive_quantity">Enter a positive whole-number package quantity.</string>
-    <string name="batch_complete_required">Complete the quantity, location, name, category, and package.</string>
+    <string name="batch_complete_required">Complete the component name, category, and package.</string>
     <string name="batch_catalog_review">Catalog lookup did not match or failed. Review the fields, then mark the row ready.</string>
     <string name="batch_parse_failed">The QR payload could not be parsed.</string>
     <string name="batch_process_failed">Package processing failed. Pending rows were retained.</string>

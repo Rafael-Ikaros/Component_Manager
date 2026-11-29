@@ -79,7 +79,6 @@ internal fun ComponentEditorSurface(
     var packageName by rememberSaveable(stateKey) {
         mutableStateOf(existing?.packageName ?: initialDraft?.packageName.orEmpty())
     }
-    var location by rememberSaveable(stateKey) { mutableStateOf(existing?.location ?: initialDraft?.location.orEmpty()) }
     var description by rememberSaveable(stateKey) {
         mutableStateOf(existing?.description ?: initialDraft?.description.orEmpty())
     }
@@ -103,6 +102,19 @@ internal fun ComponentEditorSurface(
     var valuationText by rememberSaveable(stateKey) { mutableStateOf((initialDraft?.purchaseAmount ?: initialDraft?.valuationUnitCost).orEmpty()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    val componentKinds = availableCategories.filterNot { it == "待分配分类" }.distinct()
+    val packageLocations = remember(category, storageLocations) {
+        storageLocations.filter { location ->
+            !location.deleted && location.name.substringBefore(" / ", "") == category &&
+                location.name.contains(" / ")
+        }.sortedBy { it.name.substringAfterLast(" / ").lowercase() }
+    }
+    val resolvedLocation = remember(category, packageName, storageLocations) {
+        com.componentvault.android.data.WarehouseTreeRepository.resolveComponentLocation(
+            category, packageName, storageLocations,
+        )
+    }
+
     val title = if (!isEditing) {
         strings.forms.addComponentTitle
     } else {
@@ -120,7 +132,9 @@ internal fun ComponentEditorSurface(
         },
         onSave = {
             sku = LocalComponentSku.ensure(sku)
-            validateComponentDraft(
+            if (resolvedLocation == null) {
+                errorMessage = com.componentvault.android.data.WarehouseTreeRepository.missingComponentLocationReason(category, packageName)
+            } else validateComponentDraft(
                 strings = strings,
                 existingId = editingId,
                 expectedUpdatedAt = expectedUpdatedAt,
@@ -128,7 +142,7 @@ internal fun ComponentEditorSurface(
                 name = name,
                 category = category,
                 packageName = packageName,
-                location = location,
+                location = resolvedLocation.orEmpty(),
                 description = description,
                 quantityText = quantityText,
                 minStockText = minStockText,
@@ -146,7 +160,9 @@ internal fun ComponentEditorSurface(
         },
         onSecondarySave = {
             sku = LocalComponentSku.ensure(sku)
-            validateComponentDraft(
+            if (resolvedLocation == null) {
+                errorMessage = com.componentvault.android.data.WarehouseTreeRepository.missingComponentLocationReason(category, packageName)
+            } else validateComponentDraft(
                 strings = strings,
                 existingId = editingId,
                 expectedUpdatedAt = expectedUpdatedAt,
@@ -154,7 +170,7 @@ internal fun ComponentEditorSurface(
                 name = name,
                 category = category,
                 packageName = packageName,
-                location = location,
+                location = resolvedLocation.orEmpty(),
                 description = description,
                 quantityText = quantityText,
                 minStockText = minStockText,
@@ -200,19 +216,26 @@ internal fun ComponentEditorSurface(
                 )
                 EditableChoiceField(
                     value = category,
-                    onValueChange = { category = it },
+                    onValueChange = {
+                        if (category != it) packageName = ""
+                        category = it
+                    },
                     label = strings.common.fieldCategory,
-                    options = availableCategories.distinct(),
+                    options = componentKinds,
                     optionLabel = { localizedCategoryLabel(it) },
                     tag = "component_editor_category",
+                    readOnly = true,
                 )
-                OutlinedTextField(
+                PackageLeafPicker(
                     value = packageName,
+                    options = packageLocations,
                     onValueChange = { packageName = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(strings.common.fieldPackage) },
-                    singleLine = true,
                 )
+                if (componentKinds.isEmpty()) {
+                    Text("请先到设置中的仓库树创建元件种类和封装。")
+                } else if (category.isNotBlank() && packageLocations.isEmpty()) {
+                    Text("当前元件种类尚无二级封装库位，请先在设置中的仓库树添加封装。")
+                }
             }
         }
         item {
@@ -236,10 +259,11 @@ internal fun ComponentEditorSurface(
         }
         item {
             SectionPane(title = strings.forms.componentStorageTitle) {
-                ImportLocationPicker(
-                    value = location,
-                    onValueChange = { location = it },
-                    storageLocations = storageLocations,
+                Text(
+                    resolvedLocation?.let { selectedId ->
+                        "自动入库位置：${storageLocations.firstOrNull { it.id == selectedId }?.name.orEmpty()}"
+                    } ?: "入库位置根据上方元件种类和封装自动匹配。",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 ComponentPhotoEditor(description, { description = it }, session = photoSession)
                 OutlinedTextField(
@@ -264,6 +288,39 @@ internal fun ComponentEditorSurface(
 }
 
 @Composable
+private fun PackageLeafPicker(
+    value: String,
+    options: List<StorageLocationRecord>,
+    onValueChange: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = options.firstOrNull { it.name.substringAfterLast(" / ") == value }
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            enabled = options.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth().testTag("component_package_picker"),
+        ) {
+            Text(selected?.name?.substringAfterLast(" / ")?.takeIf { it.isNotBlank() }
+                ?: value.takeIf { it.isNotBlank() } ?: "选择封装")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { location ->
+                val packageLabel = location.name.substringAfterLast(" / ")
+                DropdownMenuItem(
+                    text = { Text(packageLabel) },
+                    modifier = Modifier.testTag("component_package_option_${location.id}"),
+                    onClick = {
+                        onValueChange(packageLabel)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EditableChoiceField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -271,12 +328,14 @@ private fun EditableChoiceField(
     options: List<String>,
     optionLabel: @Composable (String) -> String,
     tag: String,
+    readOnly: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = if (value in options) optionLabel(value) else value,
-            onValueChange = onValueChange,
+            onValueChange = if (readOnly) ({}) else onValueChange,
+            readOnly = readOnly,
             modifier = Modifier.fillMaxWidth().testTag(tag),
             label = { Text(label) },
             singleLine = true,

@@ -83,12 +83,46 @@ def _ensure_group(db: sqlite3.Connection, *, group_id: str, inventory_type: str,
         )
 
 
-def _component_type_key(category: str) -> str:
-    text = (category or "").casefold()
+def _component_type_key(category: str) -> str | None:
+    text = (category or "").casefold().strip()
     for key, _name, aliases in _COMPONENT_TYPES:
-        if any(alias.casefold() in text for alias in aliases):
+        if any(
+            (bool(re.search(r"\bic\b", text)) if alias.casefold() == "ic" else alias.casefold() in text)
+            for alias in aliases
+        ):
             return key
-    return "other"
+    return None
+
+
+def _leave_component_unassigned(db: sqlite3.Connection, component_id: str, now: str) -> None:
+    """Remove stale shelf bindings without changing the component's total quantity."""
+    assignment = db.execute(
+        "SELECT deleted FROM component_group_assignments WHERE component_id=?", (component_id,)
+    ).fetchone()
+    if assignment is not None and not int(assignment["deleted"] or 0):
+        revision = _next_sync_revision(db)
+        db.execute(
+            "UPDATE component_group_assignments SET deleted=1,updated_at=?,sync_revision=? "
+            "WHERE component_id=? AND deleted=0",
+            (now, revision, component_id),
+        )
+    component = db.execute("SELECT location FROM components WHERE id=?", (component_id,)).fetchone()
+    if component is not None and str(component["location"] or ""):
+        revision = _next_sync_revision(db)
+        db.execute("UPDATE components SET location='',updated_at=?,sync_revision=? WHERE id=?",
+                   (now, revision, component_id))
+    db.execute("DELETE FROM component_allocations WHERE component_id=?", (component_id,))
+    movement_ids = db.execute(
+        "SELECT id FROM stock_movements WHERE component_id=? "
+        "AND (location_id IS NOT NULL OR destination_location_id IS NOT NULL)",
+        (component_id,),
+    ).fetchall()
+    for movement in movement_ids:
+        revision = _next_sync_revision(db)
+        db.execute(
+            "UPDATE stock_movements SET location_id=NULL,destination_location_id=NULL,updated_at=?,sync_revision=? WHERE id=?",
+            (now, revision, movement["id"]),
+        )
 
 
 def _ensure_component_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: bool) -> None:
@@ -123,22 +157,41 @@ def _ensure_component_tree(db: sqlite3.Connection, now: str, *, sync_builtin_gro
     for row in rows:
         assigned_group_id = str(row["assigned_group_id"] or "")
         if row["assigned_parent_id"] == COMPONENT_ROOT:
-            # A former manual type selection is retained and gains a package leaf.
+            # A manually selected type can be retained, but only when the real
+            # package has been supplied. Never synthesize an unspecified leaf.
             type_id = assigned_group_id
-            package_name = str(row["package_name"] or "").strip() or "未指定封装"
+            package_name = str(row["package_name"] or "").strip()
+            if not package_name:
+                _leave_component_unassigned(db, str(row["id"]), now)
+                continue
             package_id = _stable_id(f"auto-package-{type_id}", package_name.casefold())
             _ensure_group(db, group_id=package_id, inventory_type="component", parent_id=type_id,
                           name=package_name, source_key=f"package:{package_name}", now=now)
             classification_method = "manual"
         elif row["assigned_parent_id"] and row["assigned_type_parent"] == COMPONENT_ROOT:
-            # An existing package leaf remains the user's selected second-level node.
+            # An existing package leaf remains the user's explicitly selected node.
             package_id = assigned_group_id
             type_id = str(row["assigned_parent_id"])
             classification_method = str(row["classification_method"] or "manual")
         else:
-            key = _component_type_key(str(row["category"] or ""))
-            type_id = f"lcsc-root-{key}"
-            package_name = str(row["package_name"] or "").strip() or "未指定封装"
+            category = str(row["category"] or "").strip()
+            key = _component_type_key(category)
+            package_name = str(row["package_name"] or "").strip()
+            if not package_name:
+                _leave_component_unassigned(db, str(row["id"]), now)
+                continue
+            if key is not None:
+                type_id = f"lcsc-root-{key}"
+            else:
+                custom_type = db.execute(
+                    "SELECT id FROM inventory_groups WHERE inventory_type='component' "
+                    "AND parent_id=? AND deleted=0 AND name=? COLLATE NOCASE ORDER BY sort_order,id LIMIT 1",
+                    (COMPONENT_ROOT, category),
+                ).fetchone()
+                if custom_type is None:
+                    _leave_component_unassigned(db, str(row["id"]), now)
+                    continue
+                type_id = str(custom_type["id"])
             package_id = _stable_id(f"auto-package-{type_id}", package_name.casefold())
             _ensure_group(db, group_id=package_id, inventory_type="component", parent_id=type_id,
                           name=package_name, source_key=f"package:{package_name}", now=now)
@@ -159,7 +212,7 @@ def _ensure_component_tree(db: sqlite3.Connection, now: str, *, sync_builtin_gro
         package_location_ids.add(package_id)
         package = db.execute("SELECT name FROM inventory_groups WHERE id=?", (package_id,)).fetchone()
         type_group = db.execute("SELECT name FROM inventory_groups WHERE id=?", (type_id,)).fetchone()
-        location_name = f"{type_group['name'] if type_group else '元件'} / {package['name'] if package else '未指定封装'}"
+        location_name = f"{type_group['name'] if type_group else '元件'} / {package['name'] if package else ''}"
         db.execute(
             "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
             "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
@@ -222,13 +275,20 @@ def _ensure_filament_tree(db: sqlite3.Connection, now: str, *, sync_builtin_grou
     _ensure_group(db, group_id=FILAMENT_ROOT, inventory_type="misc", parent_id=None,
                   name="耗材仓库", source_key="filament-warehouse-root", source="builtin", sort_order=-900,
                   now=now, sync_on_create=sync_builtin_groups)
-    # Assign pre-tree filament records to brand -> material groups.
+    # Assign only records with real brand and material values. Incomplete legacy
+    # rows remain unassigned instead of creating visible placeholder branches.
     rows = db.execute(
         "SELECT id,brand,material,group_id FROM filament_inventory WHERE deleted=0"
     ).fetchall()
     for row in rows:
-        brand = str(row["brand"] or "未指定品牌").strip() or "未指定品牌"
-        material = str(row["material"] or "未指定种类").strip() or "未指定种类"
+        brand = str(row["brand"] or "").strip()
+        material = str(row["material"] or "").strip()
+        if not brand or not material:
+            if row["group_id"] is not None:
+                revision = _next_sync_revision(db)
+                db.execute("UPDATE filament_inventory SET group_id=NULL,updated_at=?,sync_revision=? WHERE id=?",
+                           (now, revision, row["id"]))
+            continue
         brand_id = _stable_id("filament-brand", brand.casefold())
         material_id = _stable_id("filament-kind", brand.casefold(), material.casefold())
         _ensure_group(db, group_id=brand_id, inventory_type="misc", parent_id=FILAMENT_ROOT,
@@ -239,6 +299,26 @@ def _ensure_filament_tree(db: sqlite3.Connection, now: str, *, sync_builtin_grou
             revision = _next_sync_revision(db)
             db.execute("UPDATE filament_inventory SET group_id=?,updated_at=?,sync_revision=? WHERE id=?",
                        (material_id, now, revision, row["id"]))
+
+    placeholders = db.execute(
+        "SELECT id,parent_id FROM inventory_groups WHERE inventory_type='misc' AND deleted=0 "
+        "AND name IN ('未指定品牌','未指定种类')"
+    ).fetchall()
+    placeholder_ids = {str(row["id"]) for row in placeholders}
+    for row in placeholders:
+        if row["parent_id"] == FILAMENT_ROOT:
+            children = db.execute(
+                "SELECT id FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? AND deleted=0",
+                (row["id"],),
+            ).fetchall()
+            placeholder_ids.update(str(child["id"]) for child in children)
+    if placeholder_ids:
+        marks = ",".join("?" for _ in placeholder_ids)
+        db.execute(f"UPDATE filament_inventory SET group_id=NULL,updated_at=? WHERE group_id IN ({marks})", (now, *sorted(placeholder_ids)))
+        for group_id in sorted(placeholder_ids):
+            revision = _next_sync_revision(db)
+            db.execute("UPDATE inventory_groups SET deleted=1,updated_at=?,sync_revision=? WHERE id=? AND deleted=0",
+                       (now, revision, group_id))
 
 
 def _ensure_misc_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: bool) -> None:

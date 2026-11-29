@@ -238,14 +238,8 @@ internal fun SettingsContent(
             }
         }
     }
-    var defaultImportLocation by rememberSaveable(appPreferences.defaultImportLocation) {
-        mutableStateOf(appPreferences.defaultImportLocation)
-    }
     var defaultImportMinStockText by rememberSaveable(appPreferences.defaultImportMinStock) {
         mutableStateOf(appPreferences.defaultImportMinStock.toString())
-    }
-    var rememberLastImportLocation by rememberSaveable(appPreferences.rememberLastImportLocation) {
-        mutableStateOf(appPreferences.rememberLastImportLocation)
     }
     var syncAfterLocalChanges by rememberSaveable(appPreferences.syncAfterLocalChanges) {
         mutableStateOf(appPreferences.syncAfterLocalChanges)
@@ -289,10 +283,7 @@ internal fun SettingsContent(
             onSaveSyncSettings(serverUrl, apiToken, autoSyncEnabled, externalServerUrl)
             onSaveAppPreferences(
                 AppPreferences(
-                    defaultImportLocation = defaultImportLocation.trim(),
-                    lastImportLocation = appPreferences.lastImportLocation,
                     defaultImportMinStock = minStock,
-                    rememberLastImportLocation = rememberLastImportLocation,
                     syncAfterLocalChanges = syncAfterLocalChanges,
                     enableLocalAutoRecognition = enableLocalAutoRecognition,
                     preferAggressiveAutoRecognition = preferAggressiveAutoRecognition,
@@ -351,12 +342,8 @@ internal fun SettingsContent(
                         onLoginWithAccount = loginWithAccount,
                         autoSyncEnabled = autoSyncEnabled,
                         onAutoSyncChange = { autoSyncEnabled = it },
-                        defaultImportLocation = defaultImportLocation,
-                        onDefaultImportLocationChange = { defaultImportLocation = it },
                         defaultImportMinStockText = defaultImportMinStockText,
                         onDefaultImportMinStockChange = { defaultImportMinStockText = it },
-                        rememberLastImportLocation = rememberLastImportLocation,
-                        onRememberLastImportLocationChange = { rememberLastImportLocation = it },
                         syncAfterLocalChanges = syncAfterLocalChanges,
                         onSyncAfterLocalChangesChange = { syncAfterLocalChanges = it },
                         enableLocalAutoRecognition = enableLocalAutoRecognition,
@@ -856,12 +843,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
     onLoginWithAccount: (String, String) -> Unit,
     autoSyncEnabled: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
-    defaultImportLocation: String,
-    onDefaultImportLocationChange: (String) -> Unit,
     defaultImportMinStockText: String,
     onDefaultImportMinStockChange: (String) -> Unit,
-    rememberLastImportLocation: Boolean,
-    onRememberLastImportLocationChange: (Boolean) -> Unit,
     syncAfterLocalChanges: Boolean,
     onSyncAfterLocalChangesChange: (Boolean) -> Unit,
     enableLocalAutoRecognition: Boolean,
@@ -1030,24 +1013,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                     supporting = strings.settings.importPreferencesSubtitle,
                 ) {
                     OutlinedTextField(
-                        value = defaultImportLocation,
-                        onValueChange = onDefaultImportLocationChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(strings.common.fieldLocation) },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
                         value = defaultImportMinStockText,
                         onValueChange = onDefaultImportMinStockChange,
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(strings.common.fieldMinimumStock) },
                         singleLine = true,
-                    )
-                    SettingsToggleRow(
-                        title = strings.settings.rememberLastImportLocation,
-                        subtitle = strings.settings.rememberLastImportLocationDescription,
-                        checked = rememberLastImportLocation,
-                        onCheckedChange = onRememberLastImportLocationChange,
                     )
                     SettingsToggleRow(
                         title = strings.settings.localAutoRecognition,

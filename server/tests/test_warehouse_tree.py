@@ -133,6 +133,62 @@ class WarehouseTreeMigrationTests(unittest.TestCase):
         self.assertEqual(row["root_id"], COMPONENT_ROOT)
         self.assertEqual(row["classification_method"], "manual")
 
+    def test_unknown_or_missing_component_taxonomy_stays_unassigned_without_placeholders(self):
+        self.db.executescript(
+            """
+            INSERT INTO components VALUES('unknown-category','量子设备','', '旧默认库位', 6, 1, 0, '2025-01-01', 1);
+            INSERT INTO components VALUES('missing-package','电阻','', '旧默认库位', 4, 1, 0, '2025-01-01', 2);
+            INSERT INTO storage_locations VALUES('旧默认库位','默认库位','2025-01-01',0);
+            INSERT INTO component_allocations VALUES('unknown-category','旧默认库位',6);
+            INSERT INTO component_allocations VALUES('missing-package','旧默认库位',4);
+            INSERT INTO stock_movements VALUES('m-unknown','unknown-category','旧默认库位','旧默认库位','2025-01-01',1);
+            """
+        )
+        normalize_warehouse_tree(self.db)
+
+        for component_id, quantity in (("unknown-category", 6), ("missing-package", 4)):
+            row = self.db.execute(
+                "SELECT location,quantity FROM components WHERE id=?", (component_id,)
+            ).fetchone()
+            self.assertEqual(row["location"], "")
+            self.assertEqual(row["quantity"], quantity)
+            self.assertIsNone(self.db.execute(
+                "SELECT group_id FROM component_group_assignments WHERE component_id=? AND deleted=0",
+                (component_id,),
+            ).fetchone())
+            self.assertEqual(self.db.execute(
+                "SELECT COUNT(*) FROM component_allocations WHERE component_id=?", (component_id,)
+            ).fetchone()[0], 0)
+        self.assertEqual(self.db.execute(
+            "SELECT COUNT(*) FROM inventory_groups WHERE name='未指定封装' AND deleted=0"
+        ).fetchone()[0], 0)
+        self.assertEqual(self.db.execute(
+            "SELECT deleted FROM storage_locations WHERE id='旧默认库位'"
+        ).fetchone()[0], 1)
+        movement = self.db.execute(
+            "SELECT location_id,destination_location_id FROM stock_movements WHERE id='m-unknown'"
+        ).fetchone()
+        self.assertEqual(tuple(movement), (None, None))
+
+    def test_filament_without_brand_or_material_does_not_create_placeholder_groups(self):
+        self.db.executescript(
+            """
+            INSERT INTO filament_inventory VALUES('f-missing-brand','','PLA','old-placeholder',0,'2025-01-01',1);
+            INSERT INTO filament_inventory VALUES('f-missing-material','品牌B','','old-placeholder',0,'2025-01-01',2);
+            INSERT INTO inventory_groups VALUES('old-placeholder','misc','filament-warehouse-root','未指定品牌','custom',NULL,0,'2025-01-01',0,1);
+            """
+        )
+        normalize_warehouse_tree(self.db)
+        self.assertIsNone(self.db.execute(
+            "SELECT group_id FROM filament_inventory WHERE id='f-missing-brand'"
+        ).fetchone()[0])
+        self.assertIsNone(self.db.execute(
+            "SELECT group_id FROM filament_inventory WHERE id='f-missing-material'"
+        ).fetchone()[0])
+        self.assertEqual(self.db.execute(
+            "SELECT COUNT(*) FROM inventory_groups WHERE name IN ('未指定品牌','未指定种类') AND deleted=0"
+        ).fetchone()[0], 0)
+
     def test_default_warehouse_bootstrap_does_not_advance_empty_sync_cursor(self):
         normalize_warehouse_tree(self.db)
         revision = self.db.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()[0]

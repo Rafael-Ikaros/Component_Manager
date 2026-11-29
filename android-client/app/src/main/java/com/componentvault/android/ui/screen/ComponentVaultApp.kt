@@ -495,7 +495,6 @@ fun ComponentVaultApp(
             batchJlcVisible -> BatchJlcInboundScreen(
                 appPreferences=uiState.appPreferences,
                 syncConfiguration=uiState.syncConfiguration,
-                defaultLocation=uiState.appPreferences.suggestedImportLocation,
                 onDismiss={batchJlcVisible=false},
                 onCommitted=viewModel::onBatchJlcCommitted,
             )

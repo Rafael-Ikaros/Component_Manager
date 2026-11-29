@@ -79,12 +79,16 @@ class InventoryViewModel(
     private var issuedQuantitiesCache: Map<String, Long> = emptyMap()
     private var storageLocationsCache: List<StorageLocationRecord> = emptyList()
     private var allocationsCache: List<ComponentAllocationRecord> = emptyList()
+    private var componentWarehouseFilterCache = com.componentvault.android.data.WarehouseTreeRepository.ComponentFilterSnapshot(
+        categories = emptyList(), categoryByComponentId = emptyMap(), packageLeafIds = emptySet(),
+    )
     private fun inventoryProjector() = InventoryStateProjector(
         allComponentsCache,
         allMovementsCache,
         issuedQuantitiesCache,
         storageLocationsCache,
         allocationsCache,
+        componentWarehouseFilterCache,
     )
     private fun movementBatchCoordinator() = MovementBatchCoordinator(
         getApplication(), allComponentsCache, storageLocationsCache, allocationsCache,
@@ -169,7 +173,8 @@ class InventoryViewModel(
     }
 
     fun updateCategoryFilter(category: String?) {
-        updateInventoryFilters(uiState.inventory.filters.copy(category = category))
+        // Package filters are second-level nodes scoped to the selected component kind.
+        updateInventoryFilters(uiState.inventory.filters.copy(category = category, location = null))
     }
 
     fun updateLocationFilter(location: String?) {
@@ -286,9 +291,6 @@ class InventoryViewModel(
                 sourceCandidate = null,
                 appPreferences = uiState.appPreferences,
             )
-            if (result.isSuccess && uiState.appPreferences.rememberLastImportLocation) {
-                repository.rememberLastImportLocation(draft.location)
-            }
             reloadState(
                 statusMessage = result.message,
                 preferredSelectedComponentId = result.entityId,
@@ -343,9 +345,6 @@ class InventoryViewModel(
                 sourceCandidate = sourceCandidate,
                 appPreferences = uiState.appPreferences,
             )
-            if (result.isSuccess && uiState.appPreferences.rememberLastImportLocation) {
-                repository.rememberLastImportLocation(draft.location)
-            }
             reloadState(
                 statusMessage = result.message,
                 preferredSelectedComponentId = result.entityId,
@@ -868,6 +867,7 @@ class InventoryViewModel(
         issuedQuantitiesCache = repository.loadIssuedQuantities()
         storageLocationsCache = repository.loadStorageLocations()
         allocationsCache = repository.loadAllocations()
+        componentWarehouseFilterCache = repository.loadComponentWarehouseFilterSnapshot()
         val appPreferences = repository.loadAppPreferences()
         val syncConfiguration = repository.loadSyncConfiguration()
         val importLearningSummary = repository.loadImportLearningSummary()

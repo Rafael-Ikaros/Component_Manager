@@ -118,7 +118,8 @@ internal fun WarehouseTreeScreen(
     }
 
     val availableParents = groups.filter { node ->
-        groups.rootOf(node) != null && groups.countDepth(node) < 2
+        groups.rootOf(node) in setOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root") &&
+            groups.countDepth(node) in 0..1
     }
 
     SecondaryPageScaffold(title = "仓库树管理", onBack = onDismiss, navigationEnabled = !busy) { padding ->
@@ -163,7 +164,7 @@ internal fun WarehouseTreeScreen(
                                             isRoot -> "仓库"
                                             node.parentId == "lcsc-component-library" -> "元件种类"
                                             node.id.startsWith("filament-") || groups.rootOf(node) == "filament-warehouse-root" && depth == 2 -> if (depth == 1) "耗材品牌" else "耗材种类"
-                                            groups.rootOf(node) == "misc-warehouse-root" -> if (depth == 1) "自定义一级分类" else "自定义二级分类"
+                                            groups.rootOf(node) == "misc-warehouse-root" -> if (depth == 1) "零件一级分类" else "零件二级分类"
                                             else -> if (depth == 1) "一级分类" else "二级分类"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
@@ -220,8 +221,18 @@ internal fun WarehouseTreeScreen(
                             db.execSQL("UPDATE inventory_groups SET name=?,updated_at=? WHERE id=? AND deleted=0", arrayOf(newName, now, existing.id))
                             // Keep the old component editor's package selector labels in sync.
                             val parent = groups.firstOrNull { it.id == existing.parentId }
-                            if (existing.type == "component" && parent?.parentId != null) {
-                                db.execSQL("UPDATE storage_locations SET name=? WHERE id=?", arrayOf("${parent.name} / $newName", existing.id))
+                            if (existing.type == "component") {
+                                if (parent?.parentId == "lcsc-component-library") {
+                                    db.execSQL(
+                                        "UPDATE storage_locations SET name=(SELECT kind.name || ' / ' || package.name " +
+                                            "FROM inventory_groups package JOIN inventory_groups kind ON kind.id=package.parent_id " +
+                                            "WHERE package.id=storage_locations.id) " +
+                                            "WHERE id IN (SELECT id FROM inventory_groups WHERE parent_id=? AND deleted=0)",
+                                        arrayOf(existing.id),
+                                    )
+                                } else if (parent?.parentId != null) {
+                                    db.execSQL("UPDATE storage_locations SET name=? WHERE id=?", arrayOf("${parent.name} / $newName", existing.id))
+                                }
                             }
                             enqueueEntity(db, "inventory_group", existing.id, now)
                         }

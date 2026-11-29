@@ -79,7 +79,8 @@ internal fun displayLocationName(
     emptyLabel: String,
 ): String = when {
     locationId.isBlank() -> emptyLabel
-    else -> storageLocations.firstOrNull { it.id == locationId }?.name?.takeIf { it.isNotBlank() } ?: locationId
+    else -> storageLocations.firstOrNull { it.id == locationId }?.name?.takeIf { it.isNotBlank() }
+        ?.substringAfterLast(" / ") ?: locationId
 }
 
 @Composable

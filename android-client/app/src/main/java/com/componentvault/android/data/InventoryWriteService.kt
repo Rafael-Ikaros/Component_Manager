@@ -12,6 +12,7 @@ import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.MovementEntryDraft
 import com.componentvault.android.model.OperationResult
 import com.componentvault.android.model.StorageLocationSaveIntent
+import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.model.parseImportDescription
 import com.componentvault.android.data.bom.BomInboundItem
 import com.componentvault.android.data.bom.BomProcurementStore
@@ -256,6 +257,17 @@ internal class InventoryWriteService(
                     }
                     val planned = BatchJlcCommitPlanner.plan(rows, already)
                     val now = utcNow()
+                    val componentLocations = db.rawQuery(
+                        "SELECT id,name,updated_at,deleted FROM storage_locations WHERE deleted=0",
+                        null,
+                    ).use { cursor ->
+                        buildList {
+                            while (cursor.moveToNext()) add(StorageLocationRecord(
+                                id = cursor.getString(0), name = cursor.getString(1),
+                                updatedAt = cursor.getString(2), deleted = cursor.getInt(3) != 0,
+                            ))
+                        }
+                    }
                     planned.forEach { item ->
                         val row = item.row
                         val sku = item.sku
@@ -274,12 +286,18 @@ internal class InventoryWriteService(
                         }
                         val componentId = component?.first ?: "cmp-" + randomId()
                         val oldTotal = component?.second ?: 0
-                        val location = row.location.trim()
-                        val activeLocation = db.rawQuery(
-                            "SELECT 1 FROM storage_locations WHERE id=? AND deleted=0",
+                        val location = WarehouseTreeRepository.resolveComponentLocation(
+                            row.category, row.packageName, componentLocations,
+                        ) ?: error(WarehouseTreeRepository.missingComponentLocationReason(row.category, row.packageName))
+                        // Ignore any location cached in an older batch draft. The leaf is
+                        // always recalculated from the parsed component kind and package.
+                        val validPackageLeaf = db.rawQuery(
+                            "SELECT 1 FROM inventory_groups package JOIN inventory_groups kind ON kind.id=package.parent_id " +
+                                "WHERE package.id=? AND package.inventory_type='component' AND package.deleted=0 " +
+                                "AND kind.inventory_type='component' AND kind.parent_id='lcsc-component-library' AND kind.deleted=0",
                             arrayOf(location),
                         ).use { it.moveToFirst() }
-                        check(activeLocation) { "库位 ${row.location} 不存在或已删除。" }
+                        check(validPackageLeaf) { "自动匹配的封装库位已失效，请检查仓库树。" }
                         if (component == null) {
                             require(row.name.isNotBlank() && row.category.isNotBlank() && row.packageName.isNotBlank()) {
                                 "新料号 $sku 缺少名称、分类或封装。"
@@ -299,6 +317,15 @@ internal class InventoryWriteService(
                             })
                             setAllocationQuantity(db, componentId, location, 0)
                         }
+                        db.insertWithOnConflict("component_group_assignments", null, ContentValues().apply {
+                            put("component_id", componentId)
+                            put("group_id", location)
+                            put("classification_method", "automatic")
+                            put("confidence", 100)
+                            put("updated_at", now)
+                            put("deleted", 0)
+                        }, SQLiteDatabase.CONFLICT_REPLACE)
+                        enqueueEntity(db, "component_group_assignment", componentId, now)
                         val average = getComponentById(db, componentId)?.inventoryUnitCost
                         val nextAverage = InventoryCost.inbound(oldTotal, average, quantity, row.purchaseAmount)
                         val oldAllocation = allocationQuantity(db, componentId, location)

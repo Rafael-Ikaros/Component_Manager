@@ -649,7 +649,10 @@ private fun InventoryDropdownFilters(
                 locationMenuExpanded = false
             },
         )
-        uiState.availableLocations.forEach { location ->
+        uiState.availableLocations.filter { locationId ->
+            category.isNullOrBlank() || uiState.storageLocations.firstOrNull { it.id == locationId }
+                ?.name?.substringBefore(" / ")?.equals(category, ignoreCase = true) == true
+        }.forEach { location ->
             DropdownMenuItem(
                 text = { FilterMenuItemText(displayLocationName(location, uiState.storageLocations, strings.common.labelNotConfigured)) },
                 onClick = {

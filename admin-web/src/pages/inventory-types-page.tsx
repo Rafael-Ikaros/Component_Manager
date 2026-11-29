@@ -62,7 +62,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
   const miscLeafGroups = useMemo(() => groups.filter((group) => rootOf(group, groups) === "misc-warehouse-root" && depthOf(group, groups) === 2), [groups]);
   const filamentsByBrand = useMemo(() => {
     const result = new Map<string, Filament[]>();
-    for (const item of filaments.data?.items ?? []) result.set(item.brand || "未指定品牌", [...(result.get(item.brand || "未指定品牌") ?? []), item]);
+    for (const item of filaments.data?.items ?? []) result.set(item.brand || "待分配分类", [...(result.get(item.brand || "待分配分类") ?? []), item]);
     return [...result.entries()].sort(([a], [b]) => a.localeCompare(b, "zh-CN"));
   }, [filaments.data]);
   const miscItemsByTopGroup = useMemo(() => {

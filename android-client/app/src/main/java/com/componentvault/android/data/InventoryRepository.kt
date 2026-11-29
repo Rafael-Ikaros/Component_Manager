@@ -305,11 +305,13 @@ class InventoryRepository(
 
     fun loadAppPreferences(): AppPreferences {
         ensureDefaultSettings()
+        preferences.edit()
+            .remove("default_import_location")
+            .remove("last_import_location")
+            .remove("remember_last_import_location")
+            .apply()
         return AppPreferences(
-            defaultImportLocation = preferences.getString(KEY_DEFAULT_IMPORT_LOCATION, "") ?: "",
-            lastImportLocation = preferences.getString(KEY_LAST_IMPORT_LOCATION, "") ?: "",
             defaultImportMinStock = preferences.getInt(KEY_DEFAULT_IMPORT_MIN_STOCK, 0),
-            rememberLastImportLocation = preferences.getBoolean(KEY_REMEMBER_LAST_IMPORT_LOCATION, true),
             syncAfterLocalChanges = preferences.getBoolean(
                 KEY_SYNC_AFTER_LOCAL_CHANGES,
                 preferences.getBoolean(InventoryPreferenceKeys.AUTO_SYNC_ENABLED, false),
@@ -367,9 +369,10 @@ class InventoryRepository(
         val languageChanged = loadAppPreferences().appLanguage != preferencesState.appLanguage
         if (languageChanged) clearLookupCache()
         preferences.edit()
-            .putString(KEY_DEFAULT_IMPORT_LOCATION, preferencesState.defaultImportLocation.trim())
+            .remove("default_import_location")
+            .remove("last_import_location")
+            .remove("remember_last_import_location")
             .putInt(KEY_DEFAULT_IMPORT_MIN_STOCK, preferencesState.defaultImportMinStock.coerceAtLeast(0))
-            .putBoolean(KEY_REMEMBER_LAST_IMPORT_LOCATION, preferencesState.rememberLastImportLocation)
             .putBoolean(KEY_SYNC_AFTER_LOCAL_CHANGES, preferencesState.syncAfterLocalChanges)
             .putBoolean(KEY_ENABLE_LOCAL_AUTO_RECOGNITION, preferencesState.enableLocalAutoRecognition)
             .putBoolean(
@@ -390,12 +393,6 @@ class InventoryRepository(
         )
     }
 
-    fun rememberLastImportLocation(location: String) {
-        ensureDefaultSettings()
-        preferences.edit()
-            .putString(KEY_LAST_IMPORT_LOCATION, location.trim())
-            .apply()
-    }
 
     suspend fun saveComponent(draft: ComponentDraft): OperationResult = writeService.saveComponent(draft)
 
@@ -444,14 +441,13 @@ class InventoryRepository(
                 ))
             } }
         }
-        // Imported defaults can outlive a locally deleted or synced-away location.
-        // Clear only the stale remembered choice; keep the user's configured default.
-        val last = preferences.getString(KEY_LAST_IMPORT_LOCATION, "").orEmpty()
-        if (last.isNotBlank() && locations.none { it.id == last }) {
-            preferences.edit().remove(KEY_LAST_IMPORT_LOCATION).apply()
-        }
         locations
     }
+
+    internal suspend fun loadComponentWarehouseFilterSnapshot(): WarehouseTreeRepository.ComponentFilterSnapshot =
+        withContext(Dispatchers.IO) {
+            databaseHelper.readableDatabase.use(WarehouseTreeRepository::componentFilterSnapshot)
+        }
 
     internal suspend fun findExistingImportTarget(sku: String): ExistingImportTarget? = withContext(Dispatchers.IO) {
         val normalized = LcscPublicCatalog.normalizeSku(sku) ?: return@withContext null
@@ -763,20 +759,8 @@ class InventoryRepository(
             editor.putString(InventoryPreferenceKeys.LAST_SYNC_MESSAGE, text(R.string.sync_no_sync_yet))
             changed = true
         }
-        if (!preferences.contains(KEY_DEFAULT_IMPORT_LOCATION)) {
-            editor.putString(KEY_DEFAULT_IMPORT_LOCATION, "")
-            changed = true
-        }
-        if (!preferences.contains(KEY_LAST_IMPORT_LOCATION)) {
-            editor.putString(KEY_LAST_IMPORT_LOCATION, "")
-            changed = true
-        }
         if (!preferences.contains(KEY_DEFAULT_IMPORT_MIN_STOCK)) {
             editor.putInt(KEY_DEFAULT_IMPORT_MIN_STOCK, 0)
-            changed = true
-        }
-        if (!preferences.contains(KEY_REMEMBER_LAST_IMPORT_LOCATION)) {
-            editor.putBoolean(KEY_REMEMBER_LAST_IMPORT_LOCATION, true)
             changed = true
         }
         if (!preferences.contains(KEY_SYNC_AFTER_LOCAL_CHANGES)) {
@@ -863,10 +847,7 @@ class InventoryRepository(
 
     private companion object {
         const val PREFS_NAME = "component_vault_sync"
-        const val KEY_DEFAULT_IMPORT_LOCATION = "default_import_location"
-        const val KEY_LAST_IMPORT_LOCATION = "last_import_location"
         const val KEY_DEFAULT_IMPORT_MIN_STOCK = "default_import_min_stock"
-        const val KEY_REMEMBER_LAST_IMPORT_LOCATION = "remember_last_import_location"
         const val KEY_SYNC_AFTER_LOCAL_CHANGES = "sync_after_local_changes"
         const val KEY_ENABLE_LOCAL_AUTO_RECOGNITION = "enable_local_auto_recognition"
         const val KEY_PREFER_AGGRESSIVE_AUTO_RECOGNITION = "prefer_aggressive_auto_recognition"

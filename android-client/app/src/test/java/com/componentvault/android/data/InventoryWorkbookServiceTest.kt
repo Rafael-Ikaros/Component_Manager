@@ -21,10 +21,19 @@ class InventoryWorkbookServiceTest {
 
     @Before fun setUp() = resetRepository()
 
+    private val packageLeafId = "test-package-ic-sot23"
+
     private fun resetRepository() {
         val helper = InventoryDatabaseHelper(context)
         try { context.deleteDatabase(helper.databaseName) } finally { helper.close() }
         repository = InventoryRepository(context)
+        InventoryDatabaseHelper(context).use { helper ->
+            helper.writableDatabase.execSQL(
+                "INSERT INTO inventory_groups(id,inventory_type,parent_id,name,source,sort_order,updated_at,deleted) " +
+                    "VALUES(?,'component','lcsc-root-ic','SOT-23','custom',0,'2026-11-29T00:00:00Z',0)",
+                arrayOf(packageLeafId),
+            )
+        }
     }
 
     private fun workbook() = InventoryWorkbook(
@@ -41,13 +50,19 @@ class InventoryWorkbookServiceTest {
         val source = workbook()
         val preview = repository.previewInventoryWorkbook(InventoryWorkbookWriter.write(source))
         assertEquals(1, preview.newComponentCount)
+        assertEquals(0, preview.newLocationCount)
+        assertTrue(preview.warnings.any { it.contains("旧备份中的库位名称将被忽略") })
         val restored = repository.restoreInventoryWorkbook(preview)
         assertTrue(restored.isSuccess, restored.message)
         val exported = InventoryWorkbookCodec.parse(repository.exportInventoryWorkbook())
-        assertEquals(source.components, exported.components)
-        assertEquals(source.allocations, exported.allocations)
-        assertEquals(source.movements, exported.movements)
-        assertTrue(exported.locations.containsAll(source.locations))
+        assertEquals("backup-part", exported.components.single().id)
+        assertEquals(4, exported.components.single().quantity)
+        assertEquals(packageLeafId, exported.components.single().location)
+        assertEquals(listOf(WorkbookAllocation("backup-part", packageLeafId, 4)), exported.allocations)
+        assertEquals("backup-part", exported.movements.single().componentId)
+        assertEquals(packageLeafId, exported.movements.single().locationId)
+        assertTrue(exported.locations.any { it.id == packageLeafId && it.name == "集成电路 / SOT-23" })
+        assertFalse(exported.locations.any { it.name == "Backup shelf" || it.id == "backup-bin" })
         assertFalse(repository.restoreInventoryWorkbook(preview).isSuccess)
         assertEquals(4, repository.loadComponents().single().quantity)
         assertEquals(1, repository.loadMovements().size)
@@ -72,9 +87,9 @@ class InventoryWorkbookServiceTest {
             helper.close()
         }
         val exported = repository.exportInventoryWorkbook()
-        val expectedComponents = original.components.map { it.copy(description = null) }
-        val expectedMovements = original.movements.map { it.copy(note = null) }
         val parsed = InventoryWorkbookCodec.parse(exported)
+        val expectedComponents = parsed.components.map { it.copy(description = null) }
+        val expectedMovements = parsed.movements.map { it.copy(note = null) }
         assertEquals(expectedComponents, parsed.components)
         assertEquals(expectedMovements, parsed.movements)
 
@@ -84,16 +99,18 @@ class InventoryWorkbookServiceTest {
         val roundTrip = InventoryWorkbookCodec.parse(repository.exportInventoryWorkbook())
         assertEquals(expectedComponents, roundTrip.components)
         assertEquals(expectedMovements, roundTrip.movements)
-        assertEquals(original.allocations, roundTrip.allocations)
+        assertEquals(listOf(WorkbookAllocation("backup-part", packageLeafId, 4)), roundTrip.allocations)
+        assertFalse(roundTrip.locations.any { it.name == "Backup shelf" || it.id == "backup-bin" })
     }
 
-    @Test fun deletedDestinationAfterPreviewRejectsRestoreWithoutPartialStock() = runBlocking {
+    @Test fun restoreIgnoresDeletedLegacyDestinationAndUsesCurrentPackageLeaf() = runBlocking {
         assertTrue(repository.saveStorageLocation("backup-bin", "Backup shelf", StorageLocationSaveIntent.Create).isSuccess)
         val preview = repository.previewInventoryWorkbook(InventoryWorkbookWriter.write(workbook()))
         assertTrue(repository.deleteStorageLocation("backup-bin").isSuccess)
-        assertFalse(repository.restoreInventoryWorkbook(preview).isSuccess)
-        assertTrue(repository.loadComponents().isEmpty())
-        assertTrue(repository.loadMovements().isEmpty())
-        assertTrue(repository.loadAllocations().isEmpty())
+        val restored = repository.restoreInventoryWorkbook(preview)
+        assertTrue(restored.isSuccess, restored.message)
+        assertEquals(4, repository.loadComponents().single().quantity)
+        assertEquals(packageLeafId, repository.loadComponents().single().location)
+        assertTrue(repository.loadStorageLocations().none { it.name == "Backup shelf" || it.id == "backup-bin" })
     }
 }

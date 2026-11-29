@@ -537,8 +537,8 @@ class InventoryInteractionUiTest {
             MaterialTheme {
                 ComponentEditorSurface(existing = component, availableCategories = listOf("Widget"),
                     storageLocations = listOf(
-                        StorageLocationRecord(packageAId, "0603 封装", "2026-11-29T00:00:00Z"),
-                        StorageLocationRecord(packageBId, "0805 封装", "2026-11-29T00:00:00Z"),
+                        StorageLocationRecord(packageAId, "Widget / 0603 封装", "2026-11-29T00:00:00Z"),
+                        StorageLocationRecord(packageBId, "Widget / 0805 封装", "2026-11-29T00:00:00Z"),
                     ),
                     layoutMode = compactMode, onDismiss = {}, onSave = { draft, _ -> saved = draft })
             }

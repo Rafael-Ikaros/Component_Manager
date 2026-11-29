@@ -1,4 +1,4 @@
-﻿package com.componentvault.android.ui.screen.preview
+package com.componentvault.android.ui.screen.preview
 
 import com.componentvault.android.ui.screen.CommonStrings
 import com.componentvault.android.ui.screen.ComponentVaultStrings
@@ -182,8 +182,6 @@ internal object PreviewComponentVaultStrings {
             syncOnLaunchDescription = "Try syncing automatically when the app launches.",
             syncAfterWrites = "Sync after local writes",
             syncAfterWritesDescription = "Push changes automatically after create, edit, delete, and movement writes.",
-            rememberLastImportLocation = "Remember last import location",
-            rememberLastImportLocationDescription = "Reuse the most recent import location as the next default.",
             localAutoRecognition = "Local auto recognition",
             localAutoRecognitionDescription = "Use built-in model family and package rules even when no server is configured.",
             aggressiveRecognition = "Aggressive recognition",
@@ -503,8 +501,6 @@ internal object PreviewComponentVaultStrings {
             syncOnLaunchDescription = "\u5E94\u7528\u542F\u52A8\u65F6\u81EA\u52A8\u5C1D\u8BD5\u540C\u6B65\u3002",
             syncAfterWrites = "\u672C\u5730\u5199\u5165\u540E\u81EA\u52A8\u540C\u6B65",
             syncAfterWritesDescription = "\u521B\u5EFA\u3001\u7F16\u8F91\u3001\u5220\u9664\u548C\u5E93\u5B58\u53D8\u52A8\u540E\u81EA\u52A8\u63A8\u9001\u53D8\u66F4\u3002",
-            rememberLastImportLocation = "\u8BB0\u4F4F\u4E0A\u6B21\u5BFC\u5165\u4ED3\u4F4D",
-            rememberLastImportLocationDescription = "\u5C06\u6700\u8FD1\u4E00\u6B21\u5BFC\u5165\u4ED3\u4F4D\u4F5C\u4E3A\u4E0B\u6B21\u9ED8\u8BA4\u503C\u3002",
             localAutoRecognition = "\u672C\u5730\u81EA\u52A8\u8BC6\u522B",
             localAutoRecognitionDescription = "\u5373\u4F7F\u672A\u914D\u7F6E\u670D\u52A1\u7AEF\uff0c\u4E5F\u4F7F\u7528\u5185\u7F6E\u578B\u53F7\u65CF\u548C\u5C01\u88C5\u89C4\u5219\u3002",
             aggressiveRecognition = "\u504F\u5411\u81EA\u52A8\u63A8\u65AD",

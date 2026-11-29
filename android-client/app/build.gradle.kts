@@ -39,8 +39,8 @@ android {
         buildConfigField("boolean", "SUPVAN_T50_PRO", "false")
         minSdk = 28
         targetSdk = 35
-        versionCode = 33
-        versionName = "0.7.10"
+        versionCode = 34
+        versionName = "0.7.11"
         if (releaseVersionCode != null && releaseVersionName != null) {
             versionCode = releaseVersionCode
             versionName = releaseVersionName
