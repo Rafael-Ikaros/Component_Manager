@@ -155,6 +155,11 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
             }
             if ("image_url" !in miscColumns) db.execSQL("ALTER TABLE misc_inventory ADD COLUMN image_url TEXT")
+        // Version 16 introduced the typed-parts minimum-stock field. Older databases
+        // already had misc_inventory, so CREATE TABLE IF NOT EXISTS cannot add it.
+        if ("min_stock" !in miscColumns) {
+            db.execSQL("ALTER TABLE misc_inventory ADD COLUMN min_stock INTEGER NOT NULL DEFAULT 0 CHECK(min_stock >= 0)")
+        }
             normalizeComponentCategoryTree(db, enqueueChanges = true)
             normalizeWarehouseTree(db, enqueueChanges = true)
         }
