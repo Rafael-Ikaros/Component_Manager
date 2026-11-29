@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -275,10 +277,10 @@ internal fun ComponentEditorSurface(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !valuationIsTotal, onClick = { valuationIsTotal = false }, label = { Text(if (!isEditing) "购买单价" else "补录单价") })
-                FilterChip(selected = valuationIsTotal, onClick = { valuationIsTotal = true }, label = { Text(if (!isEditing) "购买总金额" else "补录当前总额") })
+                FilterChip(selected = !valuationIsTotal, onClick = { valuationIsTotal = false }, label = { Text(if (!isEditing) stringResource(R.string.inventory_purchase_unit) else stringResource(R.string.inventory_valuation_unit)) })
+                FilterChip(selected = valuationIsTotal, onClick = { valuationIsTotal = true }, label = { Text(if (!isEditing) stringResource(R.string.inventory_purchase_total) else stringResource(R.string.inventory_valuation_total)) })
             }
-            SettingsTextField(value = valuationText, onValueChange = { valuationText = it }, label = { Text(if (!isEditing) "实际采购金额（CNY）" else if (valuationIsTotal) "补录当前库存总额（CNY）" else "补录当前库存单价（CNY）") }, supportingText = { Text(if (!isEditing) "留空表示成本未知；0 表示赠品。" else "留空保留现有成本；填写将按当前库存估值并记录调整，不修改历史采购。") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            SettingsTextField(value = valuationText, onValueChange = { valuationText = it }, label = { Text(if (!isEditing) stringResource(R.string.movement_detail_paid) else if (valuationIsTotal) stringResource(R.string.inventory_valuation_total_cny) else stringResource(R.string.inventory_valuation_unit_cny)) }, supportingText = { Text(if (!isEditing) stringResource(R.string.inventory_purchase_unknown_hint) else stringResource(R.string.inventory_valuation_hint)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
         if (!errorMessage.isNullOrBlank()) {
             item {
@@ -499,13 +501,13 @@ internal fun MovementEntryFields(
         }
         if (state.movementType == "inbound") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !state.purchaseIsUnit, onClick = { onStateChange(state.copy(purchaseIsUnit = false)) }, label = { Text("购买总金额") })
-                FilterChip(selected = state.purchaseIsUnit, onClick = { onStateChange(state.copy(purchaseIsUnit = true)) }, label = { Text("购买单价") })
+                FilterChip(selected = !state.purchaseIsUnit, onClick = { onStateChange(state.copy(purchaseIsUnit = false)) }, label = { Text(stringResource(R.string.inventory_purchase_total)) })
+                FilterChip(selected = state.purchaseIsUnit, onClick = { onStateChange(state.copy(purchaseIsUnit = true)) }, label = { Text(stringResource(R.string.inventory_purchase_unit)) })
             }
-            SettingsTextField(value = state.purchaseText, onValueChange = { onStateChange(state.copy(purchaseText = it, errorMessage = null)) }, label = { Text(if (state.purchaseIsUnit) "购买单价（CNY）" else "购买总金额（CNY）") }, supportingText = { Text("留空表示成本未知；0 表示赠品。") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            SettingsTextField(value = state.purchaseText, onValueChange = { onStateChange(state.copy(purchaseText = it, errorMessage = null)) }, label = { Text(if (state.purchaseIsUnit) stringResource(R.string.inventory_purchase_unit_cny) else stringResource(R.string.prototype_movement_paid)) }, supportingText = { Text(stringResource(R.string.inventory_purchase_unknown_hint)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             val entered = state.purchaseText.toBigDecimalOrNull()
             val count = state.quantityText.toIntOrNull()
-            if (entered != null && count != null && count > 0) Text(if (state.purchaseIsUnit) "折算总金额（CNY）：${entered.multiply(java.math.BigDecimal(count)).toPlainString()}" else "折算单价（CNY）：${entered.divide(java.math.BigDecimal(count), 16, java.math.RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()}")
+            if (entered != null && count != null && count > 0) Text(if (state.purchaseIsUnit) stringResource(R.string.inventory_projected_purchase_total, entered.multiply(java.math.BigDecimal(count)).toPlainString()) else stringResource(R.string.inventory_projected_purchase_unit, entered.divide(java.math.BigDecimal(count), 16, java.math.RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()))
         }
         SettingsTextField(
             value = state.reason,
@@ -901,6 +903,7 @@ internal fun MovementReviewNote() {
 
 @Composable
 internal fun DeleteComponentConfirmationDialog(
+    component: ComponentRecord,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -909,9 +912,23 @@ internal fun DeleteComponentConfirmationDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(strings.forms.deleteConfirmTitle) },
-        text = { Text(strings.forms.deleteConfirmMessage) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(component.name, style = MaterialTheme.typography.titleSmall)
+                Text(component.sku)
+                Text(strings.forms.deleteConfirmMessage)
+            }
+        },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
                 Text(strings.common.actionDelete)
             }
         },

@@ -64,8 +64,10 @@
     <string name="filter_all">All</string>
     <string name="filter_low_stock">Low stock</string>
     <string name="filter_category_label">Category</string>
+    <string name="filter_category_compact_all">Category</string>
     <string name="filter_category_all">All categories</string>
     <string name="filter_location_label">Location</string>
+    <string name="filter_location_compact_all">Location</string>
     <string name="filter_location_all">All locations</string>
     <string name="filter_sort_label">Sort</string>
     <string name="sort_updated_newest">Recently updated</string>
@@ -360,7 +362,6 @@
     <string name="update_retry_action">Retry download</string>
     <string name="update_cancel_action">Cancel download</string>
     <string name="update_clear_action">Delete package</string>
-    <string name="update_error_title">Update could not continue</string>
     <string name="update_download_unavailable">Cannot access the system download service. Check that Download Manager is enabled and storage is available, then try again.</string>
     <string name="update_install_failed">Cannot open the installer. If the package was removed, delete this download and download it again. You can also use the release page.</string>
     <string name="update_install_permission_needed">Installation permission was not granted. Tap Install update again and allow this app to install updates.</string>

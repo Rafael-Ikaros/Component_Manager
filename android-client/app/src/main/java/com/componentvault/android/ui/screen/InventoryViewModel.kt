@@ -764,9 +764,13 @@ class InventoryViewModel(
     }
 
     fun saveAppPreferences(preferences: AppPreferences) {
+        val previousLanguage = uiState.appPreferences.appLanguage
         val result = repository.saveAppPreferences(preferences)
+        val saved = repository.loadAppPreferences()
         uiState = uiState.copy(
-            appPreferences = repository.loadAppPreferences(),
+            appPreferences = saved,
+            syncConfiguration = if (saved.appLanguage == previousLanguage) uiState.syncConfiguration
+                else repository.loadSyncConfiguration(saved.appLanguage),
             statusMessage = result.message,
         )
     }

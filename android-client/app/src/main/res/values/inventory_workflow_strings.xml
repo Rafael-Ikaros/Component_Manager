@@ -1,0 +1,13 @@
+<resources>
+    <string name="inventory_purchase_unit">Purchase unit price</string>
+    <string name="inventory_purchase_total">Purchase total</string>
+    <string name="inventory_valuation_unit">Record unit cost</string>
+    <string name="inventory_valuation_total">Record current total value</string>
+    <string name="inventory_valuation_total_cny">Current stock value (CNY)</string>
+    <string name="inventory_valuation_unit_cny">Current stock unit cost (CNY)</string>
+    <string name="inventory_purchase_unknown_hint">Leave blank if the cost is unknown. Enter 0 for free items.</string>
+    <string name="inventory_valuation_hint">Leave blank to keep the current cost. Enter an amount to record an adjustment to current stock value and preserve purchase history.</string>
+    <string name="inventory_purchase_unit_cny">Purchase unit price (CNY)</string>
+    <string name="inventory_projected_purchase_total">Calculated total (CNY): %1$s</string>
+    <string name="inventory_projected_purchase_unit">Calculated unit price (CNY): %1$s</string>
+</resources>

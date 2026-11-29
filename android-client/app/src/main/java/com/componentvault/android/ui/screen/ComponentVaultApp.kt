@@ -839,16 +839,17 @@ internal fun ComponentVaultApp(
             )
         }
 
-        val pendingDeleteId = deleteTargetId
-        if (pendingDeleteId != null && uiState.inventory.isLoaded &&
-            uiState.availableComponents.any { it.id == pendingDeleteId && !it.deleted }
-        ) {
+        val pendingDelete = deleteTargetId?.takeIf { uiState.inventory.isLoaded }?.let { id ->
+            uiState.availableComponents.firstOrNull { it.id == id && !it.deleted }
+        }
+        if (pendingDelete != null) {
             DeleteComponentConfirmationDialog(
+                component = pendingDelete,
                 onDismiss = { deleteTargetId = null },
                 onConfirm = {
-                    viewModel.deleteComponent(pendingDeleteId)
+                    viewModel.deleteComponent(pendingDelete.id)
                     deleteTargetId = null
-                    if (compactDetailComponentId == pendingDeleteId) compactDetailComponentId = null
+                    if (compactDetailComponentId == pendingDelete.id) compactDetailComponentId = null
                 },
             )
         }

@@ -43,6 +43,56 @@ class SettingsDraftUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun savingLanguagePreservesOtherDraftsAndDoesNotSaveConnection() {
+        val context = RuntimeEnvironment.getApplication()
+        val original = AppPreferences(defaultImportMinStock = 12, appLanguage = AppLanguage.ZhCn)
+        val preferences = mutableStateOf(original)
+        val section = mutableStateOf(SettingsSection.Sync)
+        var syncSaves = 0
+
+        compose.setContent {
+            MaterialTheme {
+                ProvideComponentVaultStrings(runtimeComponentVaultStrings()) {
+                    SettingsContent(
+                        contentPadding = PaddingValues(),
+                        syncConfiguration = SyncConfiguration("device", "https://saved.example", "", false, "", ""),
+                        appPreferences = preferences.value,
+                        importLearningSummary = ImportLearningSummary(),
+                        isBusy = false, statusMessage = "", layoutMode = CompactPreviewLayout,
+                        selectedSection = section.value, onSelectSection = { section.value = requireNotNull(it) },
+                        onSaveSyncSettings = { _, _, _, _ -> syncSaves++ },
+                        onSaveAppPreferences = { preferences.value = it },
+                        onTestConnection = { _, _, _, _ -> }, onSyncNow = {},
+                        onClearImportLearningMappings = {},
+                    )
+                }
+            }
+        }
+        val details = compose.onNodeWithTag("settings_detail_list")
+        details.performScrollToNode(hasTestTag("primary-server-url"))
+        compose.onNodeWithTag("primary-server-url").performTextReplacement("https://draft.example")
+        compose.runOnIdle { section.value = SettingsSection.ImportAndOcr }
+        details.performScrollToNode(hasTestTag("import-min-stock"))
+        compose.onNodeWithTag("import-min-stock").performTextReplacement("invalid")
+        compose.runOnIdle { section.value = SettingsSection.App }
+        compose.onNodeWithTag("settings_language_English").performClick()
+        val save = context.getString(R.string.action_save_settings)
+        details.performScrollToNode(hasText(save))
+        compose.onNodeWithText(save).performClick()
+
+        compose.runOnIdle {
+            assertEquals(original.copy(appLanguage = AppLanguage.English), preferences.value)
+            assertEquals(0, syncSaves)
+            section.value = SettingsSection.ImportAndOcr
+        }
+        details.performScrollToNode(hasTestTag("import-min-stock"))
+        compose.onNodeWithTag("import-min-stock").assert(hasText("invalid"))
+        compose.runOnIdle { section.value = SettingsSection.Sync }
+        details.performScrollToNode(hasTestTag("primary-server-url"))
+        compose.onNodeWithTag("primary-server-url").assert(hasText("https://draft.example"))
+    }
+
+    @Test
     fun defaultImportLocationSearchDistinguishesIdenticalNames() {
         val value = mutableStateOf("")
         val locations = listOf(

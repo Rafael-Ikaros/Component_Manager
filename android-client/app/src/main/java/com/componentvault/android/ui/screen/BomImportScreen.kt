@@ -211,15 +211,15 @@ internal fun BomImportScreen(
                 busy = false
                 result.onSuccess {
                     hubPreview = it
-                    message = "迁移预览：可导入 ${it.components.size} 项，冲突 ${it.conflicts.size} 项。"
+                    message = context.getString(R.string.migration_preview_counts, it.components.size, it.conflicts.size)
                     messageIsError = false
-                }.onFailure { message = it.message ?: "Component Hub 解析失败。"; messageIsError = true }
+                }.onFailure { message = it.message ?: context.getString(R.string.migration_parse_failed); messageIsError = true }
             }
             return
         }
         val sets = productionSets.toIntOrNull()
         if (projectName.isBlank() || sets == null || sets <= 0) {
-            message = "请输入项目名和正整数生产套数。"
+            message = context.getString(R.string.bom_project_and_sets_required)
             messageIsError = true
             return
         }
@@ -245,7 +245,7 @@ internal fun BomImportScreen(
                 }
                     .onFailure {
                         preview = null
-                        message = it.message ?: "BOM 解析失败。"
+                        message = it.message ?: context.getString(R.string.bom_parse_failed)
                         messageIsError = true
                     }
             }
@@ -309,7 +309,7 @@ internal fun BomImportScreen(
                 message = ""
                 messageIsError = false
             }
-                .onFailure { message = it.message ?: "无法读取 BOM 表头。"; messageIsError = true }
+                .onFailure { message = it.message ?: context.getString(R.string.bom_read_headers_failed); messageIsError = true }
         }
     }
 
@@ -324,11 +324,11 @@ internal fun BomImportScreen(
                 .onSuccess {
                 busy = false
                 val count = BomShortageCsvExporter.shortageCount(current)
-                message = if (count == 0) "已导出 CSV；当前预览无缺料。" else "已导出 CSV，含 $count 项缺料或未匹配记录。"
+                message = if (count == 0) context.getString(R.string.bom_export_no_shortages) else context.getString(R.string.bom_export_summary, count)
                 messageIsError = false
                 val eligible = bomProcurementEligible(current)
                 if (eligible.isNotEmpty()) procurementOffer = BomProcurementOffer(current.parsed, eligible)
-            }.onFailure { busy = false; message = it.message ?: "CSV 导出失败。"; messageIsError = true }
+            }.onFailure { busy = false; message = it.message ?: context.getString(R.string.bom_export_failed); messageIsError = true }
         }
     }
 
@@ -342,10 +342,10 @@ internal fun BomImportScreen(
                 if (cursor.moveToFirst()) {
                     cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
                 } else null
-            } ?: error("无法识别文件名。")
+            } ?: error(context.getString(R.string.bom_missing_file_name))
             if (pickingMode == BomImportMode.Bom) {
                 require(name.endsWith(".csv", true) || name.endsWith(".xlsx", true)) {
-                    "仅支持 CSV 或 XLSX BOM。"
+                    context.getString(R.string.bom_unsupported_file_type)
                 }
             }
             val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -355,12 +355,12 @@ internal fun BomImportScreen(
                     val count = input.read(buffer)
                     if (count < 0) break
                     require(output.size() + count <= LocalImportLimits.MAX_FILE_BYTES) {
-                        "文件超过 10 MiB 限制。"
+                        context.getString(R.string.bom_file_size_limit)
                     }
                     output.write(buffer, 0, count)
                 }
                 output.toByteArray()
-            } ?: error("无法读取文件。")
+            } ?: error(context.getString(R.string.bom_read_file_failed))
             name to bytes
         } }.also { if (!session.isCurrent(token) || !currentCoroutineContext().isActive) return@launchTask }
             .onSuccess { (name, bytes) ->
@@ -392,14 +392,14 @@ internal fun BomImportScreen(
                         sheets = it
                         selectedSheet = it.firstOrNull { sheet -> !sheet.hidden }?.name
                         inspectSelected(bytes)
-                    }.onFailure { message = it.message ?: "无法读取工作表。"; messageIsError = true }
+                    }.onFailure { message = it.message ?: context.getString(R.string.bom_read_sheet_failed); messageIsError = true }
                 }
             } else {
                 sheets = emptyList()
                 selectedSheet = null
                 inspectSelected(bytes)
             }
-        }.onFailure { busy = false; message = it.message ?: "无法读取文件。"; messageIsError = true }
+        }.onFailure { busy = false; message = it.message ?: context.getString(R.string.bom_read_file_failed); messageIsError = true }
         }
     }
 
@@ -437,8 +437,13 @@ internal fun BomImportScreen(
         onBack = {
             when {
                 selectedMode == BomImportMode.Bom && preview != null && !showBomSetup -> openBomSetup()
-                hubPreview != null || fileBytes != null || activePreset != null -> exitPending = true
-                initialMode == null && selectedMode != null -> selectedMode = null
+                session.hasExitProgress() -> exitPending = true
+                initialMode == null && selectedMode != null -> {
+                    resetFile()
+                    projectName = ""
+                    productionSets = "1"
+                    selectedMode = null
+                }
                 else -> { session.resetSession(); onDismiss() }
             }
         },
@@ -781,7 +786,7 @@ internal fun BomImportScreen(
                                 stringResource(if (line.componentId == null) R.string.bom_status_unmatched else R.string.bom_status_matched),
                                 statusColor,
                             )
-                            Text(line.requirement.sku ?: line.requirement.model ?: "未识别物料")
+                            Text(line.requirement.sku ?: line.requirement.model ?: stringResource(R.string.bom_unrecognized_material))
                             val details = listOfNotNull(
                                 line.requirement.name?.takeIf(String::isNotBlank),
                                 line.requirement.model?.takeIf { it.isNotBlank() && it != line.requirement.sku },
@@ -943,9 +948,9 @@ internal fun BomImportScreen(
                         }
                         OutlinedButton(
                             enabled = !busy,
-                            onClick = { exportPicker.launch("${fileName.substringBeforeLast('.').ifBlank { "bom" }}-缺料.csv") },
+                            onClick = { exportPicker.launch(context.getString(R.string.bom_export_filename, fileName.substringBeforeLast('.').ifBlank { "bom" })) },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text(if (BomShortageCsvExporter.shortageCount(current) == 0) "导出 CSV（无缺料）" else "导出缺料 CSV") }
+                        ) { Text(if (BomShortageCsvExporter.shortageCount(current) == 0) stringResource(R.string.bom_export_csv_no_shortages) else stringResource(R.string.bom_export_shortages)) }
                         if (releaseApplied) {
                             OutlinedButton(
                                 onClick = {
@@ -953,11 +958,11 @@ internal fun BomImportScreen(
                                     batchId = UUID.randomUUID().toString()
                                     releaseApplied = false
                                     preview = null
-                                    message = "已创建新生产批次，请重新生成预览。"
+                                    message = context.getString(R.string.bom_new_batch_created)
                                     messageIsError = false
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("新建生产批次") }
+                            ) { Text(stringResource(R.string.bom_new_batch)) }
                         }
                     }
                 }
@@ -985,7 +990,7 @@ internal fun BomImportScreen(
                     BomPanel {
                         Column(Modifier.padding(16.dp)) {
                             Text("${item.sku} · ${item.name}")
-                            Text("库存 ${item.quantity} · ${item.category}")
+                            Text(stringResource(R.string.migration_stock_summary, item.quantity, item.category))
                         }
                     }
                 }
@@ -1007,18 +1012,18 @@ internal fun BomImportScreen(
                                     viewModel.previewComponentHub(bytes, skipDuplicates = true) { result ->
                                         if (!session.isCurrent(token)) return@previewComponentHub
                                         busy = false
-                                        result.onSuccess { hubPreview = it; message = "已明确跳过 ${it.skippedDuplicateCount} 个冲突。"; messageIsError = false }
-                                            .onFailure { message = it.message ?: "无法应用跳过策略。"; messageIsError = true }
+                                        result.onSuccess { hubPreview = it; message = context.getString(R.string.migration_conflicts_skipped, it.skippedDuplicateCount); messageIsError = false }
+                                            .onFailure { message = it.message ?: context.getString(R.string.migration_skip_conflicts_failed); messageIsError = true }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("明确跳过重复项") }
+                            ) { Text(stringResource(R.string.migration_skip_duplicates)) }
                         }
                         Button(
                             enabled = current.canConfirm && !busy,
                             onClick = { confirmKind = "hub" },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("确认迁移") }
+                        ) { Text(stringResource(R.string.migration_confirm)) }
                     }
                 }
             }
@@ -1046,7 +1051,9 @@ internal fun BomImportScreen(
     if (exitPending) {
         AlertDialog(
             onDismissRequest = { exitPending = false },
-            title = { Text(stringResource(R.string.bom_exit_title)) },
+            title = { Text(stringResource(if (selectedMode == BomImportMode.Bom) {
+                R.string.bom_exit_project_title
+            } else R.string.bom_exit_title)) },
             text = {
                 Column {
                     Text(stringResource(R.string.bom_exit_message))
@@ -1062,17 +1069,23 @@ internal fun BomImportScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    exitPending = false
-                    session.retainOnExit = true
-                    onDismiss()
-                }) { Text(stringResource(R.string.bom_exit_keep)) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { exitPending = false }) { Text(stringResource(R.string.bom_exit_cancel)) }
-                    TextButton(onClick = { session.resetSession(); onDismiss() }) {
-                        Text(stringResource(R.string.bom_exit_discard))
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(
+                        onClick = {
+                            exitPending = false
+                            session.retainOnExit = true
+                            onDismiss()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.bom_exit_keep)) }
+                    TextButton(
+                        onClick = { exitPending = false }, modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.bom_exit_cancel)) }
+                    TextButton(
+                        onClick = { session.resetSession(); onDismiss() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.bom_exit_discard), color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
@@ -1097,8 +1110,8 @@ internal fun BomImportScreen(
         val hub = hubPreview
         AlertDialog(
             onDismissRequest = { if (!busy) confirmKind = null },
-            title = { Text("确认 Component Hub 迁移") },
-            text = { Text("将导入 ${hub?.components?.size ?: 0} 项，跳过 ${hub?.skippedDuplicateCount ?: 0} 项。") },
+            title = { Text(stringResource(R.string.migration_confirm_title)) },
+            text = { Text(stringResource(R.string.migration_confirm_counts, hub?.components?.size ?: 0, hub?.skippedDuplicateCount ?: 0)) },
             confirmButton = {
                 Button(enabled = !busy && hub != null, onClick = {
                     if (hub != null) {
@@ -1159,7 +1172,7 @@ internal fun BomImportScreen(
                     presetToSave = null
                 }) { Text(stringResource(R.string.bom_save_preset)) }
             },
-            dismissButton = { TextButton(onClick = { presetToSave = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { presetToSave = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
     presetToDelete?.let { preset ->
@@ -1184,7 +1197,7 @@ internal fun BomImportScreen(
                     presetToDelete = null
                 }) { Text(stringResource(R.string.bom_delete)) }
             },
-            dismissButton = { TextButton(onClick = { presetToDelete = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { presetToDelete = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }

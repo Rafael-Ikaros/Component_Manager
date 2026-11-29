@@ -58,6 +58,13 @@ internal class BomImportSession : ViewModel() {
 
     fun token(): Long = generation
 
+    fun hasExitProgress(): Boolean {
+        if (fileBytes.value != null || hubPreview.value != null) return true
+        val parsed = activePreset.value?.parsed ?: return false
+        return parsed.requirements.isNotEmpty() || projectName.value != parsed.projectName ||
+            productionSets.value != parsed.productionSets.toString()
+    }
+
     fun isCurrent(token: Long): Boolean = initialized && generation == token
 
     /** Rebuild a kept BOM preview from current inventory when its screen is reopened. */

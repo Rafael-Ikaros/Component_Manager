@@ -982,7 +982,8 @@ internal fun BluetoothLabelPrintScreen(
         }
     }
 
-    if (sheetPanel != null && sheetPanel != "paper") ModalBottomSheet(
+    val confirmTemplateReplacement = pendingTemplateId != null || pendingTextTemplateId != null
+    if (sheetPanel != null && sheetPanel != "paper" && !confirmTemplateReplacement) ModalBottomSheet(
         onDismissRequest = { sheetPanel = null },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.background,
@@ -1234,6 +1235,7 @@ internal fun BluetoothLabelPrintScreen(
     }
 
     controller.error?.takeUnless { it == "print_check_label" }?.let { error ->
+        val corruptQueue = error == "queue_load_failed"
         AlertDialog(
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1241,7 +1243,7 @@ internal fun BluetoothLabelPrintScreen(
             title = { Text(stringResource(R.string.bluetooth_label_print_error_title)) },
             text = { Text(printErrorText(error, context)) },
             confirmButton = {
-                if (error == "queue_load_failed") {
+                if (corruptQueue) {
                     TextButton(onClick = { controller.clear() }) {
                         Text(stringResource(R.string.bluetooth_label_print_clear_corrupt))
                     }
@@ -1249,9 +1251,9 @@ internal fun BluetoothLabelPrintScreen(
                     TextButton(onClick = controller::clearError) { Text(stringResource(R.string.bluetooth_label_print_dismiss_error)) }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = controller::clearError) { Text(stringResource(R.string.bluetooth_label_print_cancel)) }
-            },
+            dismissButton = if (corruptQueue) {
+                { TextButton(onClick = controller::clearError) { Text(stringResource(R.string.bluetooth_label_print_cancel)) } }
+            } else null,
         )
     }
     pendingPaper?.let { (value, mediaType, savePreset) ->
@@ -1275,7 +1277,7 @@ internal fun BluetoothLabelPrintScreen(
             } },
         )
     }
-    if (pendingTemplateId != null || pendingTextTemplateId != null) AlertDialog(
+    if (confirmTemplateReplacement) AlertDialog(
         shape = RoundedCornerShape(24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = { pendingTemplateId = null; pendingTextTemplateId = null },
@@ -1295,19 +1297,23 @@ internal fun BluetoothLabelPrintScreen(
             Text(stringResource(R.string.bluetooth_label_print_cancel))
         } },
     )
+    val dismissStopConfirmation = {
+        confirmStop = false
+        leaveAfterStop = false
+    }
     if (confirmStop) AlertDialog(
         shape = RoundedCornerShape(24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
-        onDismissRequest = { confirmStop = false },
+        onDismissRequest = dismissStopConfirmation,
         title = { Text(stringResource(R.string.bluetooth_label_print_stop)) },
         text = { Text(stringResource(R.string.bluetooth_label_print_stop_warning)) },
         confirmButton = { TextButton(onClick = {
             controller.stop()
-            confirmStop = false
-            if (leaveAfterStop) onDismiss()
-            leaveAfterStop = false
+            val shouldLeave = leaveAfterStop
+            dismissStopConfirmation()
+            if (shouldLeave) onDismiss()
         }) { Text(stringResource(R.string.bluetooth_label_print_stop)) } },
-        dismissButton = { TextButton(onClick = { confirmStop = false; leaveAfterStop = false }) {
+        dismissButton = { TextButton(onClick = dismissStopConfirmation) {
             Text(stringResource(R.string.bluetooth_label_print_cancel))
         } },
     )

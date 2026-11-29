@@ -9,8 +9,9 @@
     <string name="bom_clear_match_confirm">取消匹配</string>
     <string name="bom_clear_match_cancel">保留匹配</string>
     <string name="bom_exit_title">退出导入？</string>
+    <string name="bom_exit_project_title">退出项目用料？</string>
     <string name="bom_exit_message">可暂存本次进度，下次从同一入口继续；也可以明确放弃。</string>
-    <string name="bom_exit_keep">是，暂存并退出</string>
+    <string name="bom_exit_keep">暂存并退出</string>
     <string name="bom_exit_discard">放弃进度</string>
     <string name="bom_exit_cancel">留在此页</string>
     <string name="bom_exit_back_to_setup">返回导入设置</string>

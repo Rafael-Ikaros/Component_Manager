@@ -82,6 +82,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 private enum class BatchPage { Capture, Review, Pending }
 private enum class ProcessScope { Captured, Pending }
+private data class BatchNotice(val message: String, val canOpenPending: Boolean = false)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -109,7 +110,7 @@ internal fun BatchJlcInboundScreen(
     var scannerSettings by remember { mutableStateOf(scannerSettingsStore.load()) }
     var showScannerSettings by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf("") }
-    var dialogMessage by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<BatchNotice?>(null) }
     var processing by remember { mutableStateOf(false) }
     var committing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -142,7 +143,7 @@ internal fun BatchJlcInboundScreen(
                 if (revision == saveRevision.get()) {
                     saveFailed = true
                     scanner = false
-                    dialogMessage = context.getString(R.string.batch_save_failed)
+                    notice = BatchNotice(context.getString(R.string.batch_save_failed))
                 }
             } finally {
                 if (revision == saveRevision.get()) saving = false
@@ -310,7 +311,9 @@ internal fun BatchJlcInboundScreen(
             lookupNotices.values.distinct().takeIf { it.isNotEmpty() }?.let { notices ->
                 message = notices.joinToString("\n")
             }
-            if (pendingCount > 0) dialogMessage = context.getString(R.string.batch_pending_dialog, pendingCount)
+            if (pendingCount > 0) {
+                notice = BatchNotice(context.getString(R.string.batch_pending_dialog, pendingCount), canOpenPending = true)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -368,7 +371,7 @@ internal fun BatchJlcInboundScreen(
     fun requestDismiss() {
         scope.launch {
             pendingSave?.join()
-            if (!saveFailed) onDismiss() else dialogMessage = context.getString(R.string.batch_save_failed)
+            if (!saveFailed) onDismiss() else notice = BatchNotice(context.getString(R.string.batch_save_failed))
         }
     }
     if (scanner && loaded && !loadFailed) {
@@ -417,7 +420,7 @@ internal fun BatchJlcInboundScreen(
             try {
                 val result = repository.commitBatchJlc(draft.sessionId, selectedReady)
                 message = result.message
-                if (!result.isSuccess) dialogMessage = result.message
+                if (!result.isSuccess) notice = BatchNotice(result.message)
                 if (result.isSuccess) {
                     val receipts = repository.loadBatchJlcReceipts(draft.sessionId)
                     save(draft.copy(rows = draft.rows.map {
@@ -655,7 +658,10 @@ internal fun BatchJlcInboundScreen(
             saving = true
             pendingSave = scope.launch {
                 try { withContext(Dispatchers.IO) { saveMutex.withLock { store.clear(); store.save(fresh) } } }
-                catch (_: Exception) { saveFailed = true; dialogMessage = context.getString(R.string.batch_save_failed) }
+                catch (_: Exception) {
+                    saveFailed = true
+                    notice = BatchNotice(context.getString(R.string.batch_save_failed))
+                }
                 finally { saving = false }
             }
             confirmClear = false; page = BatchPage.Capture
@@ -671,15 +677,28 @@ internal fun BatchJlcInboundScreen(
             showScannerSettings = false
         },
     )
-    dialogMessage?.let { detail -> AlertDialog(
-        containerColor = MaterialTheme.colorScheme.surface,
-        onDismissRequest = { dialogMessage = null },
-        title = { Text(stringResource(R.string.batch_attention_title)) }, text = { Text(detail) },
-        confirmButton = { Button(onClick = { dialogMessage = null; page = BatchPage.Pending }) {
-            Text(stringResource(R.string.batch_open_pending))
-        } },
-        dismissButton = { TextButton(onClick = { dialogMessage = null }) { Text(stringResource(R.string.action_close)) } },
-    ) }
+    notice?.let { detail ->
+        val closeNotice = { notice = null }
+        AlertDialog(
+            containerColor = MaterialTheme.colorScheme.surface,
+            onDismissRequest = closeNotice,
+            title = { Text(stringResource(R.string.batch_attention_title)) },
+            text = { Text(detail.message) },
+            confirmButton = {
+                if (detail.canOpenPending) {
+                    Button(onClick = {
+                        closeNotice()
+                        page = BatchPage.Pending
+                    }) { Text(stringResource(R.string.batch_open_pending)) }
+                } else {
+                    TextButton(onClick = closeNotice) { Text(stringResource(R.string.action_close)) }
+                }
+            },
+            dismissButton = if (detail.canOpenPending) {
+                { TextButton(onClick = closeNotice) { Text(stringResource(R.string.action_close)) } }
+            } else null,
+        )
+    }
 }
 
 @Composable

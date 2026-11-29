@@ -1,6 +1,7 @@
 package com.componentvault.android.data
 
 import android.content.Context
+import android.content.res.Configuration
 import android.content.SharedPreferences
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -276,7 +277,12 @@ class InventoryRepository(
 
     internal fun clearLookupCache() = catalogService.clearLookupCache()
 
-    fun loadSyncConfiguration(): SyncConfiguration {
+    fun loadSyncConfiguration(): SyncConfiguration = loadSyncConfiguration(appContext)
+
+    internal fun loadSyncConfiguration(language: AppLanguage): SyncConfiguration =
+        loadSyncConfiguration(contextForLanguage(language))
+
+    private fun loadSyncConfiguration(textContext: Context): SyncConfiguration {
         ensureDefaultSettings()
         val generation = preferences.getInt(InventoryPreferenceKeys.SYNC_CONFIG_GENERATION, 0)
         val currentRun = preferences.getInt(InventoryPreferenceKeys.SYNC_RUN_GENERATION, 0) == generation
@@ -284,7 +290,7 @@ class InventoryRepository(
         return SyncConfiguration(
             syncState = if (currentRun) preferences.getString(InventoryPreferenceKeys.SYNC_RUN_STATE, "").orEmpty() else "",
             syncPhase = if (currentRun) preferences.getString(InventoryPreferenceKeys.SYNC_RUN_PHASE, "").orEmpty() else "",
-            syncSummary = syncService.summary(currentRun, pending),
+            syncSummary = syncService.summary(currentRun, pending, textContext),
             bomLastSyncedAt = if (preferences.getInt(InventoryPreferenceKeys.BOM_SUCCESS_GENERATION, 0) == generation)
                 preferences.getString(InventoryPreferenceKeys.BOM_LAST_SYNCED_AT, "").orEmpty() else "",
             pendingInventory = pending.first,
@@ -296,10 +302,10 @@ class InventoryRepository(
             apiToken = preferences.getString(InventoryPreferenceKeys.API_TOKEN, "") ?: "",
             autoSyncEnabled = preferences.getBoolean(InventoryPreferenceKeys.AUTO_SYNC_ENABLED, false),
             lastSyncedAt = if (preferences.getInt(InventoryPreferenceKeys.INVENTORY_SUCCESS_GENERATION, 0) == generation)
-                preferences.getString(InventoryPreferenceKeys.LAST_SYNCED_AT, text(R.string.sync_never)).orEmpty()
-                else text(R.string.sync_never),
-            lastSyncMessage = if (currentRun) preferences.getString(InventoryPreferenceKeys.LAST_SYNC_MESSAGE, text(R.string.sync_no_sync_yet)).orEmpty()
-                else text(R.string.sync_no_sync_yet),
+                preferences.getString(InventoryPreferenceKeys.LAST_SYNCED_AT, textContext.getString(R.string.sync_never)).orEmpty()
+                else textContext.getString(R.string.sync_never),
+            lastSyncMessage = if (currentRun) preferences.getString(InventoryPreferenceKeys.LAST_SYNC_MESSAGE, textContext.getString(R.string.sync_no_sync_yet)).orEmpty()
+                else textContext.getString(R.string.sync_no_sync_yet),
         )
     }
 
@@ -384,10 +390,18 @@ class InventoryRepository(
             .putString(InventoryPreferenceKeys.APP_LANGUAGE, preferencesState.appLanguage.storageValue)
             .apply()
 
+        // The Activity applies the locale after persistence. Resolve this immediate feedback
+        // in the saved language so it survives that configuration change correctly.
         return OperationResult(
             isSuccess = true,
-            message = text(R.string.sync_settings_saved_local),
+            message = contextForLanguage(preferencesState.appLanguage).getString(R.string.sync_settings_saved_local),
         )
+    }
+
+    private fun contextForLanguage(language: AppLanguage): Context {
+        val locale = java.util.Locale.forLanguageTag(language.storageValue)
+        val configuration = Configuration(appContext.resources.configuration).apply { setLocale(locale) }
+        return appContext.createConfigurationContext(configuration)
     }
 
     fun rememberLastImportLocation(location: String) {

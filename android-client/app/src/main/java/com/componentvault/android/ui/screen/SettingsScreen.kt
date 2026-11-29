@@ -297,18 +297,16 @@ internal fun SettingsContent(
         externalServerUrl.trim().trimEnd('/') != syncConfiguration.externalServerBaseUrl ||
         apiToken.trim() != syncConfiguration.apiToken || autoSyncEnabled != syncConfiguration.autoSyncEnabled
 
-    val saveDraft: (Boolean) -> Boolean = { applyLocale ->
+    val saveDraft: () -> Unit = {
         val minStock = defaultImportMinStockText.toIntOrNull()
         if (minStock == null || minStock < 0) {
             errorMessage = strings.forms.componentNonNegative
-            false
         } else {
             errorMessage = null
             onSaveSyncSettings(serverUrl, apiToken, autoSyncEnabled, externalServerUrl)
             onSaveAppPreferences(
-                AppPreferences(
+                appPreferences.copy(
                     defaultImportLocation = defaultImportLocation.trim(),
-                    lastImportLocation = appPreferences.lastImportLocation,
                     defaultImportMinStock = minStock,
                     rememberLastImportLocation = rememberLastImportLocation,
                     syncAfterLocalChanges = syncAfterLocalChanges,
@@ -318,13 +316,8 @@ internal fun SettingsContent(
                     enableServerJlcLookup = enableServerJlcLookup,
                     enablePublicJlcLookup = enablePublicJlcLookup,
                     ocrEngineMode = ocrEngineMode,
-                    appLanguage = appLanguage,
                 ),
             )
-            if (applyLocale) {
-                AppLocaleManager.apply(appLanguage)
-            }
-            true
         }
     }
 
@@ -425,7 +418,12 @@ internal fun SettingsContent(
                         errorMessage = errorMessage,
                         hasUnsavedConnection = hasUnsavedConnection,
                         connectionFeedback = connectionFeedback.value,
-                        onSave = { saveDraft(true) },
+                        onSave = saveDraft,
+                        onSaveLanguage = {
+                            val language = appLanguage
+                            onSaveAppPreferences(appPreferences.copy(appLanguage = language))
+                            AppLocaleManager.apply(language)
+                        },
                         onTestConnection = {
                             connectionFeedback.value = ConnectionTestFeedback.Testing
                             onTestConnection(serverUrl, apiToken, externalServerUrl) { result ->
@@ -518,12 +516,15 @@ internal fun SettingsContent(
                         showClearLearningConfirmation = false
                         onClearImportLearningMappings()
                     },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                 ) {
                     Text(strings.settings.clearLearnedMappingsAction)
                 }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showClearLearningConfirmation = false }) {
+                TextButton(onClick = { showClearLearningConfirmation = false }) {
                     Text(strings.common.actionCancel)
                 }
             },
@@ -945,7 +946,6 @@ private fun SettingsAboutPane(
         SettingsUpdateResult(
             result = visibleResult,
             onOpenRelease = ::openTrustedUrl,
-            collapsibleNotes = true,
         ) {
             ApkUpdateDownloadPane((visibleResult as? ReleaseCheckResult.UpdateAvailable)?.release)
         }
@@ -996,7 +996,6 @@ private fun SettingsAboutPane(
 internal fun SettingsUpdateResult(
     result: ReleaseCheckResult?,
     onOpenRelease: (String) -> Unit,
-    collapsibleNotes: Boolean = false,
     actions: @Composable () -> Unit = {},
 ) {
     val release = when (result) {
@@ -1017,7 +1016,7 @@ internal fun SettingsUpdateResult(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            if (collapsibleNotes && result.release.apkUrl == null) {
+            if (result.release.apkUrl == null) {
                 Text(
                     text = stringResource(R.string.settings_update_missing_apk),
                     color = MaterialTheme.colorScheme.error,
@@ -1043,12 +1042,8 @@ internal fun SettingsUpdateResult(
     if (release != null) {
         ReleaseMetadata(
             release, onOpenRelease,
-            collapsible = collapsibleNotes,
-            showDate = !collapsibleNotes || result !is ReleaseCheckResult.UpdateAvailable,
+            showDate = result !is ReleaseCheckResult.UpdateAvailable,
         )
-        if (!collapsibleNotes && result is ReleaseCheckResult.UpdateAvailable && release.apkUrl == null) {
-            Text(stringResource(R.string.settings_update_missing_apk), color = MaterialTheme.colorScheme.error)
-        }
     }
 }
 
@@ -1056,10 +1051,9 @@ internal fun SettingsUpdateResult(
 private fun ReleaseMetadata(
     release: GitHubReleaseInfo,
     onOpenRelease: (String) -> Unit,
-    collapsible: Boolean,
     showDate: Boolean,
 ) {
-    var expanded by rememberSaveable(release.tagName) { mutableStateOf(!collapsible) }
+    var expanded by rememberSaveable(release.tagName) { mutableStateOf(false) }
     if (showDate) {
         Text(
             text = stringResource(R.string.settings_update_release_date, releasePublishedDate(release)),
@@ -1067,10 +1061,8 @@ private fun ReleaseMetadata(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    if (collapsible) {
-        TextButton(onClick = { expanded = !expanded }) {
-            Text(stringResource(if (expanded) R.string.v2_update_hide_notes else R.string.v2_update_show_notes))
-        }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(stringResource(if (expanded) R.string.v2_update_hide_notes else R.string.v2_update_show_notes))
     }
     if (expanded) {
         Text(
@@ -1138,7 +1130,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
     onToggleToken: () -> Unit,
     isBusy: Boolean,
     errorMessage: String?,
-    onSave: () -> Boolean,
+    onSave: () -> Unit,
+    onSaveLanguage: () -> Unit,
     hasUnsavedConnection: Boolean,
     connectionFeedback: ConnectionTestFeedback?,
     onTestConnection: () -> Unit,
@@ -1399,15 +1392,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         }
                     }
                     SettingsFormNote(stringResource(R.string.v2_settings_language_note))
-                    if (!errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                     Button(
-                        onClick = { onSave() },
+                        onClick = onSaveLanguage,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(15.dp),
                     ) {
@@ -1445,6 +1431,12 @@ private fun AppearanceMode.label(): Int = when (this) {
     AppearanceMode.Dark -> R.string.appearance_dark
 }
 
+private fun AppearanceMode.description(): Int = when (this) {
+    AppearanceMode.System -> R.string.appearance_system_description
+    AppearanceMode.Light -> R.string.appearance_light_description
+    AppearanceMode.Dark -> R.string.appearance_dark_description
+}
+
 private fun AppearanceAccent.label(): Int = when (this) {
     AppearanceAccent.Teal -> R.string.appearance_teal
     AppearanceAccent.Blue -> R.string.appearance_blue
@@ -1463,7 +1455,7 @@ private fun SettingsAppearancePane(onSelectSection: (SettingsSection) -> Unit) {
         ) {
             SettingsSectionCard(
                 title = SettingsSection.Theme.title(strings),
-                supporting = SettingsSection.Theme.listSupporting(),
+                supporting = stringResource(appearance.mode.description()),
                 icon = SettingsSection.Theme.icon(),
                 selected = false,
                 summary = stringResource(appearance.mode.label()),
@@ -1504,13 +1496,8 @@ private fun ThemeChoices() {
                 AppearanceMode.Light -> R.drawable.v2_sun
                 AppearanceMode.Dark -> R.drawable.v2_moon
             }
-            val description = when (mode) {
-                AppearanceMode.System -> R.string.appearance_system_description
-                AppearanceMode.Light -> R.string.appearance_light_description
-                AppearanceMode.Dark -> R.string.appearance_dark_description
-            }
             AppearanceChoice(stringResource(mode.label()), appearance.mode == mode, "appearance_mode_${mode.name}",
-                supporting = stringResource(description),
+                supporting = stringResource(mode.description()),
                 leading = { Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp)) },
                 onClick = { change(appearance.copy(mode = mode)) },
             )

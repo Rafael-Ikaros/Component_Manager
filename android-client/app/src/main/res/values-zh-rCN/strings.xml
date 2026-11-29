@@ -56,8 +56,10 @@
     <string name="filter_all">全部</string>
     <string name="filter_low_stock">低库存</string>
     <string name="filter_category_label">分类</string>
+    <string name="filter_category_compact_all">全部分类</string>
     <string name="filter_category_all">全部分类</string>
     <string name="filter_location_label">仓位</string>
+    <string name="filter_location_compact_all">全部仓位</string>
     <string name="filter_location_all">全部仓位</string>
     <string name="filter_sort_label">排序</string>
     <string name="sort_updated_newest">最近更新</string>
@@ -342,7 +344,6 @@
     <string name="update_retry_action">重新下载</string>
     <string name="update_cancel_action">取消下载</string>
     <string name="update_clear_action">删除安装包</string>
-    <string name="update_error_title">更新暂时无法继续</string>
     <string name="update_download_unavailable">无法使用系统下载服务。请检查“下载管理器”是否启用、存储空间是否充足，再重试。</string>
     <string name="update_install_failed">无法打开安装界面。如果安装包已被清理，请删除本次下载后重新下载；也可以使用发布页面备用入口。</string>
     <string name="update_install_permission_needed">尚未允许安装应用。请再次点击“安装更新”，允许元件仓库安装更新。</string>

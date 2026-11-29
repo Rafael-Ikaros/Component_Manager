@@ -651,11 +651,14 @@ private fun InventoryDropdownFilters(
     var categoryMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var locationMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var sortMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    val categoryValue = category?.let { localizedCategoryLabel(it) } ?: strings.inventory.filterCategoryAll
+    val locationValue = location?.let {
+        displayLocationName(it, uiState.storageLocations, strings.common.labelNotConfigured)
+    } ?: strings.inventory.filterLocationAll
     FilterMenuButton(
         label = strings.inventory.filterCategoryLabel,
-        value = category
-            ?.let { localizedCategoryLabel(it) }
-            ?: strings.inventory.filterCategoryAll,
+        value = categoryValue,
+        visibleValue = if (category == null) stringResource(R.string.filter_category_compact_all) else categoryValue,
         expanded = categoryMenuExpanded,
         onExpandedChange = { categoryMenuExpanded = it },
     ) {
@@ -678,9 +681,8 @@ private fun InventoryDropdownFilters(
     }
     FilterMenuButton(
         label = strings.inventory.filterLocationLabel,
-        value = location?.let {
-            displayLocationName(it, uiState.storageLocations, strings.common.labelNotConfigured)
-        } ?: strings.inventory.filterLocationAll,
+        value = locationValue,
+        visibleValue = if (location == null) stringResource(R.string.filter_location_compact_all) else locationValue,
         expanded = locationMenuExpanded,
         onExpandedChange = { locationMenuExpanded = it },
     ) {
