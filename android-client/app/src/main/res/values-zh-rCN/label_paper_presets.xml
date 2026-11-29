@@ -1,6 +1,6 @@
 <resources>
-    <string name="label_batch_select_results">全选筛选结果</string>
-    <string name="label_batch_print_selected">打印所选标签</string>
+    <string name="label_batch_select_results">全选结果</string>
+    <string name="label_batch_print_selected">打印标签</string>
     <string name="label_paper_presets">我的纸张预设（最多 12 个）</string>
     <string name="label_paper_presets_hint">仅保存尺寸、旋转和 X/Y 偏移；元件标签内容仍由当前元件生成。</string>
     <string name="label_paper_preset_name">预设名称</string>

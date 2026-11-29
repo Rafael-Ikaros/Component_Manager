@@ -1,6 +1,6 @@
 <resources>
-    <string name="label_batch_select_results">Select all results</string>
-    <string name="label_batch_print_selected">Print selected labels</string>
+    <string name="label_batch_select_results">Select all</string>
+    <string name="label_batch_print_selected">Print labels</string>
     <string name="label_paper_presets">My paper presets (up to 12)</string>
     <string name="label_paper_presets_hint">Saves only size, rotation and X/Y offsets. Component label content comes from the current component.</string>
     <string name="label_paper_preset_name">Preset name</string>

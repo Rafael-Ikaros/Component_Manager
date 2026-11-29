@@ -384,8 +384,11 @@ internal fun InventoryFlatListRowContent(
             .testTag("inventory_row_${item.id}")
             .selectable(selected = selected, role = if (selectionMode) Role.Checkbox else Role.Button, onClick = onClick),
         shape = RectangleShape,
-        color = if (selected && (selectionMode || compact)) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.background,
+        color = when {
+            selected && selectionMode -> MaterialTheme.colorScheme.surfaceContainer
+            selected && compact -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.background
+        },
     ) {
         Column {
             Row(

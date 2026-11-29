@@ -48,7 +48,6 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -469,52 +468,37 @@ private fun InventoryListPane(
                         }
                     }
                 } else {
-                    val colors = MaterialTheme.colorScheme
-                    Surface(
-                        modifier = Modifier.padding(bottom = 6.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = colors.primaryContainer,
-                        contentColor = colors.onPrimaryContainer,
+                    val buttonPadding = PaddingValues(horizontal = 8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    stringResource(R.string.batch_transfer_selected_count, selectedItems.size),
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                if (onPrintSelectedComponents != null) {
-                                    TextButton(onClick = { selectedIds = uiState.list.items.map { it.id } }) {
-                                        Text(stringResource(R.string.label_batch_select_results))
-                                    }
-                                }
-                                TextButton(onClick = ::exitSelection) { Text(stringResource(R.string.action_cancel)) }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (onBatchTransfer != null) FilledTonalButton(
-                                    enabled = selectedItems.isNotEmpty(),
-                                    onClick = { transferVisible = true },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(11.dp),
-                                ) { Text(stringResource(R.string.batch_transfer_select)) }
-                                if (onPrintSelectedComponents != null) {
-                                    FilledTonalButton(
-                                        enabled = selectedItems.isNotEmpty(),
-                                        onClick = { onPrintSelectedComponents(selectedItems.map { it.id }) },
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                            .testTag("inventory_print_selected"),
-                                        shape = RoundedCornerShape(11.dp),
-                                    ) { Text(stringResource(R.string.label_batch_print_selected)) }
-                                }
-                            }
+                        Text(
+                            text = stringResource(R.string.batch_transfer_selected_count, selectedItems.size),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (onPrintSelectedComponents != null) {
+                            TextButton(
+                                onClick = { selectedIds = uiState.list.items.map { it.id } },
+                                enabled = uiState.list.items.isNotEmpty(),
+                                contentPadding = buttonPadding,
+                            ) { Text(stringResource(R.string.label_batch_select_results), fontSize = 13.sp) }
+                        }
+                        if (onBatchTransfer != null) TextButton(
+                            enabled = selectedItems.isNotEmpty(),
+                            onClick = { transferVisible = true },
+                            contentPadding = buttonPadding,
+                        ) { Text(stringResource(R.string.batch_transfer_select), fontSize = 13.sp) }
+                        if (onPrintSelectedComponents != null) TextButton(
+                            enabled = selectedItems.isNotEmpty(),
+                            onClick = { onPrintSelectedComponents(selectedItems.map { it.id }) },
+                            contentPadding = buttonPadding,
+                            modifier = Modifier.testTag("inventory_print_selected"),
+                        ) { Text(stringResource(R.string.label_batch_print_selected), fontSize = 13.sp) }
+                        TextButton(onClick = ::exitSelection, contentPadding = buttonPadding) {
+                            Text(stringResource(R.string.action_cancel), fontSize = 13.sp)
                         }
                     }
                 }

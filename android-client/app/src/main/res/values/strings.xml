@@ -218,7 +218,7 @@
     <string name="sync_identity_missing_fields">The API account identity response is missing server_id or account_id. Check the API address and update the API container; local inventory and sync progress were kept.</string>
     <string name="sync_identity_invalid_response">The account identity endpoint did not return JSON. Check the API address and reverse proxy; local inventory and sync progress were kept.</string>
     <string name="sync_identity_save_failed">Could not save the server and account binding locally. Check device storage and retry; local inventory and sync progress were kept.</string>
-    <string name="batch_transfer_select">Batch transfer</string>
+    <string name="batch_transfer_select">Transfer</string>
     <string name="batch_transfer_title">Transfer inventory in batch</string>
     <string name="batch_transfer_count">%1$d components selected</string>
     <string name="batch_transfer_source">Source location</string>
