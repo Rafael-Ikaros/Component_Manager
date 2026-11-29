@@ -300,11 +300,6 @@ def _migrate_sync_revisions(connection: sqlite3.Connection) -> None:
             "SELECT current_revision FROM sync_state WHERE id = 1"
         ).fetchone()[0]
     )
-    existing_component_revision = max(
-        int(connection.execute(f"SELECT COALESCE(MAX(sync_revision), 0) FROM {table}").fetchone()[0])
-        for table in ("components", "stock_movements")
-    )
-    had_prior_sync_history = max(stored_revision, existing_component_revision) > 0
     current_revision = max(
         stored_revision,
         *(
@@ -317,9 +312,11 @@ def _migrate_sync_revisions(connection: sqlite3.Connection) -> None:
         ),
     )
     for table in ("components", "stock_movements", "inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements"):
-        if table == "inventory_groups" and not had_prior_sync_history:
-            # Fresh installs receive built-in roots in their initial full snapshot.
-            # Avoid consuming incremental cursor positions before the first write.
+        if table == "inventory_groups":
+            # Built-in warehouse nodes are revisioned by normalize_warehouse_tree
+            # when introduced into a database that already has sync history. On a
+            # fresh install they are part of the initial full snapshot. Never
+            # backfill these revision-zero rows on every later restart.
             rows = connection.execute(
                 "SELECT rowid FROM inventory_groups WHERE sync_revision = 0 AND source <> 'builtin' ORDER BY rowid"
             ).fetchall()

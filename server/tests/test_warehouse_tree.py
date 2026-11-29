@@ -137,6 +137,46 @@ class WarehouseTreeMigrationTests(unittest.TestCase):
         self.assertEqual(row["root_id"], COMPONENT_ROOT)
         self.assertEqual(row["classification_method"], "manual")
 
+    def test_default_warehouse_bootstrap_does_not_advance_empty_sync_cursor(self):
+        normalize_warehouse_tree(self.db)
+        revision = self.db.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()[0]
+        self.assertEqual(revision, 0)
+        roots = {
+            row["id"]: row["name"]
+            for row in self.db.execute(
+                "SELECT id,name FROM inventory_groups WHERE parent_id IS NULL AND deleted=0"
+            )
+        }
+        self.assertEqual(roots[COMPONENT_ROOT], "元件仓库")
+        self.assertEqual(roots[FILAMENT_ROOT], "耗材仓库")
+        self.assertEqual(roots[MISC_ROOT], "物品仓库")
+        builtin_groups = self.db.execute(
+            "SELECT COUNT(*) FROM inventory_groups WHERE source='builtin' AND sync_revision=0"
+        ).fetchone()[0]
+        self.assertGreaterEqual(builtin_groups, 3)
+        normalize_warehouse_tree(self.db)
+        self.assertEqual(
+            self.db.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()[0], 0
+        )
+
+    def test_existing_sync_history_versions_new_builtin_warehouse_nodes_once(self):
+        self.db.execute("UPDATE sync_state SET current_revision=17 WHERE id=1")
+        normalize_warehouse_tree(self.db)
+        first_revision = self.db.execute(
+            "SELECT current_revision FROM sync_state WHERE id=1"
+        ).fetchone()[0]
+        self.assertGreater(first_revision, 17)
+        for group_id in (COMPONENT_ROOT, FILAMENT_ROOT, MISC_ROOT):
+            revision = self.db.execute(
+                "SELECT sync_revision FROM inventory_groups WHERE id=?", (group_id,)
+            ).fetchone()[0]
+            self.assertGreater(revision, 17)
+        normalize_warehouse_tree(self.db)
+        second_revision = self.db.execute(
+            "SELECT current_revision FROM sync_state WHERE id=1"
+        ).fetchone()[0]
+        self.assertEqual(first_revision, second_revision)
+
     def test_normalization_is_idempotent_and_advances_incremental_cursor(self):
         self.db.execute(
             "INSERT INTO components VALUES('r1','电阻','0603','旧库位',2,0,0,'2025-01-01',1)"

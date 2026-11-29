@@ -41,7 +41,7 @@ def test_category_tree_and_server_auto_classification(tmp_path: Path, monkeypatc
         assert groups.status_code == 200
         all_groups = groups.json()["items"]
         root = next(item for item in all_groups if item["id"] == "lcsc-component-library")
-        assert root["name"] == "元件库"
+        assert root["name"] == "元件仓库"
         assert root["parent_id"] is None
         resistor = next(item for item in all_groups if item["source_key"] == "resistor")
         assert resistor["parent_id"] == root["id"]
@@ -204,14 +204,19 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
             "id": "misc-workbench", "inventory_type": "misc", "name": "工作台", "source": "custom",
         })
         assert area.status_code == 201, area.text
+        category = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "misc-workbench-fasteners", "inventory_type": "misc",
+            "parent_id": "misc-workbench", "name": "紧固件", "source": "custom",
+        })
+        assert category.status_code == 201, category.text
         item = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
-            "name": "M3 螺丝", "sku": "SCREW-M3", "group_id": "misc-workbench",
+            "name": "M3 螺丝", "sku": "SCREW-M3", "group_id": "misc-workbench-fasteners",
             "unit": "颗", "quantity": 30, "min_stock": 5,
         })
         assert item.status_code == 201, item.text
         item_id = item.json()["id"]
         rejected_silent_stock_edit = client.put(f"/admin-api/inventory/misc/{item_id}", headers=HEADERS, json={
-            "name": "M3 螺丝", "sku": "SCREW-M3", "group_id": "misc-workbench",
+            "name": "M3 螺丝", "sku": "SCREW-M3", "group_id": "misc-workbench-fasteners",
             "unit": "颗", "quantity": 99, "min_stock": 5,
         })
         assert rejected_silent_stock_edit.status_code == 409
@@ -219,7 +224,7 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
             "movement_type": "outbound", "quantity": "6", "reason": "装配使用",
         })
         assert outbound.status_code == 201, outbound.text
-        listed = client.get("/admin-api/inventory/misc?group_id=misc-workbench", headers=HEADERS)
+        listed = client.get("/admin-api/inventory/misc?group_id=misc-workbench-fasteners", headers=HEADERS)
         assert listed.status_code == 200
         assert listed.json()["items"][0]["quantity"] == 24
 
@@ -350,13 +355,18 @@ def test_pack_replace_restores_filament_misc_groups_and_movements(tmp_path: Path
             "name": "PACK 区域", "source": "custom",
         })
         assert area.status_code == 201, area.text
+        leaf = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "pack-misc-fasteners", "inventory_type": "misc", "parent_id": "pack-misc-area",
+            "name": "紧固件", "source": "custom",
+        })
+        assert leaf.status_code == 201, leaf.text
         filament = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
             "id": "pack-filament", "material": "PLA", "brand": "Pack Brand", "color_name": "Red",
             "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "1000",
         })
         assert filament.status_code == 201, filament.text
         misc = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
-            "id": "pack-misc", "name": "PACK 螺丝", "group_id": "pack-misc-area",
+            "id": "pack-misc", "name": "PACK 螺丝", "group_id": "pack-misc-fasteners",
             "unit": "颗", "quantity": 10, "min_stock": 2,
         })
         assert misc.status_code == 201, misc.text
@@ -371,7 +381,7 @@ def test_pack_replace_restores_filament_misc_groups_and_movements(tmp_path: Path
             "movement_type": "outbound", "quantity": "3", "reason": "恢复测试前出库",
         })
         extra = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
-            "id": "pack-extra", "name": "恢复后应删除", "group_id": "pack-misc-area",
+            "id": "pack-extra", "name": "恢复后应删除", "group_id": "pack-misc-fasteners",
             "unit": "件", "quantity": 1,
         })
         assert extra.status_code == 201, extra.text
@@ -423,5 +433,8 @@ def test_pack_merge_does_not_restore_allocations_from_an_older_component_snapsho
         assert merged.status_code == 200, merged.text
         after = client.get(f"/admin-api/components/{component_id}", headers=HEADERS)
         assert after.status_code == 200, after.text
-        assert after.json()["allocations"] == [{"location_id": "pack-shelf", "quantity": 20}]
+        allocations = after.json()["allocations"]
+        assert len(allocations) == 1
+        assert allocations[0]["location_id"].startswith("auto-package-lcsc-root-resistor-")
+        assert allocations[0]["quantity"] == 20
         assert after.json()["quantity"] == 20

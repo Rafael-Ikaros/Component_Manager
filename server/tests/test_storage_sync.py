@@ -70,10 +70,22 @@ def test_capabilities_and_empty_locations_roundtrip(client):
     assert push(client, component()).status_code == 200
     data = snapshot(client)
     assert data["inventory_protocol"] == 1
-    assert len(data["storage_locations"]) == 3
+    # Legacy storage sync keeps the three client-supplied locations and exposes
+    # the new package leaf through its compatibility location record.
+    locations = {item["id"]: item for item in data["storage_locations"]}
+    assert {"A", "B", "EMPTY"}.issubset(locations)
+    package_ids = set(locations) - {"A", "B", "EMPTY"}
+    assert len(package_ids) == 1
+    package_id = next(iter(package_ids))
+    assert locations[package_id]["name"] == "集成电路 / SOT23"
+    # The live legacy sync protocol still retains its physical allocation IDs.
+    # The package tree exposes the new classification through its compatibility
+    # storage location while old clients continue to round-trip their allocation.
     assert data["components"][0]["allocations"] == [{"location_id": "A", "quantity": 10}]
     assert snapshot(client, data["sync_cursor"])["components"] == []
-    assert len(snapshot(client, data["sync_cursor"])["storage_locations"]) == 3
+    # Storage locations remain a full compatibility snapshot on incremental pulls.
+    incremental = snapshot(client, data["sync_cursor"])
+    assert {item["id"] for item in incremental["storage_locations"]} == {"A", "B", "EMPTY", package_id}
 
 
 def test_partial_transfer_is_atomic_conserves_total_and_retries(client):

@@ -677,9 +677,18 @@ def test_old_database_initialization_preserves_data_and_adds_receipts(
     get_settings.cache_clear()
     init_db(get_settings())
     with sqlite3.connect(path) as connection:
-        assert connection.execute(
+        component = connection.execute(
             "SELECT quantity, location, inventory_managed FROM components"
-        ).fetchone() == (7, "L", 0)
+        ).fetchone()
+        assert component[0] == 7
+        assert component[2] == 0
+        assert component[1].startswith("auto-package-lcsc-root-other-")
+        assignment = connection.execute(
+            "SELECT a.group_id, g.parent_id FROM component_group_assignments a "
+            "JOIN inventory_groups g ON g.id=a.group_id WHERE a.component_id='old'"
+        ).fetchone()
+        assert assignment[0] == component[1]
+        assert assignment[1] == "lcsc-root-other"
         assert connection.execute(
             "SELECT COUNT(*) FROM admin_operation_receipts"
         ).fetchone()[0] == 0

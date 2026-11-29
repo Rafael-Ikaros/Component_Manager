@@ -48,13 +48,18 @@ def _next_sync_revision(db: sqlite3.Connection) -> int:
 
 
 def _ensure_group(db: sqlite3.Connection, *, group_id: str, inventory_type: str, parent_id: str | None,
-                  name: str, source_key: str | None = None, source: str = "custom", sort_order: int = 0, now: str) -> None:
+                  name: str, source_key: str | None = None, source: str = "custom", sort_order: int = 0,
+                  now: str, sync_on_create: bool = True) -> None:
     existing = db.execute(
         "SELECT inventory_type,parent_id,name,source,source_key,sort_order,deleted FROM inventory_groups WHERE id=?",
         (group_id,),
     ).fetchone()
     if existing is None:
-        revision = _next_sync_revision(db)
+        # Seeded warehouse roots and fixed component-type nodes are available from
+        # the groups endpoint on first startup. They must not advance the user-data
+        # sync cursor in an otherwise empty database. Newly-created user categories
+        # and package leaves continue to use the normal revisioned path.
+        revision = _next_sync_revision(db) if sync_on_create else 0
         db.execute(
             "INSERT INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted,sync_revision) "
             "VALUES(?,?,?,?,?,?,?,?,0,?)",
@@ -86,12 +91,13 @@ def _component_type_key(category: str) -> str:
     return "other"
 
 
-def _ensure_component_tree(db: sqlite3.Connection, now: str) -> None:
+def _ensure_component_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: bool) -> None:
     _ensure_group(db, group_id=COMPONENT_ROOT, inventory_type="component", parent_id=None,
-                  name="元件仓库", source_key="component-library-root", source="builtin", sort_order=-1000, now=now)
+                  name="元件仓库", source_key="component-library-root", source="builtin", sort_order=-1000,
+                  now=now, sync_on_create=sync_builtin_groups)
     for order, (key, name, _aliases) in enumerate(_COMPONENT_TYPES):
         _ensure_group(db, group_id=f"lcsc-root-{key}", inventory_type="component", parent_id=COMPONENT_ROOT,
-                      name=name, source_key=key, source="builtin", sort_order=order, now=now)
+                      name=name, source_key=key, source="builtin", sort_order=order, now=now, sync_on_create=sync_builtin_groups)
 
     # Legacy top-level component groups become the type level of the new tree.
     legacy_roots = db.execute(
@@ -212,9 +218,10 @@ def _ensure_component_tree(db: sqlite3.Connection, now: str) -> None:
         db.execute("UPDATE storage_locations SET deleted=1,updated_at=? WHERE deleted=0", (now,))
 
 
-def _ensure_filament_tree(db: sqlite3.Connection, now: str) -> None:
+def _ensure_filament_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: bool) -> None:
     _ensure_group(db, group_id=FILAMENT_ROOT, inventory_type="misc", parent_id=None,
-                  name="耗材仓库", source_key="filament-warehouse-root", source="builtin", sort_order=-900, now=now)
+                  name="耗材仓库", source_key="filament-warehouse-root", source="builtin", sort_order=-900,
+                  now=now, sync_on_create=sync_builtin_groups)
     # Assign pre-tree filament records to brand -> material groups.
     rows = db.execute(
         "SELECT id,brand,material,group_id FROM filament_inventory WHERE deleted=0"
@@ -234,9 +241,10 @@ def _ensure_filament_tree(db: sqlite3.Connection, now: str) -> None:
                        (material_id, now, revision, row["id"]))
 
 
-def _ensure_misc_tree(db: sqlite3.Connection, now: str) -> None:
+def _ensure_misc_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: bool) -> None:
     _ensure_group(db, group_id=MISC_ROOT, inventory_type="misc", parent_id=None,
-                  name="物品仓库", source_key="misc-warehouse-root", source="builtin", sort_order=-800, now=now)
+                  name="物品仓库", source_key="misc-warehouse-root", source="builtin", sort_order=-800,
+                  now=now, sync_on_create=sync_builtin_groups)
     # Legacy loose-item category roots become first-level branches below 物品仓库.
     roots = db.execute(
         "SELECT id FROM inventory_groups WHERE inventory_type='misc' AND parent_id IS NULL "
@@ -279,12 +287,15 @@ def _ensure_misc_tree(db: sqlite3.Connection, now: str) -> None:
         leaf_id = "misc-default-kind" if parent_id == "misc-default-category" else _stable_id("misc-default-kind", parent_id)
         label = "默认分类"
         _ensure_group(db, group_id=leaf_id, inventory_type="misc", parent_id=parent_id,
-                      name=label, source_key=("misc-default-kind" if parent_id == "misc-default-category" else f"misc-default-kind:{parent_id}"), now=now)
+                      name=label, source="builtin",
+                      source_key=("misc-default-kind" if parent_id == "misc-default-category" else f"misc-default-kind:{parent_id}"),
+                      now=now, sync_on_create=sync_builtin_groups)
         return leaf_id
 
     fallback_parent = "misc-default-category"
     _ensure_group(db, group_id=fallback_parent, inventory_type="misc", parent_id=MISC_ROOT,
-                  name="未分类", source_key="misc-default-category", now=now)
+                  name="未分类", source="builtin", source_key="misc-default-category",
+                  now=now, sync_on_create=sync_builtin_groups)
     fallback_leaf = ensure_default_leaf(fallback_parent)
 
     rows = db.execute("SELECT id,group_id FROM misc_inventory WHERE deleted=0").fetchall()
@@ -329,15 +340,20 @@ def normalize_warehouse_tree(db: sqlite3.Connection) -> None:
     if "group_id" not in columns:
         db.execute("ALTER TABLE filament_inventory ADD COLUMN group_id TEXT")
     db.execute("CREATE INDEX IF NOT EXISTS idx_filament_inventory_group ON filament_inventory(group_id,deleted)")
-    _ensure_component_tree(db, now)
-    _ensure_filament_tree(db, now)
-    _ensure_misc_tree(db, now)
+    sync_state = db.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()
+    sync_builtin_groups = bool(sync_state and int(sync_state["current_revision"] or 0) > 0)
+    _ensure_component_tree(db, now, sync_builtin_groups=sync_builtin_groups)
+    _ensure_filament_tree(db, now, sync_builtin_groups=sync_builtin_groups)
+    _ensure_misc_tree(db, now, sync_builtin_groups=sync_builtin_groups)
 
 
 def ensure_filament_item_group(db: sqlite3.Connection, brand: str, material: str) -> str:
     now = _now()
+    sync_state = db.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()
+    sync_builtin_groups = bool(sync_state and int(sync_state["current_revision"] or 0) > 0)
     _ensure_group(db, group_id=FILAMENT_ROOT, inventory_type="misc", parent_id=None,
-                  name="耗材仓库", source_key="filament-warehouse-root", source="builtin", sort_order=-900, now=now)
+                  name="耗材仓库", source_key="filament-warehouse-root", source="builtin", sort_order=-900,
+                  now=now, sync_on_create=sync_builtin_groups)
     brand_value = brand.strip() or "未指定品牌"
     material_value = material.strip() or "未指定种类"
     brand_id = _stable_id("filament-brand", brand_value.casefold())
