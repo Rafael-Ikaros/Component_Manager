@@ -43,7 +43,7 @@ class InventoryWorkbookServiceTest {
                 // Database normalization ran before this test fixture was inserted.
                 execSQL(
                     "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)",
-                    arrayOf(packageLeafId, "集成电路 / SOT-23", "2026-11-29T00:00:00Z"),
+                    arrayOf(packageLeafId, "IC / SOT-23", "2026-11-29T00:00:00Z"),
                 )
             }
         } finally {
@@ -76,7 +76,7 @@ class InventoryWorkbookServiceTest {
         assertEquals(listOf(WorkbookAllocation("backup-part", packageLeafId, 4)), exported.allocations)
         assertEquals("backup-part", exported.movements.single().componentId)
         assertEquals(packageLeafId, exported.movements.single().locationId)
-        assertTrue(exported.locations.any { it.id == packageLeafId && it.name == "集成电路 / SOT-23" })
+        assertTrue(exported.locations.any { it.id == packageLeafId && it.name == "IC / SOT-23" })
         assertFalse(exported.locations.any { it.name == "Backup shelf" || it.id == "backup-bin" })
         assertFalse(repository.restoreInventoryWorkbook(preview).isSuccess)
         assertEquals(4, repository.loadComponents().single().quantity)
