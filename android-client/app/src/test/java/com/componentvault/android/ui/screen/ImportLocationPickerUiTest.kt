@@ -5,10 +5,9 @@ import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -72,14 +71,7 @@ class ImportLocationPickerUiTest {
         // Locate the control by a stable semantic test tag, not by the old
         // placeholder text that was removed from the inventory UI.
         compose.onNodeWithTag("component_package_picker").assertIsDisplayed().performClick()
-        compose.waitUntil(10_000) {
-            compose.onAllNodesWithTag("component_package_option_LOC-ABC").fetchSemanticsNodes().isNotEmpty()
-        }
-        assertEquals(
-            0,
-            compose.onAllNodesWithText("电阻类型").fetchSemanticsNodes().size,
-            "First-level component types must not be offered as package choices.",
-        )
+        compose.onNodeWithText("电阻类型").assertDoesNotExist()
         compose.onNodeWithText("电阻抽屉").assertIsDisplayed()
         compose.onNodeWithTag("component_package_option_LOC-ABC").performClick()
         compose.runOnIdle { assertEquals("LOC-ABC", selectedId.value) }
