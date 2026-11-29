@@ -369,7 +369,17 @@ private fun ShellContent(
     settingsContent: @Composable (PaddingValues) -> Unit,
 ) {
     when (destination) {
-        InventoryDestination.TypedInventory -> TypedInventoryScreen(contentPadding = contentPadding, onPrintGroupLabel = onPrintInventoryGroupLabel)
+        InventoryDestination.FilamentInventory -> TypedInventoryScreen(
+            contentPadding = contentPadding,
+            inventoryType = "filament",
+            onPrintGroupLabel = onPrintInventoryGroupLabel,
+        )
+
+        InventoryDestination.PartsInventory -> TypedInventoryScreen(
+            contentPadding = contentPadding,
+            inventoryType = "parts",
+            onPrintGroupLabel = onPrintInventoryGroupLabel,
+        )
 
         InventoryDestination.Inventory -> InventoryContent(
             contentPadding = contentPadding,

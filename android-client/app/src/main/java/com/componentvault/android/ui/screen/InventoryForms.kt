@@ -132,9 +132,7 @@ internal fun ComponentEditorSurface(
         },
         onSave = {
             sku = LocalComponentSku.ensure(sku)
-            if (resolvedLocation == null) {
-                errorMessage = com.componentvault.android.data.WarehouseTreeRepository.missingComponentLocationReason(category, packageName)
-            } else validateComponentDraft(
+            validateComponentDraft(
                 strings = strings,
                 existingId = editingId,
                 expectedUpdatedAt = expectedUpdatedAt,
@@ -160,9 +158,7 @@ internal fun ComponentEditorSurface(
         },
         onSecondarySave = {
             sku = LocalComponentSku.ensure(sku)
-            if (resolvedLocation == null) {
-                errorMessage = com.componentvault.android.data.WarehouseTreeRepository.missingComponentLocationReason(category, packageName)
-            } else validateComponentDraft(
+            validateComponentDraft(
                 strings = strings,
                 existingId = editingId,
                 expectedUpdatedAt = expectedUpdatedAt,
@@ -224,18 +220,18 @@ internal fun ComponentEditorSurface(
                     options = componentKinds,
                     optionLabel = { localizedCategoryLabel(it) },
                     tag = "component_editor_category",
-                    readOnly = true,
+                    readOnly = false,
                 )
                 PackageLeafPicker(
                     value = packageName,
                     options = packageLocations,
                     onValueChange = { packageName = it },
                 )
-                if (componentKinds.isEmpty()) {
-                    Text("请先到设置中的仓库树创建元件种类和封装。")
-                } else if (category.isNotBlank() && packageLocations.isEmpty()) {
-                    Text("当前元件种类尚无二级封装库位，请先在设置中的仓库树添加封装。")
-                }
+                Text(
+                    "可直接输入新的元件种类和封装；保存或扫码入库时会自动补齐仓库树节点。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         item {
@@ -294,16 +290,23 @@ private fun PackageLeafPicker(
     onValueChange: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val selected = options.firstOrNull { it.name.substringAfterLast(" / ") == value }
     Box(Modifier.fillMaxWidth()) {
-        OutlinedButton(
-            onClick = { expanded = true },
-            enabled = options.isNotEmpty(),
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
             modifier = Modifier.fillMaxWidth().testTag("component_package_picker"),
-        ) {
-            Text(selected?.name?.substringAfterLast(" / ")?.takeIf { it.isNotBlank() }
-                ?: value.takeIf { it.isNotBlank() } ?: "选择封装")
-        }
+            label = { Text("封装") },
+            singleLine = true,
+            trailingIcon = {
+                IconButton(
+                    onClick = { expanded = true },
+                    enabled = options.isNotEmpty(),
+                    modifier = Modifier.testTag("component_package_choices"),
+                ) {
+                    Icon(Icons.Outlined.ArrowDropDown, contentDescription = "选择已有封装")
+                }
+            },
+        )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { location ->
                 val packageLabel = location.name.substringAfterLast(" / ")
@@ -372,7 +375,7 @@ private fun validateComponentDraft(
 ): ComponentDraft? {
     val quantity = quantityText.toIntOrNull()
     val minStock = minStockText.toIntOrNull()
-    if (sku.isBlank() || name.isBlank() || category.isBlank() || packageName.isBlank() || location.isBlank()) {
+    if (sku.isBlank() || name.isBlank() || category.isBlank() || packageName.isBlank()) {
         onError(strings.forms.componentRequiredFields)
         return null
     }

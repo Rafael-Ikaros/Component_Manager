@@ -62,6 +62,7 @@ internal fun WarehouseTreeScreen(
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
     var groups by remember { mutableStateOf(emptyList<WarehouseNode>()) }
+    var expandedNodeIds by remember { mutableStateOf(emptySet<String>()) }
     var editorVisible by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<WarehouseNode?>(null) }
     var name by remember { mutableStateOf("") }
@@ -142,12 +143,7 @@ internal fun WarehouseTreeScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Text("总仓库", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(12.dp))
-                    }
-                }
-                val ordered = groups.flattenWarehouseTree()
+                val ordered = groups.visibleWarehouseTree(expandedNodeIds)
                 items(ordered, key = { it.id }) { node ->
                     val depth = groups.countDepth(node)
                     val isRoot = node.id in setOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root")
@@ -157,15 +153,23 @@ internal fun WarehouseTreeScreen(
                     ) {
                         Card(Modifier.weight(1f)) {
                             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val hasChildren = groups.any { it.parentId == node.id }
+                                TextButton(
+                                    onClick = {
+                                        expandedNodeIds = if (node.id in expandedNodeIds) expandedNodeIds - node.id else expandedNodeIds + node.id
+                                    },
+                                    enabled = hasChildren,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                ) { Text(if (!hasChildren) "·" else if (node.id in expandedNodeIds) "▾" else "▸") }
                                 Column(Modifier.weight(1f)) {
                                     Text(node.name, style = MaterialTheme.typography.bodyMedium)
                                     Text(
                                         when {
-                                            isRoot -> "仓库"
+                                            isRoot -> "根仓库"
                                             node.parentId == "lcsc-component-library" -> "元件种类"
-                                            node.id.startsWith("filament-") || groups.rootOf(node) == "filament-warehouse-root" && depth == 2 -> if (depth == 1) "耗材品牌" else "耗材种类"
+                                            groups.rootOf(node) == "filament-warehouse-root" -> if (depth == 1) "耗材品牌" else "耗材种类"
                                             groups.rootOf(node) == "misc-warehouse-root" -> if (depth == 1) "零件一级分类" else "零件二级分类"
-                                            else -> if (depth == 1) "一级分类" else "二级分类"
+                                            else -> if (depth == 1) "元件种类" else "元件封装"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -328,13 +332,18 @@ private fun List<WarehouseNode>.pathOf(node: WarehouseNode): List<String> {
     return result
 }
 
-private fun List<WarehouseNode>.flattenWarehouseTree(): List<WarehouseNode> {
+private fun List<WarehouseNode>.visibleWarehouseTree(expanded: Set<String>): List<WarehouseNode> {
     val roots = listOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root")
     val result = mutableListOf<WarehouseNode>()
     fun visit(parentId: String) {
-        val children = filter { it.parentId == parentId }.sortedBy { it.name.lowercase() }
-        children.forEach { child -> result += child; visit(child.id) }
+        if (parentId !in expanded) return
+        filter { it.parentId == parentId }
+            .sortedBy { it.name.lowercase() }
+            .forEach { child ->
+                result += child
+                visit(child.id)
+            }
     }
-    roots.forEach { id -> firstOrNull { it.id == id }?.let { result += it; visit(it.id) } }
+    roots.forEach { id -> firstOrNull { it.id == id }?.let { root -> result += root; visit(root.id) } }
     return result
 }

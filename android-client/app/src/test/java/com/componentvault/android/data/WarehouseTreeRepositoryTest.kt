@@ -33,7 +33,8 @@ class WarehouseTreeRepositoryTest {
         insertGroup("parts-leaf", "misc", "parts-kind", "USB-C")
         insertGroup("filament-brand", "misc", WarehouseTreeRepository.FILAMENT_ROOT_ID, "Polymaker")
         insertGroup("filament-material", "misc", "filament-brand", "PLA")
-        insertGroup("resistor-package", "component", "lcsc-root-resistor", "0603")
+        insertGroup("resistor-kind", "component", WarehouseTreeRepository.COMPONENT_ROOT_ID, "电阻")
+        insertGroup("resistor-package", "component", "resistor-kind", "0603")
         db.insertOrThrow("storage_locations", null, ContentValues().apply {
             put("id", "resistor-package")
             put("name", "电阻 / 0603")
@@ -132,6 +133,192 @@ class WarehouseTreeRepositoryTest {
             null,
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
         assertEquals("custom-component-package", assigned)
+    }
+
+    @Test
+    fun missingComponentKindAndPackageAreCreatedAutomatically() {
+        val locationId = WarehouseTreeRepository.ensureComponentPackageLeaf(
+            db = db,
+            category = "自定义射频模块",
+            packageName = "QFN-48",
+            now = "2026-11-29T00:01:00Z",
+            enqueueChanges = false,
+        )
+        val kindId = db.rawQuery(
+            "SELECT id FROM inventory_groups WHERE parent_id=? AND name=? AND deleted=0",
+            arrayOf(WarehouseTreeRepository.COMPONENT_ROOT_ID, "自定义射频模块"),
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) }
+        val leaf = db.rawQuery(
+            "SELECT parent_id,name FROM inventory_groups WHERE id=? AND deleted=0",
+            arrayOf(locationId),
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) to cursor.getString(1) }
+        assertEquals(kindId, leaf.first)
+        assertEquals("QFN-48", leaf.second)
+        assertEquals(
+            "自定义射频模块 / QFN-48",
+            db.rawQuery("SELECT name FROM storage_locations WHERE id=? AND deleted=0", arrayOf(locationId))
+                .use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) },
+        )
+        assertTrue(WarehouseTreeRepository.componentFilterSnapshot(db).packageLeafIds.contains(locationId))
+    }
+
+    @Test
+    fun typedInventoryCanCreateIndependentParentAndLeafCategories() {
+        val brand = WarehouseTreeRepository.createMiscGroup(
+            db, WarehouseTreeRepository.FILAMENT_ROOT_ID, WarehouseTreeRepository.FILAMENT_ROOT_ID, "Bambu Lab",
+        )
+        val material = WarehouseTreeRepository.createMiscGroup(
+            db, WarehouseTreeRepository.FILAMENT_ROOT_ID, brand, "PLA Basic",
+        )
+        val partType = WarehouseTreeRepository.createMiscGroup(
+            db, WarehouseTreeRepository.PARTS_ROOT_ID, WarehouseTreeRepository.PARTS_ROOT_ID, "连接器",
+        )
+        val partLeaf = WarehouseTreeRepository.createMiscGroup(
+            db, WarehouseTreeRepository.PARTS_ROOT_ID, partType, "USB-C",
+        )
+        assertTrue(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.FILAMENT_ROOT_ID, material))
+        assertTrue(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.PARTS_ROOT_ID, partLeaf))
+        assertFalse(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.FILAMENT_ROOT_ID, partLeaf))
+        assertFalse(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.PARTS_ROOT_ID, material))
+    }
+
+    @Test
+    fun newDatabaseHasOnlyTheThreeEmptyRootWarehouses() {
+        helper.close()
+        context.deleteDatabase(helper.databaseName)
+        helper = InventoryDatabaseHelper(context)
+        db = helper.writableDatabase
+        val roots = listOf(
+            WarehouseTreeRepository.COMPONENT_ROOT_ID,
+            WarehouseTreeRepository.FILAMENT_ROOT_ID,
+            WarehouseTreeRepository.PARTS_ROOT_ID,
+        )
+        val actualRoots = db.rawQuery(
+            "SELECT id FROM inventory_groups WHERE parent_id IS NULL AND deleted=0 ORDER BY id",
+            null,
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+        assertEquals(roots.sorted(), actualRoots.sorted())
+        roots.forEach { rootId ->
+            val children = db.rawQuery(
+                "SELECT COUNT(*) FROM inventory_groups WHERE parent_id=? AND deleted=0",
+                arrayOf(rootId),
+            ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getInt(0) }
+            assertEquals(0, children, "Root $rootId should start empty")
+        }
+    }
+
+    @Test
+    fun versionFifteenMigrationRetiresLegacyPresetKindsAndRebuildsOnlyUsedKinds() {
+        val now = "2026-11-29T00:02:00Z"
+        // v14's tree normalization marked former built-in kinds as custom while
+        // retaining their stable default source keys.
+        listOf("ic" to "集成电路", "resistor" to "电阻").forEachIndexed { index, (key, label) ->
+            db.insertOrThrow("inventory_groups", null, ContentValues().apply {
+                put("id", "lcsc-root-$key")
+                put("inventory_type", "component")
+                put("parent_id", WarehouseTreeRepository.COMPONENT_ROOT_ID)
+                put("name", label)
+                put("source", "custom")
+                put("source_key", key)
+                put("sort_order", index)
+                put("updated_at", now)
+                put("deleted", 0)
+            })
+        }
+        db.insertOrThrow("inventory_groups", null, ContentValues().apply {
+            put("id", "custom-renamed-resistor-kind")
+            put("inventory_type", "component")
+            put("parent_id", WarehouseTreeRepository.COMPONENT_ROOT_ID)
+            put("name", "精密电阻")
+            put("source", "custom")
+            put("source_key", "resistor")
+            put("sort_order", 3)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+        db.insertOrThrow("inventory_groups", null, ContentValues().apply {
+            put("id", "legacy-ic-package")
+            put("inventory_type", "component")
+            put("parent_id", "lcsc-root-ic")
+            put("name", "SOT-23")
+            put("source", "custom")
+            put("source_key", "package:SOT-23")
+            put("sort_order", 0)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+        db.insertOrThrow("inventory_groups", null, ContentValues().apply {
+            put("id", "legacy-resistor-package")
+            put("inventory_type", "component")
+            put("parent_id", "lcsc-root-resistor")
+            put("name", "0805")
+            put("source", "custom")
+            put("source_key", "package:0805")
+            put("sort_order", 0)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+        listOf("legacy-ic-package" to "集成电路 / SOT-23", "legacy-resistor-package" to "电阻 / 0805").forEach { (id, label) ->
+            db.insertOrThrow("storage_locations", null, ContentValues().apply {
+                put("id", id); put("name", label); put("updated_at", now); put("deleted", 0)
+            })
+        }
+        db.insertOrThrow("components", null, ContentValues().apply {
+            put("id", "legacy-ic-component"); put("sku", "MIGRATION-IC-001")
+            put("name", "Legacy IC"); put("category", "IC"); put("package_name", "SOT-23")
+            put("location", "legacy-ic-package"); put("description", "Keep stock")
+            put("quantity", 7); put("min_stock", 1); put("updated_at", now); put("deleted", 0)
+        })
+        db.insertOrThrow("component_allocations", null, ContentValues().apply {
+            put("component_id", "legacy-ic-component"); put("location_id", "legacy-ic-package"); put("quantity", 7)
+        })
+        db.insertOrThrow("component_group_assignments", null, ContentValues().apply {
+            put("component_id", "legacy-ic-component"); put("group_id", "legacy-ic-package")
+            put("classification_method", "automatic"); put("confidence", 100); put("updated_at", now); put("deleted", 0)
+        })
+
+        helper.onUpgrade(db, 14, 15)
+
+        val activeIcKind = db.rawQuery(
+            "SELECT name,source_key FROM inventory_groups WHERE id='lcsc-root-ic' AND deleted=0",
+            null,
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) to cursor.getString(1) }
+        assertEquals("IC", activeIcKind.first)
+        assertEquals("ic", activeIcKind.second)
+        assertEquals(1, db.rawQuery(
+            "SELECT deleted FROM inventory_groups WHERE id='legacy-ic-package'",
+            null,
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getInt(0) })
+        assertEquals(1, db.rawQuery(
+            "SELECT deleted FROM inventory_groups WHERE id='lcsc-root-resistor'",
+            null,
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getInt(0) })
+        assertEquals(0, db.rawQuery(
+            "SELECT deleted FROM inventory_groups WHERE id='custom-renamed-resistor-kind'",
+            null,
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getInt(0) })
+
+        val newLeafId = db.rawQuery(
+            "SELECT id FROM inventory_groups WHERE parent_id='lcsc-root-ic' AND name='SOT-23' AND deleted=0",
+            null,
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) }
+        assertTrue(newLeafId != "legacy-ic-package")
+        assertEquals(newLeafId, db.rawQuery(
+            "SELECT location FROM components WHERE id='legacy-ic-component'",
+            null,
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) })
+        assertEquals(newLeafId, db.rawQuery(
+            "SELECT group_id FROM component_group_assignments WHERE component_id='legacy-ic-component' AND deleted=0",
+            null,
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) })
+        assertEquals(7, db.rawQuery(
+            "SELECT quantity FROM component_allocations WHERE component_id='legacy-ic-component' AND location_id=?",
+            arrayOf(newLeafId),
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getInt(0) })
+        assertEquals(7, db.rawQuery(
+            "SELECT quantity FROM components WHERE id='legacy-ic-component'",
+            null,
+        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getInt(0) })
     }
 
     private fun insertGroup(id: String, type: String, parent: String, name: String) {

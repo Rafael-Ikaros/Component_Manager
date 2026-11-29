@@ -449,6 +449,23 @@ class InventoryRepository(
             databaseHelper.readableDatabase.use(WarehouseTreeRepository::componentFilterSnapshot)
         }
 
+    /** Ensures the scanned category/package leaf exists before a batch row is reviewed. */
+    internal suspend fun ensureComponentPackageLocation(category: String, packageName: String): String =
+        withContext(Dispatchers.IO) {
+            databaseHelper.writableDatabase.use { db ->
+                db.beginTransaction()
+                try {
+                    val locationId = WarehouseTreeRepository.ensureComponentPackageLeaf(
+                        db, category, packageName, utcNow(), enqueueChanges = true,
+                    )
+                    db.setTransactionSuccessful()
+                    locationId
+                } finally {
+                    db.endTransaction()
+                }
+            }
+        }
+
     internal suspend fun findExistingImportTarget(sku: String): ExistingImportTarget? = withContext(Dispatchers.IO) {
         val normalized = LcscPublicCatalog.normalizeSku(sku) ?: return@withContext null
         databaseHelper.readableDatabase.use { db ->

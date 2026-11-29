@@ -42,6 +42,11 @@ class BatchJlcDatabaseTest {
             val now = "2026-11-29T00:00:00Z"
             db.execSQL(
                 "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                    "VALUES(?,'component','lcsc-component-library','集成电路','custom','ic',0,?,0)",
+                arrayOf("lcsc-root-ic", now),
+            )
+            db.execSQL(
+                "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
                     "VALUES(?,'component','lcsc-root-ic','SOT-23','custom','package:SOT-23',0,?,0)",
                 arrayOf(packageLocationId, now),
             )
@@ -66,6 +71,75 @@ class BatchJlcDatabaseTest {
         assertTrue(!repository.saveComponent(ComponentDraft(sku="EMPTYPAID",name="Invalid",category="集成电路",packageName="SOT-23",location=packageLocationId,description="",quantity=0,minStock=0,purchaseAmount="1")).isSuccess)
         assertTrue(repository.recordMovement(com.componentvault.android.model.MovementEntryDraft(paid.id,"outbound",3,"test","",packageLocationId)).isSuccess)
         assertEquals(null,repository.loadComponents().first { it.id==paid.id }.inventoryUnitCost)
+    }
+
+    @Test
+    fun savingComponentAutomaticallyCreatesMissingKindAndPackageLeaf() = runBlocking {
+        val result = repository.saveComponent(ComponentDraft(
+            sku = "AUTO-TREE-001",
+            name = "First-time package component",
+            category = "自定义毫米波模块",
+            packageName = "LGA-16",
+            location = "",
+            description = "Created from component entry",
+            quantity = 4,
+            minStock = 1,
+        ))
+        assertTrue(result.isSuccess, result.message)
+
+        val saved = repository.loadComponents().single { it.sku == "AUTO-TREE-001" }
+        assertTrue(saved.location.isNotBlank())
+        assertEquals(saved.location, scalarText("SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}' AND deleted=0"))
+        assertEquals("自定义毫米波模块 / LGA-16", scalarText("SELECT name FROM storage_locations WHERE id='${saved.location}' AND deleted=0"))
+        assertEquals(4, number("SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='${saved.location}'"))
+    }
+
+    @Test
+    fun batchJlcCommitAutomaticallyCreatesMissingKindAndPackageLeaf() = runBlocking {
+        val scanned = row("scan-with-new-package", "C99999", "2", "").copy(
+            category = "自定义高速器件",
+            packageName = "QFN-32",
+        )
+
+        val result = repository.commitBatchJlc("auto-created-tree", listOf(scanned))
+        assertTrue(result.isSuccess, result.message)
+
+        val saved = repository.loadComponents().single { it.sku == "C99999" }
+        assertTrue(saved.location.isNotBlank())
+        assertEquals("自定义高速器件 / QFN-32", scalarText(
+            "SELECT name FROM storage_locations WHERE id='${saved.location}' AND deleted=0",
+        ))
+        assertEquals(saved.location, scalarText(
+            "SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}' AND deleted=0",
+        ))
+        assertEquals(2, number(
+            "SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='${saved.location}'",
+        ))
+        assertEquals(2, number("SELECT quantity FROM components WHERE id='${saved.id}'"))
+    }
+
+    @Test
+    fun batchJlcCommitAutomaticallyCreatesMissingKindAndPackageLeaf() = runBlocking {
+        val scanned = row("scan-with-new-package", "C99999", "2", "").copy(
+            category = "自定义高速器件",
+            packageName = "QFN-32",
+        )
+
+        val result = repository.commitBatchJlc("auto-created-tree", listOf(scanned))
+        assertTrue(result.isSuccess, result.message)
+
+        val saved = repository.loadComponents().single { it.sku == "C99999" }
+        assertTrue(saved.location.isNotBlank())
+        assertEquals("自定义高速器件 / QFN-32", scalarText(
+            "SELECT name FROM storage_locations WHERE id='${saved.location}' AND deleted=0",
+        ))
+        assertEquals(saved.location, scalarText(
+            "SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}' AND deleted=0",
+        ))
+        assertEquals(2, number(
+            "SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='${saved.location}'",
+        ))
+        assertEquals(2, number("SELECT quantity FROM components WHERE id='${saved.id}'"))
     }
 
     @Test fun versionFiveCostMigrationPreservesExistingData() {
@@ -215,7 +289,7 @@ class BatchJlcDatabaseTest {
         }
         assertEquals(10, number("SELECT quantity FROM components WHERE sku='C70565'"))
         assertEquals(10, number("SELECT SUM(quantity) FROM component_allocations"))
-        assertEquals(14, number("PRAGMA user_version"))
+        assertEquals(15, number("PRAGMA user_version"))
         assertEquals(1, number("SELECT COUNT(*) FROM components WHERE sku='C70565' AND inventory_unit_cost IS NULL"))
         assertEquals(1, number("SELECT COUNT(*) FROM stock_movements WHERE id='old-movement' AND quantity=10 AND purchase_amount IS NULL AND cost_amount IS NULL"))
 

@@ -32,13 +32,16 @@ internal data class ComponentVaultStrings(
 internal data class ShellStrings(
     val appTitle: String,
     val inventoryDestination: String,
+    val filamentDestination: String,
+    val partsDestination: String,
     val movementsDestination: String,
     val overviewDestination: String,
     val settingsDestination: String,
 ) {
     fun destinationLabel(destination: InventoryDestination): String = when (destination) {
         InventoryDestination.Inventory -> inventoryDestination
-        InventoryDestination.TypedInventory -> "耗材与零件库存"
+        InventoryDestination.FilamentInventory -> filamentDestination
+        InventoryDestination.PartsInventory -> partsDestination
         InventoryDestination.Movements -> movementsDestination
         InventoryDestination.Overview -> overviewDestination
         InventoryDestination.Settings -> settingsDestination
@@ -503,6 +506,8 @@ internal fun runtimeComponentVaultStrings(): ComponentVaultStrings {
         shell = ShellStrings(
             appTitle = stringResource(R.string.top_bar_title),
             inventoryDestination = stringResource(R.string.destination_inventory),
+            filamentDestination = stringResource(R.string.destination_filament),
+            partsDestination = stringResource(R.string.destination_parts),
             movementsDestination = stringResource(R.string.destination_movements),
             overviewDestination = stringResource(R.string.destination_overview),
             settingsDestination = stringResource(R.string.destination_settings),

@@ -9,6 +9,8 @@
     <string name="top_bar_title">元件仓库</string>
 
     <string name="destination_inventory">Component inventory</string>
+    <string name="destination_filament">Filament inventory</string>
+    <string name="destination_parts">Parts inventory</string>
     <string name="destination_movements">Records</string>
     <string name="destination_overview">Home</string>
     <string name="destination_settings">Settings</string>

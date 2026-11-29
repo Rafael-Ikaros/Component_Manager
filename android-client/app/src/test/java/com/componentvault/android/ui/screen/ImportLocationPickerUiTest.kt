@@ -39,6 +39,21 @@ class ImportLocationPickerUiTest {
             "inventory_groups",
             null,
             ContentValues().apply {
+                put("id", "lcsc-root-resistor")
+                put("inventory_type", "component")
+                put("parent_id", "lcsc-component-library")
+                put("name", "电阻")
+                put("source", "custom")
+                put("source_key", "resistor")
+                put("sort_order", 0)
+                put("updated_at", "2026-11-29T00:00:00Z")
+                put("deleted", 0)
+            },
+        )
+        helper.writableDatabase.insertOrThrow(
+            "inventory_groups",
+            null,
+            ContentValues().apply {
                 put("id", "LOC-ABC")
                 put("inventory_type", "component")
                 put("parent_id", "lcsc-root-resistor")

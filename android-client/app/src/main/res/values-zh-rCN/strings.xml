@@ -8,6 +8,8 @@
     <string name="importer_location_duplicate">仓位名称已存在，请从列表中选择已有仓位。</string>
     <string name="top_bar_title">元件仓库</string>
     <string name="destination_inventory">元件库存</string>
+    <string name="destination_filament">耗材库存</string>
+    <string name="destination_parts">零件库存</string>
     <string name="destination_movements">记录</string>
     <string name="destination_overview">首页</string>
     <string name="destination_settings">设置</string>

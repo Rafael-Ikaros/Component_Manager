@@ -507,6 +507,21 @@ class InventoryInteractionUiTest {
         val helper = com.componentvault.android.data.InventoryDatabaseHelper(context)
         try {
             val db = helper.writableDatabase
+            db.insertWithOnConflict(
+                "inventory_groups", null,
+                android.content.ContentValues().apply {
+                    put("id", "lcsc-root-resistor")
+                    put("inventory_type", "component")
+                    put("parent_id", "lcsc-component-library")
+                    put("name", "电阻")
+                    put("source", "custom")
+                    put("source_key", "resistor")
+                    put("sort_order", 0)
+                    put("updated_at", "2026-11-29T00:00:00Z")
+                    put("deleted", 0)
+                },
+                android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+            )
             listOf(packageAId to "0603 封装", packageBId to "0805 封装").forEachIndexed { index, (id, name) ->
                 db.insertWithOnConflict(
                     "inventory_groups",
@@ -549,7 +564,7 @@ class InventoryInteractionUiTest {
         compose.onNodeWithText("Widget").performClick()
         compose.onNodeWithTag("component_editor_fields")
             .performScrollToNode(hasTestTag("component_package_picker"))
-        compose.onNodeWithTag("component_package_picker").performClick()
+        compose.onNodeWithTag("component_package_choices").performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("component_package_option_$packageBId")
                 .fetchSemanticsNodes().isNotEmpty()

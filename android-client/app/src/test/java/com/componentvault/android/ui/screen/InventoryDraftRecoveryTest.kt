@@ -194,6 +194,11 @@ class InventoryDraftRecoveryTest {
             val now = "2026-11-29T00:00:00Z"
             db.execSQL(
                 "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                    "VALUES('lcsc-root-ic','component','lcsc-component-library','IC','custom','ic',0,?,0)",
+                arrayOf(now),
+            )
+            db.execSQL(
+                "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
                     "VALUES(?,'component','lcsc-root-ic','SOT-23','custom','package:SOT-23',0,?,0)",
                 arrayOf(packageLeafId, now),
             )

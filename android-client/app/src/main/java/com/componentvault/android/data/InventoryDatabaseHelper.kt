@@ -166,6 +166,16 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             ensureComponentPackageLeavesFromRecords(db, utcNow(), enqueueChanges = true)
             normalizeWarehouseTree(db, enqueueChanges = true)
         }
+        if (oldVersion < 15 && newVersion >= 15) {
+            // The component warehouse now starts with an empty root. Retire only the
+            // old built-in type presets, then rebuild the kinds/package leaves required
+            // by real component records so existing inventory keeps its classification.
+            val now = utcNow()
+            retireDefaultComponentKinds(db, now, enqueueChanges = true)
+            ensureComponentPackageLeavesFromRecords(db, now, enqueueChanges = true)
+            InventoryClassificationService.classifyUnassigned(db)
+            normalizeComponentPackageLocations(db, now, enqueueChanges = true)
+        }
     }
 
     private fun createOrderSourceIndex(db: SQLiteDatabase) {
@@ -319,16 +329,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('lcsc-component-library','component',NULL,'元件仓库','builtin','component-library-root',-1000,?,0)",
             arrayOf(now),
         )
-        listOf(
-            "resistor" to "电阻", "capacitor" to "电容", "inductor" to "电感", "diode" to "二极管",
-            "transistor" to "晶体管", "ic" to "集成电路", "connector" to "连接器", "sensor" to "传感器",
-            "switch" to "开关", "power" to "电源管理", "protection" to "保护器件", "other" to "其他元件",
-        ).forEachIndexed { index, (key, name) ->
-            db.execSQL(
-                "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?, 'component', 'lcsc-component-library', ?, 'builtin', ?, ?, ?, 0)",
-                arrayOf("lcsc-root-$key", name, key, index, now),
-            )
-        }
     }
 
     private fun normalizeWarehouseTree(db: SQLiteDatabase, enqueueChanges: Boolean) {
@@ -598,21 +598,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             "UPDATE inventory_groups SET name='元件仓库',parent_id=NULL,source='builtin',source_key='component-library-root',updated_at=? WHERE id=? AND deleted=0",
             arrayOf(now, rootId),
         )
-        val defaultTypes = listOf(
-            "resistor" to "电阻", "capacitor" to "电容", "inductor" to "电感", "diode" to "二极管",
-            "transistor" to "晶体管", "ic" to "集成电路", "connector" to "连接器", "sensor" to "传感器",
-            "switch" to "开关", "power" to "电源管理", "protection" to "保护器件", "other" to "其他元件",
-        )
-        defaultTypes.forEachIndexed { index, (key, name) ->
-            db.execSQL(
-                "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?, 'component', ?, ?, 'builtin', ?, ?, ?, 0)",
-                arrayOf("lcsc-root-$key", rootId, name, key, index, now),
-            )
-            db.execSQL(
-                "UPDATE inventory_groups SET parent_id=?,source='builtin',source_key=?,updated_at=? WHERE id=? AND deleted=0",
-                arrayOf(rootId, key, now, "lcsc-root-$key"),
-            )
-        }
+
 
         // Collapse the earlier intermediate package wrapper without losing children.
         db.rawQuery(
@@ -683,13 +669,11 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         }
         chains.forEach { (groupId, chain) ->
             if (groupId in retiredGroupIds || chain.size > 2) return@forEach
-            val desired = when {
-                chain.size == 1 && groupId in defaultTypes.map { "lcsc-root-${it.first}" } -> "builtin"
-                else -> "custom"
-            }
+            // New installations start with the root only. Existing user-defined
+            // first-level kinds keep their labels and stable source keys.
+            val desired = if (groupId == rootId) "builtin" else "custom"
             val sourceKey = when {
-                groupId == "lcsc-component-library" -> "component-library-root"
-                chain.size == 1 -> defaultTypes.firstOrNull { "lcsc-root-${it.first}" == groupId }?.first
+                groupId == rootId -> "component-library-root"
                 else -> chain.last().sourceKey?.takeUnless { it.startsWith("lcsc:") }
                     ?: if (chain.size == 2) "package:${chain.last().name}" else null
             }
@@ -697,6 +681,62 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             if (enqueueChanges && (chain.first().source == "lcsc-baseline" || chain.last().sourceKey?.startsWith("lcsc:") == true)) {
                 enqueueEntity(db, "inventory_group", groupId, now)
             }
+        }
+    }
+
+    private fun retireDefaultComponentKinds(db: SQLiteDatabase, now: String, enqueueChanges: Boolean) {
+        val defaultLabels = linkedMapOf(
+            "resistor" to "电阻", "capacitor" to "电容", "inductor" to "电感",
+            "diode" to "二极管", "transistor" to "晶体管", "ic" to "集成电路",
+            "connector" to "连接器", "sensor" to "传感器", "switch" to "开关",
+            "power" to "电源管理", "protection" to "保护器件", "other" to "其他元件",
+        )
+        val kindIds = mutableListOf<String>()
+        db.rawQuery(
+            "SELECT id,name,source_key FROM inventory_groups WHERE inventory_type='component' " +
+                "AND parent_id=? AND deleted=0",
+            arrayOf(WarehouseTreeRepository.COMPONENT_ROOT_ID),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0)
+                val name = cursor.getString(1)
+                val sourceKey = if (cursor.isNull(2)) null else cursor.getString(2)
+                val presetKey = sourceKey?.takeIf(defaultLabels::containsKey)
+                    ?: id.removePrefix("lcsc-root-").takeIf(defaultLabels::containsKey)
+                val presetLabel = presetKey?.let(defaultLabels::get)
+                // Retire only untouched preset nodes. A user-renamed default node has
+                // become a custom category and must survive the migration.
+                if (presetLabel != null && name.equals(presetLabel, ignoreCase = true)) kindIds += id
+            }
+        }
+        kindIds.forEach { kindId ->
+            val leafIds = mutableListOf<String>()
+            db.rawQuery(
+                "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id=? AND deleted=0",
+                arrayOf(kindId),
+            ).use { cursor -> while (cursor.moveToNext()) leafIds += cursor.getString(0) }
+            leafIds.forEach { leafId ->
+                db.execSQL(
+                    "UPDATE component_group_assignments SET deleted=1,updated_at=? WHERE group_id=? AND deleted=0",
+                    arrayOf(now, leafId),
+                )
+                db.execSQL(
+                    "UPDATE inventory_group_rules SET deleted=1,updated_at=? WHERE group_id=? AND deleted=0",
+                    arrayOf(now, leafId),
+                )
+                db.execSQL("UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, leafId))
+                if (enqueueChanges) enqueueEntity(db, "inventory_group", leafId, now)
+            }
+            db.execSQL(
+                "UPDATE component_group_assignments SET deleted=1,updated_at=? WHERE group_id=? AND deleted=0",
+                arrayOf(now, kindId),
+            )
+            db.execSQL(
+                "UPDATE inventory_group_rules SET deleted=1,updated_at=? WHERE group_id=? AND deleted=0",
+                arrayOf(now, kindId),
+            )
+            db.execSQL("UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, kindId))
+            if (enqueueChanges) enqueueEntity(db, "inventory_group", kindId, now)
         }
     }
 
@@ -716,24 +756,13 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         }
         records.forEach { (_, category, packageName) ->
             if (category.isBlank() || packageName.isBlank()) return@forEach
-            val typeId = InventoryClassificationService.resolveComponentTypeId(db, category) ?: return@forEach
-            val existingLeaf = db.rawQuery(
-                "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id=? " +
-                    "AND name=? COLLATE NOCASE AND deleted=0 ORDER BY sort_order,id LIMIT 1",
-                arrayOf(typeId, packageName),
-            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-            if (existingLeaf != null) return@forEach
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(packageName.lowercase(java.util.Locale.ROOT).toByteArray(Charsets.UTF_8))
-                .take(12)
-                .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-            val packageId = "auto-package-$typeId-$digest"
-            db.execSQL(
-                "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
-                    "VALUES(?,'component',?,?,'custom',?,0,?,0)",
-                arrayOf(packageId, typeId, packageName, "package:$packageName", now),
+            WarehouseTreeRepository.ensureComponentPackageLeaf(
+                db = db,
+                category = category,
+                packageName = packageName,
+                now = now,
+                enqueueChanges = enqueueChanges,
             )
-            if (enqueueChanges) enqueueEntity(db, "inventory_group", packageId, now)
         }
     }
 
@@ -786,6 +815,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
 
     private companion object {
         const val DATABASE_NAME = "component-vault.db"
-        const val DATABASE_VERSION = 14
+        const val DATABASE_VERSION = 15
     }
 }

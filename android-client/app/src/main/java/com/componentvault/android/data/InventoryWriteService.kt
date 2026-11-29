@@ -257,17 +257,6 @@ internal class InventoryWriteService(
                     }
                     val planned = BatchJlcCommitPlanner.plan(rows, already)
                     val now = utcNow()
-                    val componentLocations = db.rawQuery(
-                        "SELECT id,name,updated_at,deleted FROM storage_locations WHERE deleted=0",
-                        null,
-                    ).use { cursor ->
-                        buildList {
-                            while (cursor.moveToNext()) add(StorageLocationRecord(
-                                id = cursor.getString(0), name = cursor.getString(1),
-                                updatedAt = cursor.getString(2), deleted = cursor.getInt(3) != 0,
-                            ))
-                        }
-                    }
                     planned.forEach { item ->
                         val row = item.row
                         val sku = item.sku
@@ -286,9 +275,13 @@ internal class InventoryWriteService(
                         }
                         val componentId = component?.first ?: "cmp-" + randomId()
                         val oldTotal = component?.second ?: 0
-                        val location = WarehouseTreeRepository.resolveComponentLocation(
-                            row.category, row.packageName, componentLocations,
-                        ) ?: error(WarehouseTreeRepository.missingComponentLocationReason(row.category, row.packageName))
+                        val location = WarehouseTreeRepository.ensureComponentPackageLeaf(
+                            db = db,
+                            category = row.category,
+                            packageName = row.packageName,
+                            now = now,
+                            enqueueChanges = true,
+                        )
                         // Ignore any location cached in an older batch draft. The leaf is
                         // always recalculated from the parsed component kind and package.
                         val validPackageLeaf = db.rawQuery(
@@ -593,7 +586,14 @@ internal class InventoryWriteService(
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         }
-        ensureStorageLocation(db, draft.location.trim(), updatedAt)
+        val locationId = WarehouseTreeRepository.ensureComponentPackageLeaf(
+            db = db,
+            category = draft.category,
+            packageName = draft.packageName,
+            now = updatedAt,
+            enqueueChanges = true,
+        )
+        ensureStorageLocation(db, locationId, updatedAt)
 
         val values = ContentValues().apply {
             put("id", componentId)
@@ -601,7 +601,7 @@ internal class InventoryWriteService(
             put("name", draft.name.trim())
             put("category", draft.category.trim())
             put("package_name", draft.packageName.trim())
-            put("location", draft.location.trim())
+            put("location", locationId)
             put("description", draft.description.trim())
             put("quantity", draft.quantity)
             put("inventory_unit_cost", (valuation ?: if (existingComponent == null && draft.quantity > 0) InventoryCost.inbound(0, null, draft.quantity, draft.purchaseAmount) else existingComponent?.inventoryUnitCost).takeIf { draft.quantity > 0 })
@@ -616,7 +616,6 @@ internal class InventoryWriteService(
             values,
             SQLiteDatabase.CONFLICT_REPLACE,
         )
-        val locationId = draft.location.trim()
         if (existingComponent != null && existingComponent.location.trim() != locationId) {
             db.update(
                 "component_allocations",
@@ -662,8 +661,7 @@ internal class InventoryWriteService(
             draft.sku.isBlank() ||
             draft.name.isBlank() ||
             draft.category.isBlank() ||
-            draft.packageName.isBlank() ||
-            draft.location.isBlank()
+            draft.packageName.isBlank()
         ) {
             throw IllegalStateException(text(R.string.sync_component_required_fields))
         }

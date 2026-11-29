@@ -16,7 +16,8 @@ internal enum class InventoryDestination(
 ) {
     Overview(R.string.destination_overview, Icons.Outlined.Home),
     Inventory(R.string.destination_inventory, Icons.Outlined.Inventory2),
-    TypedInventory(R.string.destination_inventory, Icons.Outlined.Category),
+    FilamentInventory(R.string.destination_filament, Icons.Outlined.Category),
+    PartsInventory(R.string.destination_parts, Icons.Outlined.Inventory2),
     Movements(R.string.destination_movements, Icons.Outlined.SwapHoriz),
     Settings(R.string.destination_settings, Icons.Outlined.Settings),
 }

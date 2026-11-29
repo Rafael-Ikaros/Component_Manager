@@ -160,16 +160,18 @@ internal fun BatchJlcInboundScreen(
                 val receipts = repository.loadBatchJlcReceipts(draft.sessionId)
                 val known = draft.rows.mapTo(mutableSetOf()) { it.id }
                 var skipped = 0
-                val added = imported.rows.mapNotNull { row ->
+                val added = mutableListOf<BatchJlcRow>()
+                imported.rows.forEach { row ->
                     if (row.id in receipts || !known.add(row.id)) {
                         skipped++
-                        null
                     } else {
-                        val location = WarehouseTreeRepository.resolveComponentLocation(row.category, row.packageName, locations)
                         val quantityReady = row.quantityText.toIntOrNull()?.let { it > 0 } == true
                         val detailsReady = row.name.isNotBlank() && row.category.isNotBlank() && row.packageName.isNotBlank()
+                        val location = if (detailsReady) {
+                            repository.ensureComponentPackageLocation(row.category, row.packageName)
+                        } else null
                         val complete = quantityReady && detailsReady && location != null
-                        row.copy(
+                        added += row.copy(
                             location = location.orEmpty(),
                             status = if (complete) BatchJlcStatus.Ready else BatchJlcStatus.Pending,
                             error = when {
@@ -181,6 +183,7 @@ internal fun BatchJlcInboundScreen(
                         )
                     }
                 }
+                locations = repository.loadStorageLocations()
                 require(draft.rows.size + added.size <= BatchJlcDraftCodec.MaxRows) {
                     "批量草稿最多 500 条，请先处理现有记录。"
                 }
@@ -269,7 +272,7 @@ internal fun BatchJlcInboundScreen(
                     ?: parsed.suggestedQuantity?.takeIf { it > 0 }?.toString().orEmpty()
                 val local = existing[sku]
                 if (local != null) {
-                    val location = WarehouseTreeRepository.resolveComponentLocation(local.category, local.packageName, locations)
+                    val location = repository.ensureComponentPackageLocation(local.category, local.packageName)
                     val quantityReady = quantity.toIntOrNull()?.let { it > 0 } == true
                     update(original.copy(
                         status = if (quantityReady && location != null) BatchJlcStatus.Ready else BatchJlcStatus.Pending,
@@ -288,7 +291,7 @@ internal fun BatchJlcInboundScreen(
                 val hasProductDetails = original.name.isNotBlank() &&
                     original.category.isNotBlank() && original.packageName.isNotBlank()
                 if (fromOrder && hasProductDetails) {
-                    val location = WarehouseTreeRepository.resolveComponentLocation(original.category, original.packageName, locations)
+                    val location = repository.ensureComponentPackageLocation(original.category, original.packageName)
                     val quantityReady = quantity.toIntOrNull()?.let { it > 0 } == true
                     val complete = quantityReady && location != null
                     update(original.copy(
@@ -317,7 +320,9 @@ internal fun BatchJlcInboundScreen(
                 val name = original.name.ifBlank { candidate.name }
                 val category = original.category.ifBlank { candidate.category }
                 val packageName = original.packageName.ifBlank { candidate.packageName }
-                val location = WarehouseTreeRepository.resolveComponentLocation(category, packageName, locations)
+                val location = if (category.isNotBlank() && packageName.isNotBlank()) {
+                    repository.ensureComponentPackageLocation(category, packageName)
+                } else null
                 val quantityReady = quantity.toIntOrNull()?.let { it > 0 } == true
                 val detailsReady = name.isNotBlank() && category.isNotBlank() && packageName.isNotBlank()
                 val complete = quantityReady && location != null && detailsReady
@@ -343,6 +348,7 @@ internal fun BatchJlcInboundScreen(
                 rowIds != null && draft.rows.none { it.status == BatchJlcStatus.Pending } -> BatchPage.Capture
                 else -> BatchPage.Pending
             }
+            locations = repository.loadStorageLocations()
             val pendingCount = draft.rows.count { it.status == BatchJlcStatus.Pending }
             lookupNotices.values.distinct().takeIf { it.isNotEmpty() }?.let { notices ->
                 message = notices.joinToString("\n")
