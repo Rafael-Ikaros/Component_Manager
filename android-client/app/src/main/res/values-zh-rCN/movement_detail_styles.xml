@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="movement_detail_total_unchanged">总库存不变</string>
+    <string name="movement_detail_unrecorded">未记录</string>
+    <string name="movement_detail_unknown_amount">未知</string>
+    <string name="movement_detail_paid">实际采购金额（CNY）</string>
+    <string name="movement_detail_valuation">库存结转或估值金额（CNY）</string>
+</resources>

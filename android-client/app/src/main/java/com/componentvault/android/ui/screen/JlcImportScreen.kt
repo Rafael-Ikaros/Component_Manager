@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,12 +14,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -137,7 +133,6 @@ internal fun JlcImportSurface(
         mutableStateOf(appPreferences.suggestedImportLocation)
     }
     var availableLocations by remember(storageLocations) { mutableStateOf(storageLocations.filterNot { it.deleted }) }
-    var locationMenuExpanded by remember { mutableStateOf(false) }
     var creatingLocation by remember { mutableStateOf(false) }
     var newLocationName by remember { mutableStateOf("") }
     var locationCreationBusy by remember { mutableStateOf(false) }
@@ -606,6 +601,7 @@ internal fun JlcImportSurface(
 
     AdaptiveFormSurface(
         title = strings.importer.title,
+        caption = strings.importer.subtitle,
         layoutMode = layoutMode,
         onDismiss = onDismiss,
         onSave = {
@@ -626,8 +622,7 @@ internal fun JlcImportSurface(
             }
         }
         item {
-            SectionPane(
-                title = strings.importer.subtitle,
+            SettingsFormSection(
                 supporting = strings.importer.supportedFormatHint,
             ) {
                 FilledTonalButton(
@@ -691,7 +686,7 @@ internal fun JlcImportSurface(
                     }
                     if (showPhotoText) Text(photoOcrText, style = MaterialTheme.typography.bodySmall)
                 }
-                OutlinedTextField(
+                SettingsTextField(
                     value = partNumberInput,
                     onValueChange = {
                         clearCatalogSearch()
@@ -746,7 +741,7 @@ internal fun JlcImportSurface(
                     val metadata = product.metadata
                     val review = remember(reelLabel, metadata) { reelLabel?.let { reviewReelCatalog(it, metadata) } }
                     val conflicts = review?.conflicts.orEmpty()
-                    SectionPane(
+                    SettingsFormSection(
                         title = listOfNotNull(metadata.sku, metadata.model).joinToString(" · "),
                         supporting = metadata.name.orEmpty(),
                     ) {
@@ -784,7 +779,7 @@ internal fun JlcImportSurface(
                     }
                 }
                 if (reelLabel == null) {
-                    OutlinedTextField(
+                    SettingsTextField(
                         value = rawInput,
                         onValueChange = { rawInput = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -821,7 +816,7 @@ internal fun JlcImportSurface(
                 !reference.equals(name.trim(), ignoreCase = true)
             }
             if (reelLabel == null) item {
-                SectionPane(
+                SettingsFormSection(
                     title = strings.importer.enrichmentTitle,
                     supporting = strings.importer.enrichmentSubtitle,
                 ) {
@@ -885,7 +880,7 @@ internal fun JlcImportSurface(
                 }
             }
             item {
-                SectionPane(
+                SettingsFormSection(
                     title = strings.importer.recognizedTitle,
                     supporting = strings.importer.recognizedSubtitle,
                 ) {
@@ -982,11 +977,11 @@ internal fun JlcImportSurface(
                 }
             }
             item {
-                SectionPane(
+                SettingsFormSection(
                     title = strings.importer.importDetailTitle,
                     supporting = strings.importer.quantityHint,
                 ) {
-                    OutlinedTextField(
+                    SettingsTextField(
                         value = quantityText,
                         onValueChange = { quantityText = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -994,27 +989,7 @@ internal fun JlcImportSurface(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    Box {
-                        OutlinedButton(
-                            onClick = { locationMenuExpanded = true },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            val selected = availableLocations.firstOrNull { it.id == location }
-                            Text(selected?.name ?: androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_select_location))
-                        }
-                        DropdownMenu(
-                            expanded = locationMenuExpanded,
-                            onDismissRequest = { locationMenuExpanded = false },
-                            modifier = Modifier.heightIn(max = 280.dp),
-                        ) {
-                            availableLocations.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(option.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                                    onClick = { location = option.id; locationMenuExpanded = false },
-                                )
-                            }
-                        }
-                    }
+                    ImportLocationMenu(location, availableLocations, onValueChange = { location = it })
                     OutlinedButton(
                         onClick = {
                             newLocationName = ""
@@ -1023,7 +998,7 @@ internal fun JlcImportSurface(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_create_location)) }
-                    OutlinedTextField(
+                    SettingsTextField(
                         value = minStockText,
                         onValueChange = { minStockText = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -1045,7 +1020,7 @@ internal fun JlcImportSurface(
                 }
             }
             item {
-                SectionPane(title = strings.importer.importPreviewTitle) {
+                SettingsFormSection(title = strings.importer.importPreviewTitle) {
                     Text(
                         text = buildPreviewDraft()?.description.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
@@ -1094,7 +1069,7 @@ internal fun JlcImportSurface(
             title = { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_create_location)) },
             text = {
                 androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    SettingsTextField(
                         value = newLocationName,
                         onValueChange = { newLocationName = it; locationCreationError = null },
                         label = { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_location_name)) },
@@ -1144,7 +1119,7 @@ private fun ImportOriginField(
     origin: ComponentImportFieldOrigin,
     strings: ComponentVaultStrings,
 ) {
-    OutlinedTextField(
+    SettingsTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),

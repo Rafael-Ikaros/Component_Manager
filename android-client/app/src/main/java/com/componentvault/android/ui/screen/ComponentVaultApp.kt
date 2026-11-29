@@ -108,6 +108,7 @@ internal fun ComponentVaultApp(
     var labelPrintVisible by rememberSaveable { mutableStateOf(false) }
     var labelPrintComponentIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var labelToolPickerVisible by rememberSaveable { mutableStateOf(false) }
+    var locationLabelPickerVisible by rememberSaveable { mutableStateOf(false) }
     var labelToolTemplate by rememberSaveable { mutableStateOf(LabelToolTemplate.Component) }
     var labelPrintFromToolPicker by rememberSaveable { mutableStateOf(false) }
     var locationLabelTargetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -502,7 +503,22 @@ internal fun ComponentVaultApp(
                 onBack = { labelToolPickerVisible = false; labelPrintFromToolPicker = false },
                 onOpenLocationLabels = {
                     labelToolPickerVisible = false
-                    storageLocationsVisible = true
+                    locationLabelPickerVisible = true
+                },
+            )
+
+            locationLabelPickerVisible && !labelPrintVisible -> LocationLabelPicker(
+                locations = uiState.inventory.storageLocations,
+                onSelect = { location ->
+                    locationLabelTargetId = location.id
+                    labelPrintSeed = null
+                    labelToolTemplate = LabelToolTemplate.Qr
+                    labelPrintFromToolPicker = false
+                    labelPrintVisible = true
+                },
+                onBack = {
+                    locationLabelPickerVisible = false
+                    labelToolPickerVisible = true
                 },
             )
 
@@ -521,7 +537,7 @@ internal fun ComponentVaultApp(
                     labelPrintVisible = false
                     labelPrintSeed = null
                     labelPrintComponentIds = emptyList()
-                    if (locationLabelTargetId != null) storageLocationsVisible = true
+                    if (locationLabelTargetId != null && !locationLabelPickerVisible) storageLocationsVisible = true
                     locationLabelTargetId = null
                     if (labelPrintFromToolPicker) labelToolPickerVisible = true
                 },
@@ -576,6 +592,7 @@ internal fun ComponentVaultApp(
             destination == InventoryDestination.Movements && compactMovementDetailId != null && !layoutMode.showsListDetail -> {
                 MovementDetailRoute(
                     movement = compactMovementDetail,
+                    storageLocations = uiState.inventory.storageLocations,
                     onDismiss = { compactMovementDetailId = null },
                 )
             }

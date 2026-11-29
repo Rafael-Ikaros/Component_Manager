@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="movement_detail_total_unchanged">Total stock unchanged</string>
+    <string name="movement_detail_unrecorded">Not recorded</string>
+    <string name="movement_detail_unknown_amount">Unknown</string>
+    <string name="movement_detail_paid">Actual purchase amount (CNY)</string>
+    <string name="movement_detail_valuation">Inventory cost or valuation (CNY)</string>
+</resources>

@@ -11,8 +11,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -45,27 +49,14 @@ internal fun ImportLocationPicker(
     val scope = rememberCoroutineScope()
     var locations by remember(storageLocations) { mutableStateOf(storageLocations.filterNot(StorageLocationRecord::deleted)) }
     LaunchedEffect(storageLocations, value) { locations = repository.loadStorageLocations().filterNot(StorageLocationRecord::deleted) }
-    var menuExpanded by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box {
-            OutlinedButton(onClick = { menuExpanded = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(locations.firstOrNull { it.id == value }?.name ?: stringResource(R.string.importer_select_location))
-            }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, modifier = Modifier.heightIn(max = 280.dp).widthIn(max = 320.dp)) {
-                locations.forEach { location ->
-                    DropdownMenuItem(
-                        text = { Text(location.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                        onClick = { onValueChange(location.id); menuExpanded = false },
-                    )
-                }
-            }
-        }
-        OutlinedButton(onClick = {
+        ImportLocationMenu(value, locations, onValueChange = onValueChange)
+        TextButton(onClick = {
             name = ""
             error = null
             creating = true
@@ -75,11 +66,12 @@ internal fun ImportLocationPicker(
     }
 
     if (creating) AlertDialog(
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = { if (!busy) creating = false },
         title = { Text(stringResource(R.string.importer_create_location)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                SettingsTextField(
                     value = name,
                     onValueChange = { name = it; error = null },
                     label = { Text(stringResource(R.string.importer_location_name)) },
@@ -114,4 +106,43 @@ internal fun ImportLocationPicker(
             }
         },
     )
+}
+
+@Composable
+internal fun ImportLocationMenu(
+    value: String,
+    locations: List<StorageLocationRecord>,
+    enabled: Boolean = true,
+    onValueChange: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box {
+        FilledTonalButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(13.dp),
+            colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                containerColor = colors.surface, contentColor = colors.onSurface,
+            ),
+        ) {
+            val name = locations.firstOrNull { it.id == value }?.name
+            Text(name ?: stringResource(R.string.importer_select_location), Modifier.weight(1f))
+            Icon(painterResource(R.drawable.v2_chevron_down), contentDescription = null,
+                modifier = Modifier.padding(start = 8.dp).size(16.dp))
+        }
+        DropdownMenu(
+            expanded = expanded && enabled,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp).widthIn(max = 320.dp),
+        ) {
+            locations.forEach { location ->
+                DropdownMenuItem(
+                    text = { Text(location.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                    onClick = { onValueChange(location.id); expanded = false },
+                )
+            }
+        }
+    }
 }

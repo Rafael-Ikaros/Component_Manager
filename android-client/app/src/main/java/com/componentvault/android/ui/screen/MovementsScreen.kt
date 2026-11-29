@@ -211,6 +211,7 @@ internal fun MovementsContent(
                 AnimatedPane {
                     MovementDetailPane(
                         movement = effectiveSelectedMovement,
+                        storageLocations = storageLocations,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -251,41 +252,21 @@ internal fun MovementsContent(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MovementDetailRoute(
     movement: StockMovementRecord?,
+    storageLocations: List<StorageLocationRecord> = emptyList(),
     onDismiss: () -> Unit,
 ) {
     val strings = vaultStrings()
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = movement?.componentName ?: strings.movements.detailTitle,
-                        maxLines = 1,
-                    )
-                },
-                navigationIcon = {
-                    TextButton(onClick = onDismiss) {
-                        Text(strings.common.actionBack)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
+    SettingsRouteScaffold(title = strings.movements.detailTitle, onBack = onDismiss) { padding ->
         MovementDetailPane(
             movement = movement,
+            storageLocations = storageLocations,
             modifier = Modifier
                 .fillMaxSize()
                 .consumeWindowInsets(padding),
-            contentPadding = rememberContentPadding(padding, horizontal = 16.dp, vertical = 16.dp),
+            contentPadding = rememberContentPadding(padding, horizontal = 18.dp, vertical = 12.dp),
         )
     }
 }
@@ -769,62 +750,64 @@ private fun projectedQuantity(
 @Composable
 private fun MovementDetailPane(
     movement: StockMovementRecord?,
+    storageLocations: List<StorageLocationRecord>,
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(bottom = 12.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
 ) {
     val strings = vaultStrings()
 
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.testTag("movement_detail_list"),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (movement == null) {
             item {
-                SectionPane(
-                    title = strings.movements.detailTitle,
-                    supporting = strings.movements.detailEmptySupporting,
-                ) {
-                    EmptyPane(strings.movements.detailEmpty)
-                }
+                EmptyPane(strings.movements.detailEmpty)
             }
             return@LazyColumn
         }
 
         item {
-            SectionPane(
-                title = movement.componentName,
-                supporting = movement.componentSku,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MovementTypePill(movement.movementType)
-                    MovementQuantityPill(movement)
-                }
-                ValueBlock(label = "实际采购金额（CNY）", value = movement.purchaseAmount ?: "未知")
-                ValueBlock(label = "库存结转/估值金额（CNY）", value = movement.costAmount ?: "未知")
-                ValueBlock(
-                    label = strings.movements.detailHappenedAt,
-                    value = formatShortLocalTimestamp(movement.happenedAt),
-                )
-                ValueBlock(
-                    label = strings.common.fieldReason,
-                    value = movement.reason.ifBlank { strings.common.labelNoReasonRecorded },
-                )
-                ValueBlock(
-                    label = strings.common.fieldNote,
-                    value = movement.note.ifBlank { strings.common.labelNoNote },
-                )
-                Text(
-                    text = strings.movements.updatedAt(formatShortLocalTimestamp(movement.updatedAt)),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            val colors = MaterialTheme.colorScheme
+            val transfer = movement.movementType.equals("transfer", ignoreCase = true)
+            val unrecorded = stringResource(R.string.movement_detail_unrecorded)
+            val source = displayLocationName(movement.locationId.orEmpty(), storageLocations, unrecorded)
+            Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(movement.componentName.ifBlank { movement.componentSku }, style = MaterialTheme.typography.titleLarge)
+                Text(movement.componentSku, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.surfaceVariant,
+                shape = RoundedCornerShape(15.dp),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val quantity = movementRecordQuantity(movement)
+                    Text(if (transfer) quantity else "${movementTypeLabel(movement.movementType)} · $quantity",
+                        style = MaterialTheme.typography.titleMedium)
+                    if (transfer) {
+                        Text(stringResource(R.string.movement_detail_total_unchanged),
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                }
+            }
+            SettingsStatusRow(stringResource(if (transfer) R.string.batch_transfer_source
+                else R.string.movement_source_location), source)
+            if (transfer) {
+                SettingsStatusRow(stringResource(R.string.batch_transfer_destination),
+                    displayLocationName(movement.destinationLocationId.orEmpty(), storageLocations, unrecorded))
+            }
+            val unknown = stringResource(R.string.movement_detail_unknown_amount)
+            SettingsStatusRow(stringResource(R.string.movement_detail_paid), movement.purchaseAmount ?: unknown)
+            SettingsStatusRow(stringResource(R.string.movement_detail_valuation), movement.costAmount ?: unknown)
+            SettingsStatusRow(strings.movements.detailHappenedAt, formatShortLocalTimestamp(movement.happenedAt))
+            SettingsStatusRow(strings.common.fieldReason, movement.reason.ifBlank { strings.common.labelNoReasonRecorded })
+            SettingsStatusRow(strings.common.fieldNote, movement.note.ifBlank { strings.common.labelNoNote })
+            Text(
+                strings.movements.updatedAt(formatShortLocalTimestamp(movement.updatedAt)),
+                Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
         }
     }
 }
@@ -852,6 +835,14 @@ private fun RecordsEmpty(onOpenInventory: (() -> Unit)?) {
 }
 
 @Composable
+private fun movementRecordQuantity(movement: StockMovementRecord): String =
+    if (movement.movementType.equals("transfer", ignoreCase = true)) {
+        stringResource(R.string.v2_log_transfer, movement.quantity)
+    } else {
+        formatMovementQuantity(movement.quantityChange)
+    }
+
+@Composable
 internal fun VaultMovementLogRow(
     movement: StockMovementRecord,
     storageLocations: List<StorageLocationRecord>,
@@ -862,13 +853,11 @@ internal fun VaultMovementLogRow(
 ) {
     val strings = vaultStrings()
     val colors = MaterialTheme.colorScheme
-    val transfer = movement.movementType.equals("transfer", ignoreCase = true)
     val source = movement.locationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty()
     val destination = movement.destinationLocationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty()
     val location = listOf(source, destination).filter { it.isNotBlank() }.joinToString(" → ")
     val reason = movement.reason.ifBlank { strings.common.labelNoReasonRecorded }
-    val quantity = if (transfer) stringResource(R.string.v2_log_transfer, movement.quantity)
-        else formatMovementQuantity(movement.quantityChange)
+    val quantity = movementRecordQuantity(movement)
     Surface(color = if (selected) colors.primaryContainer else colors.background) {
         Column(Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))) {
             Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

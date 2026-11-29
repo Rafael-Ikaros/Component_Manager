@@ -1589,6 +1589,8 @@ internal fun SettingsTextField(
     isError: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
@@ -1604,6 +1606,7 @@ internal fun SettingsTextField(
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         singleLine = singleLine,
         minLines = minLines,
+        maxLines = maxLines,
         keyboardOptions = keyboardOptions,
         visualTransformation = visualTransformation,
         interactionSource = interaction,
@@ -1620,13 +1623,20 @@ internal fun SettingsTextField(
                             focused -> colors.primary
                             else -> colors.outlineVariant
                         }, shape)
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(start = 12.dp, end = if (trailingIcon != null) 0.dp else 12.dp,
+                            top = if (trailingIcon != null) 0.dp else 12.dp,
+                            bottom = if (trailingIcon != null) 0.dp else 12.dp),
                     contentAlignment = if (minLines > 1) Alignment.TopStart else Alignment.CenterStart,
                 ) {
                     if (value.isEmpty() && placeholder != null) {
                         CompositionLocalProvider(LocalTextStyle provides labelStyle) { placeholder() }
                     }
-                    input()
+                    if (trailingIcon == null) input() else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { input() }
+                            trailingIcon()
+                        }
+                    }
                 }
                 if (supportingText != null) {
                     CompositionLocalProvider(
@@ -1684,7 +1694,10 @@ private fun PhotoSyncSettings(configuration: SyncConfiguration) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val photos = remember(context) { com.componentvault.android.data.InventoryPhotoSync(context) }
-    var summary by remember { mutableStateOf("正在读取照片状态…") }
+    val loadingMessage = stringResource(R.string.v2_photo_cache_loading)
+    val clearFailure = stringResource(R.string.v2_photo_cache_clear_failed)
+    var summary by remember { mutableStateOf(loadingMessage) }
+    var clearing by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
     var revision by remember { mutableStateOf(0) }
     androidx.compose.runtime.DisposableEffect(context) {
@@ -1697,13 +1710,28 @@ private fun PhotoSyncSettings(configuration: SyncConfiguration) {
         summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { photos.summary(configured) }
         running = com.componentvault.android.data.InventoryPhotoSync.running.get()
     }
-    ValueBlock(label = "照片同步", value = summary)
-    OutlinedButton(enabled = !running, onClick = {
-        scope.launch {
-            summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { photos.clearDownloads(); photos.summary(configured) }.getOrElse { it.message ?: "缓存清理失败。" }
-            }
-        }
-    }) { Text("清理下载的照片缓存") }
-    Text("仅清理从服务器下载的副本，保留本机原始照片；下次同步可重新下载。", style = MaterialTheme.typography.bodySmall)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsStatusRow(stringResource(R.string.v2_photo_sync_title), summary)
+        SettingsFormNote(stringResource(R.string.v2_photo_cache_hint))
+        SettingsSecondaryButton(
+            label = stringResource(if (clearing) R.string.v2_photo_cache_clearing else R.string.v2_photo_cache_clear),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !running && !clearing,
+            onClick = {
+                clearing = true
+                scope.launch {
+                    try {
+                        summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                photos.clearDownloads()
+                                photos.summary(configured)
+                            }.getOrElse { it.message ?: clearFailure }
+                        }
+                    } finally {
+                        clearing = false
+                    }
+                }
+            },
+        )
+    }
 }

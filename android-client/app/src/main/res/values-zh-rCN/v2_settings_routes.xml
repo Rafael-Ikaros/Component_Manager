@@ -32,4 +32,13 @@
     <string name="v2_settings_language_zh_hint">使用简体中文界面</string>
     <string name="v2_settings_language_en_hint">使用英文界面</string>
     <string name="v2_settings_language_note">保存设置后应用所选语言。</string>
+    <string name="v2_photo_sync_title">照片同步</string>
+    <string name="v2_photo_cache_loading">正在读取照片状态…</string>
+    <string name="v2_photo_cache_clear_failed">缓存清理失败。</string>
+    <string name="v2_photo_cache_hint">仅清理从服务器下载的副本，保留本机原始照片；下次同步可重新下载。</string>
+    <string name="v2_photo_cache_clear">清理下载的照片缓存</string>
+    <string name="v2_photo_cache_clearing">正在清理照片缓存…</string>
+    <string name="v2_backup_review_title">恢复预览</string>
+    <string name="v2_backup_review_source">工作簿来源</string>
+    <string name="v2_backup_review_warning">核对提示</string>
 </resources>

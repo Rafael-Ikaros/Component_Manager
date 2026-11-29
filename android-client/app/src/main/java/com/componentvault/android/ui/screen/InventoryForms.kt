@@ -9,6 +9,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,15 +33,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.componentvault.android.R
 import androidx.compose.ui.text.input.KeyboardType
@@ -235,7 +236,7 @@ internal fun ComponentEditorSurface(
                     minimum = 0,
                 )
                 if (!compactEdit) {
-                    OutlinedTextField(
+                    SettingsTextField(
                         value = minStockText,
                         onValueChange = { minStockText = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -305,7 +306,7 @@ private fun EditableChoiceField(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        SettingsTextField(
             value = if (value in options) optionLabel(value) else value,
             onValueChange = onValueChange,
             modifier = Modifier.fillMaxWidth().testTag(tag),
@@ -314,11 +315,13 @@ private fun EditableChoiceField(
             trailingIcon = {
                 IconButton(onClick = { expanded = true }, enabled = options.isNotEmpty(),
                     modifier = Modifier.testTag("${tag}_choices")) {
-                    Icon(Icons.Outlined.ArrowDropDown, contentDescription = label)
+                    Icon(painterResource(R.drawable.v2_chevron_down), contentDescription = label,
+                        modifier = Modifier.size(16.dp))
                 }
             },
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp).widthIn(max = 320.dp)) {
             options.forEach { option ->
                 DropdownMenuItem(text = { Text(optionLabel(option)) }, onClick = {
                     onValueChange(option)
@@ -435,12 +438,13 @@ internal fun validateMovementEditorState(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MovementTypeSelector(
     movementType: String,
     onMovementTypeChange: (String) -> Unit,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         listOf("inbound", "outbound", "adjustment", "transfer").forEach { type ->
             FilterChip(
                 selected = movementType == type,
@@ -549,12 +553,14 @@ internal fun MovementLocationSelector(
         val available = quantities[location.id] ?: return location.name
         return stringResource(R.string.movement_location_with_stock, location.name, available)
     }
-    Text(title, style = MaterialTheme.typography.labelLarge)
+    Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Box {
-        OutlinedButton(onClick = { expanded = true }, enabled = active.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-            Text((selectedLocation ?: active.firstOrNull { it.id == value })?.let { locationLabel(it) }
-                ?: stringResource(R.string.importer_select_location))
-        }
+        MovementChoiceButton(
+            label = (selectedLocation ?: active.firstOrNull { it.id == value })?.let { locationLabel(it) }
+                ?: stringResource(R.string.importer_select_location),
+            onClick = { expanded = true },
+            enabled = active.isNotEmpty(),
+        )
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
@@ -567,6 +573,21 @@ internal fun MovementLocationSelector(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun MovementChoiceButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp),
+        shape = RoundedCornerShape(13.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Icon(painterResource(R.drawable.v2_chevron_down), contentDescription = null,
+            modifier = Modifier.padding(start = 7.dp).size(16.dp))
     }
 }
 
@@ -642,10 +663,14 @@ internal fun MovementEditorSurface(
     val movementTitle = initialMovementType?.let { movementTypeLabel(it) } ?: strings.forms.recordStockMovementTitle
     AdaptiveFormSurface(
         title = if (reviewing) stringResource(R.string.prototype_movement_review) else movementTitle,
+        caption = if (reviewing) stringResource(R.string.prototype_movement_review_caption) else null,
         layoutMode = layoutMode,
         onDismiss = leave,
         footerSaveLabel = stringResource(if (reviewing) R.string.prototype_movement_confirm
             else R.string.prototype_movement_review),
+        footerDismissLabel = stringResource(if (reviewing) R.string.prototype_movement_modify else R.string.action_cancel),
+        onCancelReview = onDismiss.takeIf { reviewing },
+        dismissEnabled = !saving,
         saveEnabled = !saving && selectedComponent != null && sourceIsValid && stockError == null,
         onSave = {
             validateMovementEditorState(
@@ -701,19 +726,19 @@ internal fun MovementEditorSurface(
         item {
             SettingsFormSection(
                 title = strings.forms.movementScopeTitle,
-                supporting = strings.forms.movementScopeSubtitle,
             ) {
                 if (allowManualComponentSelection) {
-                    Column {
-                        OutlinedButton(onClick = { componentMenuExpanded = true }) {
-                            Text(
-                                selectedComponent?.let { "${it.name} (${it.sku})" }
-                                    ?: strings.common.fieldComponent,
-                            )
-                        }
+                    Box {
+                        MovementChoiceButton(
+                            label = selectedComponent?.let { "${it.name} (${it.sku})" }
+                                ?: strings.common.fieldComponent,
+                            onClick = { componentMenuExpanded = true },
+                            enabled = components.isNotEmpty(),
+                        )
                         DropdownMenu(
                             expanded = componentMenuExpanded,
                             onDismissRequest = { componentMenuExpanded = false },
+                            modifier = Modifier.heightIn(max = 280.dp).widthIn(max = 320.dp),
                         ) {
                             components.forEach { component ->
                                 DropdownMenuItem(

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performScrollToNode
 import com.componentvault.android.R
 import com.componentvault.android.model.MovementsUiState
 import com.componentvault.android.model.StockMovementRecord
+import com.componentvault.android.model.StorageLocationRecord
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,6 +46,28 @@ class MovementsVisibilityUiTest {
     private val deleted = active.copy(
         id = "deleted-move", componentId = "deleted", componentSku = "C2", componentName = "Deleted part",
     )
+
+    @Test fun transferDetailShowsMovedQuantityAndLocationNames() {
+        val transfer = active.copy(movementType = "transfer", quantity = 1,
+            locationId = "slot-b", destinationLocationId = "slot-a", note = "Bench restock")
+        compose.setContent {
+            MaterialTheme {
+                ProvideComponentVaultStrings(runtimeComponentVaultStrings()) {
+                    MovementDetailRoute(transfer, listOf(
+                        StorageLocationRecord("slot-a", "Resistor drawer", ""),
+                        StorageLocationRecord("slot-b", "Workbench", ""),
+                    ), onDismiss = {})
+                }
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.v2_log_transfer, 1)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.movement_detail_total_unchanged)).assertIsDisplayed()
+        compose.onNodeWithText("Workbench").assertIsDisplayed()
+        compose.onNodeWithText("Resistor drawer").assertIsDisplayed()
+        compose.onNodeWithText("0").assertDoesNotExist()
+        compose.onNodeWithTag("movement_detail_list").performScrollToNode(hasText("Bench restock"))
+        compose.onNodeWithText("Bench restock").assertIsDisplayed()
+    }
 
     @Test fun hidesDeletedComponentHistoryUntilExplicitlyIncludedAndMarksIt() {
         assertEquals(listOf(active), visibleMovementsForActiveComponents(

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
+import com.componentvault.android.model.StorageLocationRecord
 
 internal enum class LabelToolTemplate(
     @StringRes val title: Int,
@@ -29,6 +32,44 @@ internal enum class LabelToolTemplate(
     Text(R.string.label_tool_text, R.string.label_ui_text_desc, "Aa  123"),
     Qr(R.string.label_tool_qr, R.string.label_ui_qr_desc, "▦"),
     Free(R.string.label_tool_free, R.string.label_ui_free_desc, "Aa     ▦"),
+}
+
+@Composable
+internal fun LocationLabelPicker(
+    locations: List<StorageLocationRecord>,
+    onSelect: (StorageLocationRecord) -> Unit,
+    onBack: () -> Unit,
+) {
+    val visibleLocations = locations.filterNot(StorageLocationRecord::deleted)
+    SettingsRouteScaffold(
+        title = stringResource(R.string.v2_label_location),
+        caption = stringResource(R.string.importer_select_location),
+        onBack = onBack,
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (visibleLocations.isEmpty()) {
+                item {
+                    Text(stringResource(R.string.locations_empty_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(visibleLocations, key = StorageLocationRecord::id) { location ->
+                Surface(shape = RoundedCornerShape(20.dp)) {
+                    SettingsSectionCard(
+                        title = location.name.ifBlank { location.id },
+                        supporting = location.id,
+                        icon = R.drawable.v2_qr_code,
+                        selected = false,
+                        onClick = { onSelect(location) },
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

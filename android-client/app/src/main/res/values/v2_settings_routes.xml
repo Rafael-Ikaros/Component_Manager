@@ -32,4 +32,13 @@
     <string name="v2_settings_language_zh_hint">Use the Simplified Chinese interface</string>
     <string name="v2_settings_language_en_hint">Use the English interface</string>
     <string name="v2_settings_language_note">Save to apply the selected language.</string>
+    <string name="v2_photo_sync_title">Photo sync</string>
+    <string name="v2_photo_cache_loading">Reading photo sync status…</string>
+    <string name="v2_photo_cache_clear_failed">Could not clear the photo cache.</string>
+    <string name="v2_photo_cache_hint">Removes downloaded copies only. Local originals are kept, and synced copies can be downloaded again.</string>
+    <string name="v2_photo_cache_clear">Clear downloaded photo cache</string>
+    <string name="v2_photo_cache_clearing">Clearing photo cache…</string>
+    <string name="v2_backup_review_title">Restore preview</string>
+    <string name="v2_backup_review_source">Workbook source</string>
+    <string name="v2_backup_review_warning">Review warnings</string>
 </resources>

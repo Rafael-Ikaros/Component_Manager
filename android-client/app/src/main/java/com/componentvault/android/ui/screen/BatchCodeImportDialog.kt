@@ -8,7 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +39,7 @@ internal fun BatchCodeImportDialog(
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     AlertDialog(
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(stringResource(R.string.batch_codes_title)) },
         text = {
@@ -60,9 +60,9 @@ internal fun BatchCodeImportDialog(
                 } else {
                     Text(stringResource(R.string.batch_codes_hint))
                     if (!busy) ImportLocationPicker(location, onLocationChange, locations)
-                    OutlinedTextField(text, { if (it.length <= 64 * 1024) text = it },
+                    SettingsTextField(text, { if (it.length <= 64 * 1024) text = it },
                         label = { Text(stringResource(R.string.batch_codes_input)) },
-                        placeholder = { Text("C25804 100\nC14663 50") }, minLines = 3, maxLines = 6,
+                        placeholder = { Text("C25804 100\nC14663 50") }, minLines = 3,
                         enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("batch_codes_input"))
                     OutlinedButton(onClick = onXlsx, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.batch_codes_xlsx))

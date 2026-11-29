@@ -18,19 +18,17 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -470,8 +468,22 @@ internal fun BatchJlcInboundScreen(
                                 BatchPage.Review -> BatchJlcStatus.Ready
                                 BatchPage.Pending -> BatchJlcStatus.Pending
                             } }
-                            FilterChip(selected = page == candidate, onClick = { page = candidate }, enabled = !busy,
-                                label = { Text(stringResource(candidate.labelRes(), count)) })
+                            val colors = MaterialTheme.colorScheme
+                            FilterChip(
+                                selected = page == candidate,
+                                onClick = { page = candidate },
+                                enabled = !busy,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(13.dp),
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = colors.surface,
+                                    labelColor = colors.onSurface,
+                                    selectedContainerColor = colors.primaryContainer,
+                                    selectedLabelColor = colors.onPrimaryContainer,
+                                ),
+                                label = { Text(stringResource(candidate.labelRes(), count)) },
+                            )
                         }
                     }
                 }
@@ -665,6 +677,7 @@ private fun BatchScannerSettingsDialog(
     var draft by remember(settings) { mutableStateOf(settings) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(stringResource(R.string.batch_scanner_settings)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -723,21 +736,11 @@ private fun BatchPage.labelRes() = when (this) {
     BatchPage.Pending -> R.string.batch_tab_pending
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LocationSelector(locations: List<StorageLocationRecord>, value: String, enabled: Boolean, onChange: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded, { expanded = it && enabled }) {
-        OutlinedTextField(locations.firstOrNull { it.id == value }?.name ?: value, {}, readOnly = true, enabled = enabled,
-            label = { Text(stringResource(R.string.batch_default_location)) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier.menuAnchor().fillMaxWidth())
-        ExposedDropdownMenu(expanded, { expanded = false }) {
-            locations.forEach { location -> DropdownMenuItem(
-                text = { Text(location.name) }, onClick = { onChange(location.id); expanded = false },
-            ) }
-        }
-    }
+    Text(stringResource(R.string.batch_default_location), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ImportLocationMenu(value, locations, enabled, onChange)
 }
 
 @Composable
@@ -756,9 +759,11 @@ private fun BatchPurchaseSummary(rows: List<BatchJlcRow>) {
 private fun BatchRowCard(row: BatchJlcRow, ready: Boolean, locations: List<StorageLocationRecord>, enabled: Boolean,
     onUpdate: (BatchJlcRow) -> Unit, onRemove: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row { Checkbox(row.selected, { onUpdate(row.copy(selected = it)) }, enabled = ready && enabled)
-            Text(row.sku.ifBlank { stringResource(R.string.batch_unrecognized) }, style = MaterialTheme.typography.titleMedium) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            if (ready) Checkbox(row.selected, { onUpdate(row.copy(selected = it)) }, enabled = enabled)
+            Text(row.sku.ifBlank { stringResource(R.string.batch_unrecognized) }, style = MaterialTheme.typography.titleSmall)
+        }
         Text(stringResource(
             R.string.batch_row_summary, row.quantityText,
             locations.firstOrNull { it.id == row.location }?.name ?: row.location,
@@ -788,7 +793,8 @@ private fun BatchRowCard(row: BatchJlcRow, ready: Boolean, locations: List<Stora
                 Text(stringResource(R.string.movements_batch_remove_action))
             }
         }
-    } }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
     if (editing) BatchEditDialog(row, locations, onDismiss = { editing = false }) { changed -> onUpdate(changed); editing = false }
 }
 
@@ -806,14 +812,15 @@ private fun BatchEditDialog(row: BatchJlcRow, locations: List<StorageLocationRec
     val purchaseTotal = runCatching { purchase.total(quantityValue) }
     val valid = LcscPublicCatalog.normalizeSku(sku) != null && quantityValue != null &&
         location.isNotBlank() && name.isNotBlank() && category.isNotBlank() && packageName.isNotBlank()
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_review_title else R.string.batch_edit_title)) }, text = {
+    AlertDialog(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_review_title else R.string.batch_edit_title)) }, text = {
         Column(
             Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
                 .imePadding().testTag("batch_edit_fields"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(sku, { sku = it.uppercase() }, label = { Text(stringResource(R.string.batch_sku)) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(quantity, { quantity = it }, label = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_quantity else R.string.batch_quantity)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(sku, { sku = it.uppercase() }, label = { Text(stringResource(R.string.batch_sku)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(quantity, { quantity = it }, label = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_quantity else R.string.batch_quantity)) }, modifier = Modifier.fillMaxWidth())
             if (row.id.startsWith("order-")) Text(stringResource(R.string.lcsc_order_purchase_hint))
             PurchaseCostFields(
                 text = purchase.display(purchaseIsUnit, quantityValue),
@@ -832,9 +839,9 @@ private fun BatchEditDialog(row: BatchJlcRow, locations: List<StorageLocationRec
                 Text(stringResource(message), color = MaterialTheme.colorScheme.error)
             }
             LocationSelector(locations, location, true) { location = it }
-            OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.field_name)) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(category, { category = it }, label = { Text(stringResource(R.string.field_category)) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(packageName, { packageName = it }, label = { Text(stringResource(R.string.field_package)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(name, { name = it }, label = { Text(stringResource(R.string.field_name)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(category, { category = it }, label = { Text(stringResource(R.string.field_category)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(packageName, { packageName = it }, label = { Text(stringResource(R.string.field_package)) }, modifier = Modifier.fillMaxWidth())
         }
     }, confirmButton = { Button(enabled = purchaseTotal.isSuccess, onClick = {
         val skuChanged = !sku.equals(row.sku, true)

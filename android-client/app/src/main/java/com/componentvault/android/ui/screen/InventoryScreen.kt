@@ -473,28 +473,34 @@ private fun InventoryListPane(
                     }
                 }
                 if (selecting) {
-                    Text(stringResource(R.string.batch_transfer_selected_count, selectedItems.size),
-                        style = MaterialTheme.typography.titleSmall)
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = ::exitSelection, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                        if (onBatchTransfer != null) FilledTonalButton(
-                            enabled = selectedItems.isNotEmpty(),
-                            onClick = { transferVisible = true },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text(stringResource(R.string.batch_transfer_select)) }
-                        if (onPrintSelectedComponents != null) {
-                            TextButton(onClick = { selectedIds = uiState.list.items.map { it.id } },
-                                modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(stringResource(R.string.label_batch_select_results))
+                    val colors = MaterialTheme.colorScheme
+                    Surface(shape = RoundedCornerShape(14.dp), color = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Text(stringResource(R.string.batch_transfer_selected_count, selectedItems.size),
+                                fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                TextButton(onClick = ::exitSelection, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text(stringResource(R.string.action_cancel))
+                                }
+                                if (onBatchTransfer != null) FilledTonalButton(
+                                    enabled = selectedItems.isNotEmpty(),
+                                    onClick = { transferVisible = true },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) { Text(stringResource(R.string.batch_transfer_select)) }
+                                if (onPrintSelectedComponents != null) {
+                                    TextButton(onClick = { selectedIds = uiState.list.items.map { it.id } },
+                                        modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(stringResource(R.string.label_batch_select_results))
+                                    }
+                                    FilledTonalButton(
+                                        enabled = selectedItems.isNotEmpty(),
+                                        onClick = { onPrintSelectedComponents(selectedItems.map { it.id }) },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("inventory_print_selected"),
+                                    ) { Text(stringResource(R.string.label_batch_print_selected)) }
+                                }
                             }
-                            FilledTonalButton(
-                                enabled = selectedItems.isNotEmpty(),
-                                onClick = { onPrintSelectedComponents(selectedItems.map { it.id }) },
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("inventory_print_selected"),
-                            ) { Text(stringResource(R.string.label_batch_print_selected)) }
                         }
                     }
                 }

@@ -12,12 +12,14 @@ internal fun SettingsRouteScaffold(
     onBack: () -> Unit,
     caption: String? = null,
     navigationEnabled: Boolean = true,
+    bottomBar: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val back = { if (navigationEnabled) onBack() }
     BackHandler(onBack = back)
     Scaffold(
         topBar = { VaultScreenHeader(title = title, caption = caption, onBack = back) },
+        bottomBar = bottomBar,
         containerColor = MaterialTheme.colorScheme.background,
         content = content,
     )
