@@ -516,6 +516,7 @@ private fun InventoryListPane(
             items(uiState.list.items, key = { it.id }) { item ->
                 InventoryListRow(
                     item = item,
+                    modifier = if (compactRows) Modifier else Modifier.padding(top = 8.dp),
                     compact = compactRows,
                     storageLocations = uiState.storageLocations,
                     selected = if (selecting) item.id in selectedIds else item.id == uiState.list.selectedComponentId,

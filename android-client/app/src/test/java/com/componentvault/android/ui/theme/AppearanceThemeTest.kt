@@ -121,7 +121,7 @@ class AppearanceThemeTest {
             }
         }
         composeRule.runOnIdle {
-            assertEquals(Color(0xFF426750), primary)
+            assertEquals(Color(0xFF0F766E), primary)
             assertEquals(vaultWarningColors(false), warning)
             accent.value = AppearanceAccent.Blue
         }

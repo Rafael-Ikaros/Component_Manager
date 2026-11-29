@@ -3,10 +3,10 @@ package com.componentvault.android.ui.theme
 import androidx.compose.ui.graphics.Color
 import com.componentvault.android.data.AppearanceAccent
 
-val VaultPrimary = Color(0xFF426750)
+val VaultPrimary = Color(0xFF0F766E)
 val VaultOnPrimary = Color.White
-val VaultPrimaryContainer = Color(0xFFDCE9DE)
-val VaultOnPrimaryContainer = Color(0xFF263D2D)
+val VaultPrimaryContainer = Color(0xFFD5F3EE)
+val VaultOnPrimaryContainer = Color(0xFF003733)
 val VaultSecondary = Color(0xFF56634F)
 val VaultOnSecondary = Color.White
 val VaultSecondaryContainer = Color(0xFFE0E8D8)
@@ -33,7 +33,7 @@ internal data class VaultAccentColors(
 internal fun vaultAccentColors(accent: AppearanceAccent, darkTheme: Boolean): VaultAccentColors =
     when (accent) {
         AppearanceAccent.Teal -> if (darkTheme) {
-            VaultAccentColors(Color(0xFFA7CBB4), Color(0xFF203A2A), Color(0xFF354A3C), Color(0xFFDCE9DE))
+            VaultAccentColors(Color(0xFF83D5C9), Color(0xFF073B35), Color(0xFF204A44), Color(0xFFCBF3EB))
         } else {
             VaultAccentColors(VaultPrimary, VaultOnPrimary, VaultPrimaryContainer, VaultOnPrimaryContainer)
         }

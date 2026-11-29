@@ -3,6 +3,7 @@ package com.componentvault.android.ui.screen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -61,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -233,6 +235,8 @@ internal fun ValueBlock(
     }
 }
 
+private val InventoryCardShape = RoundedCornerShape(15.dp)
+
 @Composable
 internal fun InventoryListRow(
     item: InventoryListItemUiState,
@@ -272,7 +276,7 @@ internal fun InventoryListRow(
                 settleJob?.cancel()
                 offsetPx = 0f
             }
-            val shape = RectangleShape
+            val shape = if (compact) RectangleShape else InventoryCardShape
             Box(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.background)) {
                 if (offsetPx < 0f) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
                     Row(
@@ -355,7 +359,7 @@ private fun InventoryListRowContent(
     }
 }
 
-/** Shared flat row so the tablet and handset expose the same identity and actions. */
+/** Shares inventory identity, stock and actions between cards and the compact list. */
 @Composable
 internal fun InventoryFlatListRowContent(
     item: InventoryListItemUiState,
@@ -370,6 +374,8 @@ internal fun InventoryFlatListRowContent(
 ) {
     val strings = vaultStrings()
     val warning = LocalVaultWarning.current
+    val colors = MaterialTheme.colorScheme
+    val cardSelected = !compact && selected && selectionMode
     val narrow = !compact && LocalConfiguration.current.screenWidthDp <= 340
     val rowCaption = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp)
     val thumbWidth = if (narrow) 34.dp else 42.dp
@@ -383,11 +389,17 @@ internal fun InventoryFlatListRowContent(
         modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag("inventory_row_${item.id}")
             .selectable(selected = selected, role = if (selectionMode) Role.Checkbox else Role.Button, onClick = onClick),
-        shape = RectangleShape,
+        shape = if (compact) RectangleShape else InventoryCardShape,
+        border = if (compact) null else BorderStroke(
+            width = 1.dp,
+            color = if (cardSelected) lerp(colors.outlineVariant, colors.primary, 0.55f) else colors.outlineVariant,
+        ),
         color = when {
-            selected && selectionMode -> MaterialTheme.colorScheme.surfaceContainer
-            selected && compact -> MaterialTheme.colorScheme.primaryContainer
-            else -> MaterialTheme.colorScheme.background
+            cardSelected -> lerp(colors.surface, colors.primaryContainer, 0.6f)
+            !compact -> colors.surface
+            selected && selectionMode -> colors.surfaceContainer
+            selected -> colors.primaryContainer
+            else -> colors.background
         },
     ) {
         Column {
@@ -432,7 +444,8 @@ internal fun InventoryFlatListRowContent(
                 Column(Modifier.widthIn(min = if (narrow) 53.dp else 60.dp, max = if (narrow) 64.dp else 78.dp), horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(item.quantity.toString(), style = MaterialTheme.typography.headlineSmall.copy(fontSize = if (narrow) 21.sp else 23.sp, lineHeight = 27.sp),
-                        fontWeight = FontWeight.Medium,
+                        color = if (!compact && !item.isLowStock) colors.primary else colors.onSurface,
+                        fontWeight = if (compact) FontWeight.Medium else FontWeight.SemiBold,
                         modifier = Modifier.testTag("inventory_row_quantity_${item.id}")
                             .semantics { contentDescription = quantityDescription })
                     Text(strings.inventory.componentMinStock(item.minStock),
@@ -477,7 +490,7 @@ internal fun InventoryFlatListRowContent(
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (compact) HorizontalDivider(color = colors.outlineVariant)
         }
     }
 }
