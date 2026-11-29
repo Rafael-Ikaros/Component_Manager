@@ -1,5 +1,6 @@
 package com.componentvault.android.ui.screen
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.componentvault.android.R
 import com.componentvault.android.ui.theme.LocalVaultWarning
@@ -83,77 +84,81 @@ internal fun OverviewContent(
     val strings = vaultStrings()
     val colors = MaterialTheme.colorScheme
 
-    Column(
-        Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 12.dp),
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
-        ) {
-            item {
-                Row(Modifier.fillMaxWidth().padding(top = 19.dp, bottom = 23.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    OverviewMetric(uiState.componentCount.toString(), stringResource(R.string.v2_overview_parts), Modifier.weight(1f))
-                    OverviewMetric(uiState.totalUnits.toString(), stringResource(R.string.v2_overview_quantity), Modifier.weight(1f))
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OverviewMetric(uiState.componentCount.toString(), stringResource(R.string.v2_overview_parts),
+                        Modifier.weight(1f), onClick = onOpenInventory)
+                    OverviewMetric(uiState.totalUnits.toString(), stringResource(R.string.v2_overview_quantity),
+                        Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OverviewMetric(uiState.lowStockCount.toString(), strings.overview.metricLowStock,
-                        Modifier.weight(1f).clickable(onClick = onOpenLowStock))
-                }
-                HorizontalDivider(color = colors.outlineVariant)
-            }
-            item { OverviewSectionHeading(stringResource(R.string.v2_overview_attention)) }
-            if (uiState.lowStockItems.isEmpty()) {
-                item { Text(strings.common.emptyAllComponentsHealthy, color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium) }
-            } else {
-                items(uiState.lowStockItems.size) { index ->
-                    val part = uiState.lowStockItems[index]
-                    val warning = LocalVaultWarning.current
-                    Row(Modifier.fillMaxWidth().heightIn(min = 65.dp)
-                        .clickable { onSelectLowStockComponent(part.id) }.padding(vertical = 15.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(part.name, style = MaterialTheme.typography.bodyMedium)
-                            Text(stringResource(R.string.v2_overview_low_stock_caption, part.sku, part.quantity, part.minStock),
-                                fontSize = 12.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
-                        }
-                        Surface(modifier = Modifier.weight(1f), color = warning.container,
-                            contentColor = warning.foreground, shape = RoundedCornerShape(6.dp)) {
-                            Text(if (part.quantity == 0) stringResource(R.string.inventory_zero_stock) else strings.common.statusLowStock,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                fontSize = 12.sp, lineHeight = 17.sp)
-                        }
-                        Icon(painterResource(R.drawable.v2_chevron_right), contentDescription = null,
-                            modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
-                    }
-                    HorizontalDivider(color = colors.outlineVariant)
-                }
-            }
-            item { OverviewSectionHeading(stringResource(R.string.v2_overview_recent)) }
-            if (uiState.recentMovements.isEmpty()) {
-                item { Text(strings.common.emptyNoMovements, color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium) }
-            } else {
-                val recent = uiState.recentMovements.take(3)
-                items(recent.size) { index ->
-                    val movement = recent[index]
-                    VaultMovementLogRow(movement, storageLocations = storageLocations,
-                        showDivider = index < recent.lastIndex, onClick = { onSelectMovement(movement.id) })
-                }
-            }
-            item {
-                TextButton(onClick = onOpenMovements) {
-                    Text(stringResource(R.string.v2_overview_view_records, uiState.movementCount))
+                        Modifier.weight(1f), onClick = onOpenLowStock, warning = uiState.lowStockCount > 0)
+                    OverviewMetric(uiState.movementCount.toString(), strings.overview.metricMovements,
+                        Modifier.weight(1f), onClick = onOpenMovements)
                 }
             }
         }
-        Surface(color = colors.background) {
-            Button(
-                onClick = onOpenInventory,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)
-                    .heightIn(min = 48.dp),
-                shape = RoundedCornerShape(15.dp),
-            ) {
+        item {
+            OverviewSectionHeading(strings.overview.metricLowStock,
+                stringResource(R.string.v2_overview_view_low_stock), onOpenLowStock)
+        }
+        if (uiState.lowStockItems.isEmpty()) {
+            item {
+                Text(strings.common.emptyAllComponentsHealthy, color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        } else {
+            items(uiState.lowStockItems.size) { index ->
+                val part = uiState.lowStockItems[index]
+                val warning = LocalVaultWarning.current
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .clickable { onSelectLowStockComponent(part.id) }.padding(vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(part.name, style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(stringResource(R.string.v2_overview_low_stock_caption, part.sku, part.quantity, part.minStock),
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    Surface(color = warning.container, contentColor = warning.foreground, shape = RoundedCornerShape(6.dp)) {
+                        Text(if (part.quantity == 0) stringResource(R.string.inventory_zero_stock) else strings.common.statusLowStock,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                    Icon(painterResource(R.drawable.v2_chevron_right), contentDescription = null,
+                        modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                }
+                HorizontalDivider(color = colors.outlineVariant)
+            }
+        }
+        item {
+            OverviewSectionHeading(stringResource(R.string.v2_overview_recent),
+                stringResource(R.string.v2_overview_view_records, uiState.movementCount), onOpenMovements)
+        }
+        if (uiState.recentMovements.isEmpty()) {
+            item {
+                Text(strings.common.emptyNoMovements, color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        } else {
+            val recent = uiState.recentMovements.take(3)
+            items(recent.size) { index ->
+                val movement = recent[index]
+                VaultMovementLogRow(movement, storageLocations = storageLocations,
+                    showDivider = index < recent.lastIndex, onClick = { onSelectMovement(movement.id) })
+            }
+        }
+        item {
+            TextButton(onClick = onOpenInventory) {
                 Text(stringResource(R.string.v2_overview_open_inventory))
             }
         }
@@ -161,16 +166,44 @@ internal fun OverviewContent(
 }
 
 @Composable
-private fun OverviewMetric(value: String, label: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(value, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Medium,
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
-        Text(label, fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun OverviewMetric(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    warning: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    val warningColors = LocalVaultWarning.current
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(13.dp),
+        color = if (warning) warningColors.container else colors.surface,
+        border = BorderStroke(1.dp, if (warning) warningColors.container else colors.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(value, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold,
+                color = if (warning) warningColors.foreground else colors.onSurface,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+            Text(label, style = MaterialTheme.typography.bodySmall,
+                color = if (warning) warningColors.foreground else colors.onSurfaceVariant)
+        }
     }
 }
 
 @Composable
-private fun OverviewSectionHeading(text: String) {
-    Text(text, Modifier.padding(top = 22.dp, bottom = 12.dp),
-        fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+private fun OverviewSectionHeading(title: String, actionLabel: String, onAction: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        TextButton(onClick = onAction) { Text(actionLabel) }
+    }
 }

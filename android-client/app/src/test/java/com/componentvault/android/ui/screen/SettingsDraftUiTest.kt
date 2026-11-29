@@ -33,6 +33,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
@@ -66,15 +67,20 @@ class SettingsDraftUiTest {
                 }
             }
         }
-        compose.onNodeWithText(context.getString(R.string.appearance_local_loading)).assertIsDisplayed()
+        val warehouse = compose.onNodeWithTag("settings_local_warehouse")
+        warehouse.assert(hasText(context.getString(R.string.appearance_local_loading), substring = true))
+            .assertIsDisplayed()
         compose.runOnIdle { count.value = 0 }
-        compose.onNodeWithText(context.getString(R.string.appearance_local_components, 0)).assertIsDisplayed()
+        warehouse.assert(hasText(context.getString(R.string.appearance_local_components, 0), substring = true))
         compose.runOnIdle { count.value = 37 }
-        compose.onNodeWithText(context.getString(R.string.appearance_local_components, 37)).assertIsDisplayed()
+        warehouse.assert(hasText(context.getString(R.string.appearance_local_components, 37), substring = true))
+        val syncRow = compose.onNodeWithTag("settings_group_Sync")
+        val appearanceRow = compose.onNodeWithTag("settings_group_Appearance")
+        assertTrue(syncRow.getUnclippedBoundsInRoot().top < appearanceRow.getUnclippedBoundsInRoot().top)
         val groups = compose.onNodeWithTag("settings_group_list")
         groups.performScrollToNode(hasTestTag("settings_group_Appearance"))
         compose.onNodeWithTag("settings_group_Appearance")
-            .assertHeightIsAtLeast(77.dp)
+            .assertHeightIsAtLeast(60.dp)
             .assert(hasText(context.getString(R.string.appearance_system)))
         groups.performScrollToNode(hasTestTag("settings_group_App"))
         compose.onNodeWithTag("settings_group_App").assert(hasText("English"))

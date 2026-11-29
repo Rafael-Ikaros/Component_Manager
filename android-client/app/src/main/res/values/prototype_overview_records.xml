@@ -2,7 +2,7 @@
 <resources>
     <string name="v2_overview_parts">Component types</string>
     <string name="v2_overview_quantity">Total quantity</string>
-    <string name="v2_overview_attention">Needs attention</string>
+    <string name="v2_overview_view_low_stock">View all</string>
     <string name="v2_overview_recent">Recent activity</string>
     <string name="v2_overview_low_stock_caption">%1$s · In stock %2$d / Minimum %3$d</string>
     <string name="v2_overview_view_records">View records (%1$d)</string>

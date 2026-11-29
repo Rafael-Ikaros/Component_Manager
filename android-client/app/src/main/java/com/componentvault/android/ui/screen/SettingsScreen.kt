@@ -560,22 +560,19 @@ private fun SettingsSectionList(
             onClick = { onSelectSection(section) },
             summary = summary,
             compact = compact,
+            dense = true,
             modifier = Modifier.testTag("settings_group_${section.name}"),
         )
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        Box(Modifier.padding(bottom = 6.dp)) { SettingsLocalWarehouseSummary(localComponentCount) }
-        SettingsRouteGroup(stringResource(R.string.appearance_group_habits)) {
-            route(SettingsSection.Appearance)
-            SettingsRowDivider(compact)
-            route(SettingsSection.ImportAndOcr)
-            SettingsRowDivider(compact)
-            route(SettingsSection.App)
-        }
-        SettingsRouteGroup(stringResource(R.string.appearance_group_warehouse)) {
-            route(SettingsSection.Sync)
+    val localWarehouse = stringResource(R.string.appearance_local_warehouse)
+    val localStatus = if (localComponentCount == null) stringResource(R.string.appearance_local_loading)
+        else stringResource(R.string.appearance_local_components, localComponentCount)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SettingsRouteGroup(
+            title = stringResource(R.string.appearance_group_warehouse),
+            supporting = "$localWarehouse · $localStatus",
+        ) {
             onManageLocations?.let { action ->
-                SettingsRowDivider(compact)
                 SettingsSectionCard(
                     title = stringResource(R.string.appearance_locations_title),
                     supporting = stringResource(R.string.appearance_locations_hint),
@@ -583,10 +580,11 @@ private fun SettingsSectionList(
                     selected = false,
                     onClick = action,
                     compact = compact,
+                    dense = true,
                 )
+                SettingsRowDivider(compact)
             }
             onBackupRestore?.let { action ->
-                SettingsRowDivider(compact)
                 SettingsSectionCard(
                     title = stringResource(R.string.appearance_backup_title),
                     supporting = stringResource(R.string.appearance_backup_hint),
@@ -594,8 +592,11 @@ private fun SettingsSectionList(
                     selected = false,
                     onClick = action,
                     compact = compact,
+                    dense = true,
                 )
+                SettingsRowDivider(compact)
             }
+            route(SettingsSection.Sync)
             onOpenLabelTools?.let { action ->
                 SettingsRowDivider(compact)
                 SettingsSectionCard(
@@ -605,8 +606,16 @@ private fun SettingsSectionList(
                     selected = false,
                     onClick = action,
                     compact = compact,
+                    dense = true,
                 )
             }
+        }
+        SettingsRouteGroup(stringResource(R.string.appearance_group_habits)) {
+            route(SettingsSection.Appearance)
+            SettingsRowDivider(compact)
+            route(SettingsSection.App)
+            SettingsRowDivider(compact)
+            route(SettingsSection.ImportAndOcr)
         }
         SettingsRouteGroup(stringResource(R.string.appearance_group_support)) {
             route(SettingsSection.Feedback)
@@ -627,60 +636,19 @@ private fun SettingsSection.icon(): Int = when (this) {
 }
 
 @Composable
-private fun SettingsLocalWarehouseSummary(localComponentCount: Int?) {
+private fun SettingsRouteGroup(title: String, supporting: String? = null, content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("settings_local_warehouse"),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 77.dp).padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            androidx.compose.material3.Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = colors.primaryContainer,
-                contentColor = colors.onPrimaryContainer,
-            ) {
-                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.v2_warehouse), contentDescription = null, modifier = Modifier.size(21.dp), tint = colors.primary)
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    stringResource(R.string.appearance_local_warehouse),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    if (localComponentCount == null) stringResource(R.string.appearance_local_loading)
-                    else stringResource(R.string.appearance_local_components, localComponentCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 12.sp,
-                    color = colors.onSurfaceVariant,
-                )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.primary)
+            if (supporting != null) {
+                Text(supporting, modifier = Modifier.testTag("settings_local_warehouse"),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsRouteGroup(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            title,
-            modifier = Modifier.padding(horizontal = 14.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.primary,
-        )
         Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = colors.surface),
         ) { content() }
     }
 }
@@ -703,6 +671,7 @@ internal fun SettingsSectionCard(
     summarySwatch: Color? = null,
     enabled: Boolean = true,
     compact: Boolean = false,
+    dense: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val supportingColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
@@ -711,10 +680,10 @@ internal fun SettingsSectionCard(
         contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
     ) {
         Row(
-            modifier = modifier.fillMaxWidth().heightIn(min = 77.dp)
+            modifier = modifier.fillMaxWidth().heightIn(min = if (dense) 60.dp else 77.dp)
                 .then(if (selected) Modifier.selectable(true, enabled = enabled, role = Role.Button, onClick = onClick)
                     else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
-                .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 14.dp),
+                .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (dense) 8.dp else 14.dp),
             horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -724,7 +693,7 @@ internal fun SettingsSectionCard(
                 modifier = Modifier.size(if (compact) 18.dp else 21.dp),
                 tint = supportingColor,
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (dense) 2.dp else 4.dp)) {
                 Text(
                     title,
                     style = MaterialTheme.typography.bodyLarge,
@@ -734,7 +703,7 @@ internal fun SettingsSectionCard(
                 Text(
                     supporting,
                     style = MaterialTheme.typography.bodySmall,
-                    fontSize = 13.sp,
+                    fontSize = if (dense) 12.sp else 13.sp,
                     color = supportingColor,
                 )
             }

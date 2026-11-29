@@ -45,6 +45,7 @@ class MovementsVisibilityUiTest {
     )
     private val deleted = active.copy(
         id = "deleted-move", componentId = "deleted", componentSku = "C2", componentName = "Deleted part",
+        movementType = "outbound",
     )
 
     @Test fun transferDetailShowsMovedQuantityAndLocationNames() {
@@ -107,6 +108,8 @@ class MovementsVisibilityUiTest {
         toggle.assertIsSelected()
         list.performScrollToNode(hasText("Deleted part"))
         compose.onNodeWithText("Deleted part").assertIsDisplayed()
+        compose.onNodeWithText("C2").assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.movement_type_outbound)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.movements_deleted_component)).assertIsDisplayed()
     }
 }
