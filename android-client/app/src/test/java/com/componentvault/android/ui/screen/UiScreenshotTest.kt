@@ -36,6 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -53,12 +54,12 @@ class UiScreenshotTest {
     fun captureImportWorkflowChooserLight() {
         compose.setContent {
             ComponentVaultTheme(darkTheme = false) {
-                AddComponentEntrySheet({}, {}, {}, {})
+                AddComponentEntrySheet({}, {}, {}, {}, onRestoreBackup = {}, onManual = {})
             }
         }
 
         saveScreenshot("import-workflow-chooser-light.png") {
-            captureView { compose.activity.window.decorView }
+            captureView { requireNotNull(ShadowDialog.getLatestDialog().window).decorView }
         }
     }
 

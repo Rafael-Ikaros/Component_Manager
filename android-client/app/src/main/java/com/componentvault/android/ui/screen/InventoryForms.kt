@@ -660,16 +660,18 @@ internal fun MovementEditorSurface(
     val movementTitle = initialMovementType?.let { movementTypeLabel(it) } ?: strings.forms.recordStockMovementTitle
     AdaptiveFormSurface(
         title = if (reviewing) stringResource(R.string.prototype_movement_review) else movementTitle,
-        caption = if (reviewing) stringResource(R.string.prototype_movement_review_caption) else null,
+        caption = if (reviewing) stringResource(R.string.prototype_movement_review_hint) else null,
         layoutMode = layoutMode,
         onDismiss = leave,
-        footerSaveLabel = stringResource(if (reviewing) R.string.prototype_movement_confirm
-            else R.string.prototype_movement_review),
+        footerSaveLabel = if (reviewing) {
+            stringResource(R.string.prototype_movement_confirm_action, movementTypeLabel(editorState.movementType))
+        } else stringResource(R.string.prototype_movement_review),
         footerDismissLabel = stringResource(if (reviewing) R.string.prototype_movement_modify else R.string.action_cancel),
         onCancelReview = onDismiss.takeIf { reviewing },
         dismissEnabled = !saving,
         saveEnabled = !saving && selectedComponent != null && sourceIsValid && stockError == null,
-        onSave = {
+        onSave = submit@{
+            if (saving) return@submit
             validateMovementEditorState(
                 strings = strings,
                 selectedComponentId = selectedComponent?.id,
@@ -698,11 +700,13 @@ internal fun MovementEditorSurface(
             item {
                 val component = selectedComponent
                 val from = displayLocationName(sourceId, activeLocations, strings.common.labelNotConfigured)
-                val to = editorState.destinationLocationId.takeIf(String::isNotBlank)?.let {
+                val destinationId = editorState.destinationLocationId.takeIf { editorState.movementType == "transfer" }
+                val to = destinationId?.let {
                     displayLocationName(it, activeLocations, strings.common.labelNotConfigured)
                 }
                 MovementReviewContent(
-                    component = component?.let { "${it.name} · ${it.sku}" }.orEmpty(),
+                    componentName = component?.name.orEmpty(),
+                    sku = component?.sku.orEmpty(),
                     movementType = editorState.movementType,
                     location = from,
                     destination = to,
@@ -710,6 +714,7 @@ internal fun MovementEditorSurface(
                     reason = editorState.reason,
                     note = editorState.note,
                     locationQuantity = available,
+                    destinationQuantity = destinationId?.let { quantities[it] ?: 0 },
                     totalQuantity = component?.quantity,
                     purchaseAmount = if (editorState.movementType == "inbound" && quantity != null && quantity > 0)
                         purchaseTotal(editorState.purchaseText, editorState.purchaseIsUnit, quantity)
@@ -797,7 +802,8 @@ internal fun MovementEditorSurface(
 
 @Composable
 internal fun MovementReviewContent(
-    component: String,
+    componentName: String,
+    sku: String,
     movementType: String,
     location: String,
     destination: String?,
@@ -806,35 +812,61 @@ internal fun MovementReviewContent(
     note: String,
     purchaseAmount: String?,
     locationQuantity: Int? = null,
+    destinationQuantity: Int? = null,
     totalQuantity: Int? = null,
 ) {
     val strings = vaultStrings()
-    val delta = quantity.toLongOrNull()?.let {
-        when (movementType) {
-            "transfer" -> 0L
-            "outbound" -> -it
-            else -> it
-        }
+    val transfer = movementType == "transfer"
+    val count = quantity.toLongOrNull()
+    val sourceDelta = count?.let {
+        if (transfer || movementType == "outbound") -it else it
     }
     Column {
-        MovementReviewNote()
-        Text(component, Modifier.padding(top = 20.dp, bottom = 8.dp),
-            style = MaterialTheme.typography.titleSmall)
-        MovementReviewRow(stringResource(R.string.prototype_movement_kind), movementTypeLabel(movementType))
-        MovementReviewRow(strings.common.fieldLocation, location)
-        if (destination != null) MovementReviewRow(stringResource(R.string.movement_destination_location), destination)
-        MovementReviewRow(strings.common.fieldQuantity, quantity)
-        if (delta != null) {
-            if (locationQuantity != null && movementType != "transfer") {
-                MovementReviewRow(stringResource(R.string.prototype_movement_at_location), stockChangeText(locationQuantity, delta))
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(componentName, style = MaterialTheme.typography.titleMedium)
+                Text(sku, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(movementTypeLabel(movementType), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Text(quantity, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                }
             }
-            if (totalQuantity != null) {
-                MovementReviewRow(stringResource(R.string.prototype_movement_total), stockChangeText(totalQuantity, delta))
-            }
+        }
+        val source = if (locationQuantity != null && sourceDelta != null) {
+            "$location\n${stockChangeText(locationQuantity, sourceDelta)}"
+        } else location
+        MovementReviewRow(
+            if (transfer) stringResource(R.string.batch_transfer_source) else strings.common.fieldLocation,
+            source,
+        )
+        if (transfer && destination != null && destinationQuantity != null && count != null) {
+            MovementReviewRow(
+                stringResource(R.string.movement_destination_location),
+                "$destination\n${stockChangeText(destinationQuantity, count)}",
+            )
+        }
+        if (totalQuantity != null && sourceDelta != null) {
+            MovementReviewRow(
+                stringResource(R.string.prototype_movement_total),
+                stockChangeText(totalQuantity, if (transfer) 0L else sourceDelta),
+            )
         }
         MovementReviewRow(strings.common.fieldReason, reason)
         if (note.isNotBlank()) MovementReviewRow(strings.common.fieldNote, note)
-        if (purchaseAmount != null) MovementReviewRow(stringResource(R.string.prototype_movement_paid), purchaseAmount)
+        if (movementType == "inbound") {
+            MovementReviewRow(
+                stringResource(R.string.prototype_movement_paid),
+                purchaseAmount ?: stringResource(R.string.inventory_cost_unknown),
+            )
+        }
     }
 }
 
@@ -843,7 +875,7 @@ internal fun stockChangeText(before: Int, delta: Long): String = "$before → ${
 @Composable
 internal fun MovementReviewRow(label: String, value: String) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 13.dp),
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,

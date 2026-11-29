@@ -96,7 +96,6 @@ internal fun JlcImportSurface(
     onSaveImportedComponent: (ComponentDraft, ComponentImportCandidate, (OperationResult) -> Unit) -> Unit,
     onOpenFullEditor: (ComponentDraft, ComponentImportCandidate) -> Unit,
     onLocationCodeScan: (String) -> Unit = {},
-    onManualEntry: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val repository = remember(context) { InventoryRepository(context) }
@@ -617,15 +616,6 @@ internal fun JlcImportSurface(
             }
         },
     ) {
-        if (baseCandidate == null && onManualEntry != null) item {
-            OutlinedButton(
-                onClick = onManualEntry,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = RoundedCornerShape(15.dp),
-            ) {
-                Text(stringResource(R.string.import_manual_entry))
-            }
-        }
         item {
             SettingsFormSection(
                 supporting = strings.importer.supportedFormatHint,

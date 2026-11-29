@@ -151,6 +151,7 @@ internal fun InventoryTabletDetailSummary(
     onRecordMovement: (String) -> Unit,
     onDetailAction: ((String, InventoryDetailAction) -> Unit)? = null,
     showMovementShortcut: Boolean = true,
+    stockLocations: @Composable () -> Unit,
 ) {
     val strings = vaultStrings()
     val warning = LocalVaultWarning.current
@@ -210,6 +211,7 @@ internal fun InventoryTabletDetailSummary(
                 }
             }
         }
+        stockLocations()
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
             Column {
                 InventoryDetailActionRow(stringResource(R.string.v2_edit_action), stringResource(R.string.inventory_edit_supporting),

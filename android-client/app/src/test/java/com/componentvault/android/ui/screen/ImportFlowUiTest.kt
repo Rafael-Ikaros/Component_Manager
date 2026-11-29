@@ -37,34 +37,31 @@ class ImportFlowUiTest {
                     onImportComponent = { selected = "single" },
                     onImportBom = { selected = "bom" },
                     onBatchJlc = { selected = "batch" },
+                    onRestoreBackup = { selected = "restore" },
+                    onManual = { selected = "manual" },
                 )
             }
         }
 
-        val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
-        if (compose.onAllNodes(expand).fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNode(expand).performSemanticsAction(SemanticsActions.Expand) { it() }
-        }
-        val workflows = listOf(
-            R.string.import_menu_single,
-            R.string.import_menu_batch,
-            R.string.import_menu_bom,
+        val workflows = mapOf(
+            R.string.import_menu_single to "single",
+            R.string.import_menu_batch to "batch",
+            R.string.v2_manual_entry to "manual",
+            R.string.import_menu_bom to "bom",
+            R.string.v2_restore_stock to "restore",
         )
-        workflows.forEach { labelRes ->
+        workflows.forEach { (labelRes, expected) ->
             val label = context.getString(labelRes)
-            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
+            assertEquals(expected, selected)
         }
         compose.onNodeWithText(context.getString(R.string.import_menu_migration)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.import_menu_manual)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.batch_codes_title)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.import_menu_batch)).performScrollTo().performClick()
-        assertEquals("batch", selected)
-        compose.onNodeWithText(context.getString(R.string.import_menu_single)).performScrollTo().performClick()
-        assertEquals("single", selected)
     }
 
     @Test
-    fun chooserBackReturnsToInventoryHost() {
+    fun dismissingChooserReturnsToInventoryHost() {
         val visible = mutableStateOf(true)
         compose.setContent {
             MaterialTheme {
@@ -75,14 +72,14 @@ class ImportFlowUiTest {
             }
         }
         compose.onNodeWithText("Inventory host").assertExists()
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+            .performSemanticsAction(SemanticsActions.Dismiss) { it() }
+        compose.onNodeWithText(context.getString(R.string.import_menu_single)).assertDoesNotExist()
         compose.onNodeWithText("Inventory host").assertIsDisplayed()
     }
 
     @Test
-    fun unifiedAddFormOffersManualEntryWithoutSavingAnything() {
-        var manualOpened = false
-        var saved = false
+    fun scanAndLookupDoesNotRepeatManualEntry() {
         compose.setContent {
             MaterialTheme {
                 ProvideComponentVaultStrings(runtimeComponentVaultStrings()) {
@@ -92,16 +89,13 @@ class ImportFlowUiTest {
                         appPreferences = com.componentvault.android.model.AppPreferences(),
                         onCreateStorageLocation = { _, _, _ -> },
                         onDismiss = {},
-                        onSaveImportedComponent = { _, _, _ -> saved = true },
+                        onSaveImportedComponent = { _, _, _ -> error("Opening the form must not save") },
                         onOpenFullEditor = { _, _ -> },
-                        onManualEntry = { manualOpened = true },
                     )
                 }
             }
         }
-        compose.onNodeWithText(context.getString(R.string.import_manual_entry)).assertIsDisplayed().performClick()
-        assertEquals(true, manualOpened)
-        assertEquals(false, saved)
+        compose.onNodeWithText(context.getString(R.string.v2_manual_entry)).assertDoesNotExist()
     }
 
     @Test

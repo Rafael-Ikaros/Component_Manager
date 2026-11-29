@@ -88,8 +88,7 @@ class InventoryPhaseOneUiTest {
                     onTransfer = { transfers++ }, onDelete = { deletes++ })
             }
         }
-        // Issued quantity and timestamps now belong to detail, not every list row.
-        compose.onNodeWithText(context.getString(R.string.inventory_usage_issued_value, item.issuedQuantity)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.inventory_usage_issued_value, 0)).assertDoesNotExist()
         compose.onNodeWithText(formatShortLocalTimestamp(item.updatedAt)).assertDoesNotExist()
         val rowBounds = compose.onNodeWithTag("inventory_reveal_card").getUnclippedBoundsInRoot()
         assertTrue(rowBounds.bottom - rowBounds.top <= 112.dp, "Default phone rows must remain compact")
@@ -113,7 +112,7 @@ class InventoryPhaseOneUiTest {
 
     @Test
     fun rowPrefersInStockLocationsAndKeepsTheAdditionalLocationSuffix() {
-        val current = mutableStateOf(item.copy(location = "empty",
+        val current = mutableStateOf(item.copy(location = "empty", issuedQuantity = 8,
             inStockLocationIds = listOf("stock-b", "stock-c")))
         content {
             InventoryListRow(current.value, selected = false, onClick = {}, storageLocations = listOf(
@@ -126,10 +125,13 @@ class InventoryPhaseOneUiTest {
             .assertContentDescriptionEquals("In-stock drawer B +1")
         compose.onNodeWithText("Empty drawer").assertDoesNotExist()
         compose.onNodeWithText(" +1").assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.inventory_usage_issued_value, 8)).assertIsDisplayed()
         compose.runOnIdle { current.value = current.value.copy(inStockLocationIds = emptyList()) }
         compose.onNodeWithTag("inventory_row_location_${item.id}", useUnmergedTree = true)
             .assertContentDescriptionEquals("Empty drawer")
         compose.onNodeWithText(" +1").assertDoesNotExist()
+        compose.runOnIdle { current.value = current.value.copy(issuedQuantity = 0) }
+        compose.onNodeWithText(context.getString(R.string.inventory_usage_issued_value, 0)).assertDoesNotExist()
     }
 
     @Test
@@ -231,7 +233,7 @@ class InventoryPhaseOneUiTest {
             Box(Modifier.width(320.dp)) {
                 InventoryTabletDetailSummary(component,
                     onEditComponent = { edited = it }, onGenerateLabel = { labelled = it },
-                    onRecordMovement = {}, onDetailAction = { _, _ -> })
+                    onRecordMovement = {}, onDetailAction = { _, _ -> }, stockLocations = {})
             }
         }
         val bounds = listOf("inbound", "outbound", "transfer").map {

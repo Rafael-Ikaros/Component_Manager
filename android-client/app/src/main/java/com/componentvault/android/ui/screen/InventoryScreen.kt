@@ -850,7 +850,36 @@ internal fun InventoryDetailPane(
                 onRecordMovement = onRecordMovement,
                 onDetailAction = onDetailAction,
                 showMovementShortcut = showMovementShortcut,
-            )
+            ) {
+                InventoryDetailSection(title = strings.inventory.detailLocationTitle) {
+                    if (detail.allocations.isEmpty()) {
+                        Text(
+                            displayLocationName(component.location, storageLocations, strings.common.labelNotConfigured),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        detail.allocations.forEach { allocation ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    allocation.locationName.ifBlank { allocation.locationId },
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    allocation.quantity.toString(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         item {
             InventoryDetailSection(title = strings.inventory.detailBasicTitle) {
@@ -877,27 +906,6 @@ internal fun InventoryDetailPane(
                     fields += label to localizedOfficialParameterValue(officialParameterKind(key), value, locale)
                 }
                 InventoryDetailFieldGrid(fields = fields)
-            }
-        }
-        item {
-            InventoryDetailSection(title = strings.inventory.detailLocationTitle) {
-                if (detail.allocations.isEmpty()) {
-                    ValueBlock(
-                        label = strings.common.fieldLocation,
-                        value = displayLocationName(component.location, storageLocations, strings.common.labelNotConfigured),
-                    )
-                } else {
-                    detail.allocations.forEach { allocation ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
-                            Text(allocation.locationName.ifBlank { allocation.locationId },
-                                modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(allocation.quantity.toString(), style = MaterialTheme.typography.bodyMedium)
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
             }
         }
         item(key = "cost_${component.id}") {

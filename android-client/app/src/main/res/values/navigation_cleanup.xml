@@ -1,8 +1,7 @@
 <resources>
     <string name="import_menu_title">Import and scan</string>
-    <string name="import_menu_single">Add component</string>
-    <string name="import_menu_single_hint">Scan a label, search the catalog, or enter details manually</string>
-    <string name="import_manual_entry">Enter details manually</string>
+    <string name="import_menu_single">Scan or look up</string>
+    <string name="import_menu_single_hint">Scan a label, search the catalog or recognize a reel from a photo</string>
     <string name="import_menu_batch">Batch inbound</string>
     <string name="import_menu_batch_hint">Scan packages, enter C codes, or import an LCSC order</string>
     <string name="import_menu_bom">Project materials</string>

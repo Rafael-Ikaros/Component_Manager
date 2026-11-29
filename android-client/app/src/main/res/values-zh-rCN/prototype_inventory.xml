@@ -5,7 +5,6 @@
     <string name="v2_restore_stock_summary">选择 Excel 工作簿，预览后合并</string>
     <string name="v2_manual_entry">手工录入</string>
     <string name="v2_manual_entry_summary">没有供应商料号也可录入</string>
-    <string name="v2_add_caption">入库、项目用料与库存恢复</string>
     <string name="v2_component_actions">元件操作</string>
     <string name="v2_inbound_hint">选择库位、数量与原因</string>
     <string name="v2_outbound_hint">按库位可用量复核</string>

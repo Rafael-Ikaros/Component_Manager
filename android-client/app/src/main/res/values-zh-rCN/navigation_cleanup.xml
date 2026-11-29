@@ -1,8 +1,7 @@
 <resources>
     <string name="import_menu_title">导入与扫码</string>
-    <string name="import_menu_single">添加元件</string>
-    <string name="import_menu_single_hint">扫描标签、商城查询或手动填写</string>
-    <string name="import_manual_entry">手动填写</string>
+    <string name="import_menu_single">扫码或查询</string>
+    <string name="import_menu_single_hint">扫描标签、商城查询或拍照识别料盘</string>
     <string name="import_menu_batch">批量入库</string>
     <string name="import_menu_batch_hint">连续扫码、导入 C 编码清单或立创商城订单</string>
     <string name="import_menu_bom">项目用料</string>

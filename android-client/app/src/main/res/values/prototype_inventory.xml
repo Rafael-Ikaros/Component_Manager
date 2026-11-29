@@ -5,7 +5,6 @@
     <string name="v2_restore_stock_summary">Preview an Excel workbook and merge records</string>
     <string name="v2_manual_entry">Manual entry</string>
     <string name="v2_manual_entry_summary">Enter component details without a supplier code</string>
-    <string name="v2_add_caption">Add stock, prepare a project or restore a backup</string>
     <string name="v2_component_actions">Component actions</string>
     <string name="v2_inbound_hint">Choose a location, quantity and reason</string>
     <string name="v2_outbound_hint">Review available stock by location</string>

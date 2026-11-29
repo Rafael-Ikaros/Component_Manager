@@ -377,7 +377,7 @@ internal fun InventoryFlatListRowContent(
     val colors = MaterialTheme.colorScheme
     val cardSelected = !compact && selected && selectionMode
     val narrow = !compact && LocalConfiguration.current.screenWidthDp <= 340
-    val rowCaption = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp)
+    val rowCaption = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val thumbWidth = if (narrow) 34.dp else 42.dp
     var menuExpanded by remember(item.id) { mutableStateOf(false) }
     val quantityDescription = stringResource(R.string.inventory_usage_remaining) + ": " + item.quantity
@@ -406,7 +406,7 @@ internal fun InventoryFlatListRowContent(
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 80.dp else 92.dp)
                     .padding(start = if (compact) 0.dp else if (narrow) 7.dp else 9.dp)
-                    .padding(vertical = if (compact) 8.dp else 10.dp)
+                    .padding(vertical = 8.dp)
                     .then(if (compact) Modifier.testTag("inventory_tablet_row") else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(if (compact || narrow) 8.dp else 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -415,34 +415,37 @@ internal fun InventoryFlatListRowContent(
                     description = item.description, imageSize = thumbWidth,
                     imageHeight = if (narrow) 44.dp else 49.dp, compactPlaceholder = true,
                     cornerRadius = if (narrow) 9.dp else 11.dp, crop = true)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(item.name, style = MaterialTheme.typography.titleSmall.copy(fontSize = if (narrow) 14.sp else 15.sp, lineHeight = 21.sp),
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(item.name, style = MaterialTheme.typography.titleSmall.copy(fontSize = if (narrow) 14.sp else 15.sp, lineHeight = 19.sp),
                         fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(item.sku, style = rowCaption,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        val specification = listOfNotNull(item.packageName,
-                            item.specificationSummary?.takeIf { it.isNotBlank() }).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (specification.isNotBlank()) {
-                            Text(specification, modifier = Modifier.weight(0.9f, fill = false),
-                                style = rowCaption, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(" · ", style = rowCaption, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Row(Modifier.weight(1.1f, fill = false).testTag("inventory_row_location_${item.id}")
+                    val specification = listOfNotNull(
+                        localizedCategoryLabel(item.category).takeIf { it.isNotBlank() },
+                        item.packageName.takeIf { it.isNotBlank() },
+                        item.specificationSummary?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    if (specification.isNotEmpty()) {
+                        Text(specification, style = rowCaption, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().testTag("inventory_row_location_${item.id}")
                             .semantics(mergeDescendants = true) { contentDescription = locationName + locationSuffix },
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(locationName, modifier = Modifier.weight(1f, fill = false),
-                                style = rowCaption, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (locationSuffix.isNotEmpty()) Text(locationSuffix, style = rowCaption,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(locationName, modifier = Modifier.weight(1f, fill = false),
+                            style = rowCaption, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (locationSuffix.isNotEmpty()) Text(locationSuffix, style = rowCaption,
+                            color = colors.onSurfaceVariant)
                     }
                 }
                 Column(Modifier.widthIn(min = if (narrow) 53.dp else 60.dp, max = if (narrow) 64.dp else 78.dp), horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(R.string.inventory_usage_remaining), style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End)
                     Text(item.quantity.toString(), style = MaterialTheme.typography.headlineSmall.copy(fontSize = if (narrow) 21.sp else 23.sp, lineHeight = 27.sp),
                         color = if (!compact && !item.isLowStock) colors.primary else colors.onSurface,
                         fontWeight = if (compact) FontWeight.Medium else FontWeight.SemiBold,
@@ -455,6 +458,11 @@ internal fun InventoryFlatListRowContent(
                         Text(if (item.quantity == 0) stringResource(R.string.inventory_zero_stock) else strings.common.statusLowStock,
                             color = warning.foreground, style = rowCaption.copy(lineHeight = 16.sp),
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+                    }
+                    if (item.issuedQuantity > 0) {
+                        Text(stringResource(R.string.inventory_usage_issued_value, item.issuedQuantity),
+                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End)
                     }
                 }
                 // Overflow owns its own touch target, never a second row under the quantity.

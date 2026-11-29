@@ -366,7 +366,7 @@ class InventoryInteractionUiTest {
             .performScrollTo().performTextReplacement("2")
         compose.onNodeWithText(save).performClick()
         compose.runOnIdle { assertEquals(null, submitted) }
-        compose.onNodeWithText(context.getString(R.string.prototype_movement_confirm)).performClick()
+        compose.onNodeWithText(context.getString(R.string.prototype_movement_confirm_action, outbound)).performClick()
         compose.runOnIdle {
             assertEquals("B", submitted?.locationId)
             assertEquals(2, submitted?.quantity)
@@ -379,6 +379,45 @@ class InventoryInteractionUiTest {
         compose.onNodeWithText(context.getString(R.string.movement_source_stock_insufficient, 0, 2))
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(save).assertIsNotEnabled()
+    }
+
+    @Test
+    fun manualTransferReviewsBothLocationBalancesBeforeSaving() {
+        val part = ComponentRecord(item.id, item.sku, item.name, item.category, item.packageName,
+            "B", "", 23, 0, item.updatedAt, false)
+        setInventoryContent {
+            MaterialTheme {
+                MovementEditorSurface(
+                    components = listOf(part),
+                    selectedComponentId = part.id,
+                    layoutMode = compactMode,
+                    initialMovementType = "transfer",
+                    storageLocations = listOf(StorageLocationRecord("A", "Shelf A", ""),
+                        StorageLocationRecord("B", "Shelf B", "")),
+                    allocations = listOf(ComponentAllocationRecord(part.id, "A", "Shelf A", 4),
+                        ComponentAllocationRecord(part.id, "B", "Shelf B", 19)),
+                    onDismiss = {},
+                    onSave = { _, _ -> error("Review must not save a movement") },
+                )
+            }
+        }
+        val fields = compose.onNodeWithTag("component_editor_fields")
+        val choose = context.getString(R.string.importer_select_location)
+        fields.performScrollToNode(hasText(choose))
+        compose.onNodeWithText(choose).performClick()
+        compose.onNodeWithText("Shelf A").performClick()
+        compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.field_quantity)))
+            .performScrollTo().performTextReplacement("2")
+        compose.onNodeWithText(context.getString(R.string.prototype_movement_review)).performClick()
+        listOf("Shelf B\n19 → 17", "Shelf A\n4 → 6", "23 → 23").forEach { line ->
+            fields.performScrollToNode(hasText(line))
+            compose.onNodeWithText(line).assertIsDisplayed()
+        }
+        val confirm = context.getString(R.string.prototype_movement_confirm_action,
+            context.getString(R.string.movement_type_transfer))
+        compose.onNodeWithText(confirm).assertIsEnabled()
+        compose.onNodeWithText(context.getString(R.string.prototype_movement_modify)).performClick()
+        compose.onNodeWithText("Shelf A").assertExists()
     }
 
     @Test

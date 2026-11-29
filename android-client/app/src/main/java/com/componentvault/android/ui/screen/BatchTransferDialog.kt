@@ -189,6 +189,8 @@ internal fun BatchTransferDialog(
                             Column {
                                 Text(item.name, Modifier.padding(top = 12.dp, bottom = 8.dp),
                                     style = MaterialTheme.typography.titleSmall)
+                                Text(item.sku, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 MovementReviewRow(stringResource(R.string.batch_transfer_quantity), count.toString())
                                 MovementReviewRow(stringResource(R.string.batch_transfer_source),
                                     "$from · ${stockChangeText(sourceQuantity, -count.toLong())}")

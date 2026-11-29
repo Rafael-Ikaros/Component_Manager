@@ -425,10 +425,6 @@ internal fun ComponentVaultApp(
                         viewModel.saveStorageLocation(id, name, com.componentvault.android.model.StorageLocationSaveIntent.Create, complete)
                     },
                     onDismiss = ::closeImportSurface,
-                    onManualEntry = {
-                        closeImportSurface()
-                        openComponentEditor(null)
-                    },
                     onLocationCodeScan = ::applyScannedLocation,
                     onSaveImportedComponent = { draft, sourceCandidate, onComplete ->
                         submitImportedDraft(
@@ -540,31 +536,6 @@ internal fun ComponentVaultApp(
                     if (locationLabelTargetId != null && !locationLabelPickerVisible) storageLocationsVisible = true
                     locationLabelTargetId = null
                     if (labelPrintFromToolPicker) labelToolPickerVisible = true
-                },
-            )
-
-            showAddEntrySheet -> AddComponentEntrySheet(
-                onDismiss = { showAddEntrySheet = false },
-                onImportComponent = {
-                    showAddEntrySheet = false
-                    importSurfaceVisible = true
-                },
-                onImportBom = {
-                    showAddEntrySheet = false
-                    bomImportInitialMode = BomImportMode.Bom
-                    bomImportVisible = true
-                },
-                onBatchJlc = {
-                    showAddEntrySheet = false
-                    batchJlcVisible = true
-                },
-                onRestoreBackup = {
-                    showAddEntrySheet = false
-                    inventoryBackupVisible = true
-                },
-                onManual = {
-                    showAddEntrySheet = false
-                    openComponentEditor(null)
                 },
             )
 
@@ -796,10 +767,6 @@ internal fun ComponentVaultApp(
                         viewModel.saveStorageLocation(id, name, com.componentvault.android.model.StorageLocationSaveIntent.Create, complete)
                     },
                     onDismiss = ::closeImportSurface,
-                    onManualEntry = {
-                        closeImportSurface()
-                        openComponentEditor(null)
-                    },
                     onLocationCodeScan = ::applyScannedLocation,
                     onSaveImportedComponent = { draft, sourceCandidate, onComplete ->
                         submitImportedDraft(
@@ -819,6 +786,33 @@ internal fun ComponentVaultApp(
                 )
             }
 
+        }
+
+        if (showAddEntrySheet) {
+            AddComponentEntrySheet(
+                onDismiss = { showAddEntrySheet = false },
+                onImportComponent = {
+                    showAddEntrySheet = false
+                    importSurfaceVisible = true
+                },
+                onImportBom = {
+                    showAddEntrySheet = false
+                    bomImportInitialMode = BomImportMode.Bom
+                    bomImportVisible = true
+                },
+                onBatchJlc = {
+                    showAddEntrySheet = false
+                    batchJlcVisible = true
+                },
+                onRestoreBackup = {
+                    showAddEntrySheet = false
+                    inventoryBackupVisible = true
+                },
+                onManual = {
+                    showAddEntrySheet = false
+                    openComponentEditor(null)
+                },
+            )
         }
 
         val pendingDeleteId = deleteTargetId
@@ -877,32 +871,4 @@ internal fun ComponentEditorRoute(
             onSaveAndGenerateLabel = onSaveAndGenerateLabel,
         )
     }
-}
-
-@Composable
-internal fun AddComponentEntrySheet(
-    onDismiss: () -> Unit,
-    onImportComponent: () -> Unit,
-    onImportBom: () -> Unit,
-    onBatchJlc: () -> Unit,
-    onRestoreBackup: (() -> Unit)? = null,
-    onManual: (() -> Unit)? = null,
-) {
-    val actions = listOfNotNull(
-        VaultMenuAction(R.string.import_menu_single, R.string.import_menu_single_hint, R.drawable.v2_scan_text, onImportComponent),
-        VaultMenuAction(R.string.import_menu_batch, R.string.import_menu_batch_hint, R.drawable.v2_boxes, onBatchJlc),
-        VaultMenuAction(R.string.import_menu_bom, R.string.import_menu_bom_hint, R.drawable.v2_file_spreadsheet, onImportBom),
-        onRestoreBackup?.let {
-            VaultMenuAction(R.string.v2_restore_stock, R.string.v2_restore_stock_summary, R.drawable.v2_folder_open, it)
-        },
-        onManual?.let {
-            VaultMenuAction(R.string.v2_manual_entry, R.string.v2_manual_entry_summary, R.drawable.v2_pencil, it)
-        },
-    )
-    VaultMenuPage(
-        title = stringResource(R.string.shell_add_import),
-        subtitle = stringResource(R.string.v2_add_caption),
-        actions = actions,
-        onBack = onDismiss,
-    )
 }
