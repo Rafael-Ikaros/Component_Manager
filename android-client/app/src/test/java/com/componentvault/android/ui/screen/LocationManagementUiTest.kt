@@ -161,7 +161,16 @@ class LocationManagementUiTest {
         }
         compose.onNodeWithTag("locations_list")
             .performScrollToNode(hasTestTag("locations_edit_BIN-100"))
+        compose.onNodeWithTag("locations_add").assertIsDisplayed()
         compose.onNodeWithTag("locations_edit_BIN-100").assertIsDisplayed().performClick()
         compose.onNodeWithTag("locations_code").assert(hasText("BIN-100") and !hasSetTextAction())
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("locations_edit_BIN-100").assertIsDisplayed()
+
+        compose.onNodeWithTag("locations_search").performTextReplacement("Shelf 87")
+        compose.onNodeWithTag("locations_edit_BIN-87").assertIsDisplayed()
+        compose.onNodeWithTag("locations_edit_BIN-100").assertDoesNotExist()
+        compose.onNodeWithTag("locations_search").performTextReplacement("bin-100")
+        compose.onNodeWithTag("locations_edit_BIN-100").assertIsDisplayed()
     }
 }

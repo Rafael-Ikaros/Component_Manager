@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="v2_locations_count">%1$d 个库位</string>
+    <string name="v2_locations_search">搜索库位名称或编码</string>
+    <string name="v2_locations_clear_search">清除库位搜索</string>
+    <string name="v2_locations_no_matches">没有匹配的库位</string>
     <string name="v2_backup_export">导出 Excel 备份</string>
-    <string name="v2_backup_export_hint">元件、库位与分配</string>
+    <string name="v2_backup_export_hint">元件、库位、分配、流水和已保存的图片</string>
     <string name="v2_backup_restore">选择工作簿恢复</string>
     <string name="v2_backup_restore_hint">先预览再确认合并</string>
     <string name="v2_backup_labels">导出标签工作簿</string>
@@ -33,12 +36,22 @@
     <string name="v2_settings_language_en_hint">使用英文界面</string>
     <string name="v2_settings_language_note">保存设置后应用所选语言。</string>
     <string name="v2_photo_sync_title">照片同步</string>
+    <string name="v2_sync_status">同步状态</string>
+    <string name="v2_sync_saved_connection">已保存的连接</string>
+    <string name="v2_sync_details">同步详情</string>
+    <string name="v2_sync_testing">正在测试当前连接…</string>
+    <string name="v2_sync_test_busy">另一项操作正在进行。完成后可重新测试。</string>
     <string name="v2_photo_cache_loading">正在读取照片状态…</string>
     <string name="v2_photo_cache_clear_failed">缓存清理失败。</string>
     <string name="v2_photo_cache_hint">仅清理从服务器下载的副本，保留本机原始照片；下次同步可重新下载。</string>
     <string name="v2_photo_cache_clear">清理下载的照片缓存</string>
     <string name="v2_photo_cache_clearing">正在清理照片缓存…</string>
     <string name="v2_backup_review_title">恢复预览</string>
-    <string name="v2_backup_review_source">工作簿来源</string>
+    <string name="v2_backup_review_source">选中的工作簿</string>
+    <string name="v2_backup_filename_unavailable">无法读取文件名</string>
+    <string name="v2_backup_new_parts">新增元件</string>
+    <string name="v2_backup_new_locations">新增库位</string>
+    <string name="v2_backup_skipped_parts">跳过元件</string>
+    <string name="v2_backup_label_location_code">%1$s (%2$s)</string>
     <string name="v2_backup_review_warning">核对提示</string>
 </resources>

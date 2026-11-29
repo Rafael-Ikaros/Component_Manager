@@ -21,6 +21,7 @@ import com.componentvault.android.data.UpdatePreferences
 import com.componentvault.android.model.AppLanguage
 import com.componentvault.android.model.AppPreferences
 import com.componentvault.android.model.ImportLearningSummary
+import com.componentvault.android.model.OperationResult
 import com.componentvault.android.model.SyncConfiguration
 import com.componentvault.android.ui.screen.preview.CompactPreviewLayout
 import com.componentvault.android.ui.screen.preview.ExpandedPreviewLayout
@@ -59,7 +60,7 @@ class SettingsDraftUiTest {
                             isBusy = false, statusMessage = "", layoutMode = CompactPreviewLayout,
                             selectedSection = null, onSelectSection = {},
                             onSaveSyncSettings = { _, _, _, _ -> }, onSaveAppPreferences = {},
-                            onTestConnection = { _, _, _ -> }, onSyncNow = {},
+                            onTestConnection = { _, _, _, _ -> }, onSyncNow = {},
                             onClearImportLearningMappings = {},
                             localComponentCount = count.value,
                         )
@@ -116,7 +117,7 @@ class SettingsDraftUiTest {
                         isBusy = false, statusMessage = "", layoutMode = CompactPreviewLayout,
                         selectedSection = section.value, onSelectSection = { section.value = it },
                         onSaveSyncSettings = { _, _, _, _ -> }, onSaveAppPreferences = {},
-                        onTestConnection = { _, _, _ -> }, onSyncNow = {},
+                        onTestConnection = { _, _, _, _ -> }, onSyncNow = {},
                         onClearImportLearningMappings = {},
                     )
                 }
@@ -170,15 +171,15 @@ class SettingsDraftUiTest {
                             isBusy = false, statusMessage = "", layoutMode = ExpandedPreviewLayout,
                             selectedSection = SettingsSection.Sync, onSelectSection = {},
                             onSaveSyncSettings = { url, _, _, _ -> savedUrl = url }, onSaveAppPreferences = {},
-                            onTestConnection = { _, _, _ -> }, onSyncNow = {},
+                            onTestConnection = { _, _, _, _ -> }, onSyncNow = {},
                             onClearImportLearningMappings = {},
                         )
                     }
                 }
             }
         }
-        compose.onNodeWithTag("primary-server-url")
-            .performTextReplacement("https://draft.example")
+        compose.onNodeWithTag("settings_detail_list").performScrollToNode(hasTestTag("primary-server-url"))
+        compose.onNodeWithTag("primary-server-url").performTextReplacement("https://draft.example")
         val saveLabel = context.getString(R.string.action_save_settings)
         compose.onNodeWithTag("settings_detail_list").performScrollToNode(hasText(saveLabel))
         compose.onNodeWithText(saveLabel).assertIsDisplayed().performClick()
@@ -194,6 +195,7 @@ class SettingsDraftUiTest {
         var saves = 0
         var tested: Pair<String, String>? = null
         var testedExternal = ""
+        var completeTest: ((OperationResult) -> Unit)? = null
         compose.setContent {
             MaterialTheme {
                 ProvideComponentVaultStrings(runtimeComponentVaultStrings()) {
@@ -204,13 +206,21 @@ class SettingsDraftUiTest {
                         isBusy = false, statusMessage = "", layoutMode = CompactPreviewLayout,
                         selectedSection = SettingsSection.Sync, onSelectSection = {},
                         onSaveSyncSettings = { _, _, _, _ -> saves++ }, onSaveAppPreferences = { saves++ },
-                        onTestConnection = { url, token, external -> tested = url to token; testedExternal = external }, onSyncNow = {},
+                        onTestConnection = { url, token, external, complete ->
+                            tested = url to token
+                            testedExternal = external
+                            completeTest = complete
+                        },
+                        onSyncNow = {},
                         onClearImportLearningMappings = {},
                     )
                 }
             }
         }
+        val details = compose.onNodeWithTag("settings_detail_list")
+        details.performScrollToNode(hasTestTag("primary-server-url"))
         compose.onNodeWithTag("primary-server-url").performTextReplacement("https://draft.example")
+        details.performScrollToNode(hasTestTag("external-server-url"))
         compose.onNodeWithTag("external-server-url").performTextReplacement("https://external.example")
         val testLabel = context.getString(R.string.action_test_connection)
         compose.onNodeWithTag("settings_detail_list").performScrollToNode(hasText(testLabel))
@@ -220,6 +230,25 @@ class SettingsDraftUiTest {
             assertEquals("https://external.example", testedExternal)
             assertEquals(0, saves)
         }
+        val feedback = hasTestTag("settings_connection_feedback")
+        details.performScrollToNode(feedback)
+        compose.onNodeWithText(context.getString(R.string.v2_sync_testing)).assertIsDisplayed()
+        compose.runOnIdle { completeTest!!.invoke(OperationResult(false, "Test endpoint unavailable")) }
+        details.performScrollToNode(feedback)
+        compose.onNodeWithText("Test endpoint unavailable").assertIsDisplayed()
+
+        details.performScrollToNode(hasText(testLabel))
+        compose.onNodeWithText(testLabel).performClick()
+        details.performScrollToNode(feedback)
+        compose.onNodeWithText(context.getString(R.string.v2_sync_testing)).assertIsDisplayed()
+        compose.runOnIdle { completeTest!!.invoke(OperationResult(false, "Test endpoint unavailable")) }
+        details.performScrollToNode(feedback)
+        compose.onNodeWithText("Test endpoint unavailable").assertIsDisplayed()
+
+        details.performScrollToNode(hasTestTag("primary-server-url"))
+        compose.onNodeWithTag("primary-server-url").performTextReplacement("https://updated.example")
+        details.performScrollToNode(hasText(testLabel))
+        compose.onNodeWithTag("settings_connection_feedback").assertDoesNotExist()
         val syncLabel = context.getString(R.string.action_sync_now)
         compose.onNodeWithTag("settings_detail_list").performScrollToNode(hasText(syncLabel))
         compose.onNodeWithText(syncLabel).assertIsNotEnabled()

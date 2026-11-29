@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
 import com.componentvault.android.data.LabelWorkbookColumn
 import com.componentvault.android.data.LabelWorkbookExporter
+import com.componentvault.android.data.WorkbookSource
 import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.ComponentAllocationRecord
 import kotlinx.coroutines.Dispatchers
@@ -148,13 +149,23 @@ internal fun InventoryBackupScreen(
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    SettingsStatusRow(
-                        stringResource(R.string.v2_backup_review_source),
-                        stringResource(if (preview.workbook.source.name == "ComponentVault")
-                            R.string.backup_own_source else R.string.backup_lcsc_source),
-                    )
-                    SettingsFormNote(stringResource(R.string.backup_counts,
-                        preview.newComponentCount, preview.newLocationCount, preview.skippedComponentCount))
+                    SettingsFormSection(title = stringResource(R.string.v2_backup_review_source)) {
+                        Text(state.displayName ?: stringResource(R.string.v2_backup_filename_unavailable),
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(when (preview.workbook.source) {
+                                WorkbookSource.ComponentVault -> R.string.backup_own_source
+                                WorkbookSource.LcscAndroidErp -> R.string.backup_lcsc_source
+                            }),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RestoreCount(preview.newComponentCount, R.string.v2_backup_new_parts, Modifier.weight(1f))
+                        RestoreCount(preview.newLocationCount, R.string.v2_backup_new_locations, Modifier.weight(1f))
+                        RestoreCount(preview.skippedComponentCount, R.string.v2_backup_skipped_parts, Modifier.weight(1f))
+                    }
                     if (preview.warnings.isNotEmpty()) {
                         SettingsFormSection(title = stringResource(R.string.v2_backup_review_warning)) {
                             preview.warnings.forEach { warning -> Text(warning, color = MaterialTheme.colorScheme.tertiary) }
@@ -226,6 +237,17 @@ internal fun InventoryBackupScreen(
 }
 
 @Composable
+private fun RestoreCount(count: Int, label: Int, modifier: Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(count.toString(), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(label), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 private fun LabelWorkbookFilterPage(
     selectedLocationsOnly: Boolean,
     onScopeChange: (Boolean) -> Unit,
@@ -238,6 +260,7 @@ private fun LabelWorkbookFilterPage(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val nameCounts = remember(locationOptions) { locationOptions.groupingBy { it.second }.eachCount() }
     SettingsRouteScaffold(
         title = stringResource(R.string.label_workbook_export_title),
         caption = stringResource(R.string.v2_backup_labels_hint),
@@ -273,8 +296,12 @@ private fun LabelWorkbookFilterPage(
                 if (selectedLocationsOnly) {
                     items(locationOptions) { (id, name) ->
                         ExportCheckboxRow(
-                            label = if (id == null) stringResource(R.string.label_workbook_export_unknown_location)
-                                else name.ifBlank { id },
+                            label = when {
+                                id == null -> stringResource(R.string.label_workbook_export_unknown_location)
+                                name.isBlank() -> id
+                                nameCounts.getValue(name) > 1 -> stringResource(R.string.v2_backup_label_location_code, name, id)
+                                else -> name
+                            },
                             checked = id in selectedLocationIds,
                             onChange = { onLocationChange(id, it) },
                         )

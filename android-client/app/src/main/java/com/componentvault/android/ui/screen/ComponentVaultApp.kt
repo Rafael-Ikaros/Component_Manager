@@ -454,20 +454,25 @@ internal fun ComponentVaultApp(
             }
 
             storageLocationsVisible -> {
-                StorageLocationsScreen(
-                    locations = uiState.inventory.storageLocations,
-                    onDismiss = { storageLocationsVisible = false },
-                    onSave = viewModel::saveStorageLocation,
-                    onDelete = viewModel::deleteStorageLocation,
-                    onPrintLabel = { location ->
-                        locationLabelTargetId = location.id
-                        storageLocationsVisible = false
-                        labelPrintSeed = null
-                        labelToolTemplate = LabelToolTemplate.Qr
-                        labelPrintFromToolPicker = false
-                        labelPrintVisible = true
-                    },
-                )
+                shellStateHolder.SaveableStateProvider("storage-locations") {
+                    StorageLocationsScreen(
+                        locations = uiState.inventory.storageLocations,
+                        onDismiss = {
+                            storageLocationsVisible = false
+                            shellStateHolder.removeState("storage-locations")
+                        },
+                        onSave = viewModel::saveStorageLocation,
+                        onDelete = viewModel::deleteStorageLocation,
+                        onPrintLabel = { location ->
+                            locationLabelTargetId = location.id
+                            storageLocationsVisible = false
+                            labelPrintSeed = null
+                            labelToolTemplate = LabelToolTemplate.Qr
+                            labelPrintFromToolPicker = false
+                            labelPrintVisible = true
+                        },
+                    )
+                }
             }
 
             inventoryBackupVisible -> InventoryBackupScreen(

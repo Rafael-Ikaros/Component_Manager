@@ -46,7 +46,7 @@ private fun AboutCompactPreview() {
             onSelectSection = {},
             onSaveSyncSettings = { _, _, _, _ -> },
             onSaveAppPreferences = {},
-            onTestConnection = { _, _, _ -> },
+            onTestConnection = { _, _, _, _ -> },
             onSyncNow = {},
             onClearImportLearningMappings = {},
         )
@@ -70,7 +70,7 @@ private fun AboutWidePreview() {
             onSelectSection = {},
             onSaveSyncSettings = { _, _, _, _ -> },
             onSaveAppPreferences = {},
-            onTestConnection = { _, _, _ -> },
+            onTestConnection = { _, _, _, _ -> },
             onSyncNow = {},
             onClearImportLearningMappings = {},
         )

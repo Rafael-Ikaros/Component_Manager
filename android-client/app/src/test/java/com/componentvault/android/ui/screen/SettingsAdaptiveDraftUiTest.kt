@@ -81,7 +81,7 @@ class SettingsAdaptiveDraftUiTest {
                                 onSelectSection = { selected = it },
                                 onSaveSyncSettings = { url, _, _, _ -> saveCount++; savedUrl = url },
                                 onSaveAppPreferences = { savedPreferences = it },
-                                onTestConnection = { _, _, _ -> },
+                                onTestConnection = { _, _, _, _ -> },
                                 onSyncNow = {},
                                 onClearImportLearningMappings = {},
                                 onOpenLabelTools = { labelToolOpens++ },
@@ -91,10 +91,10 @@ class SettingsAdaptiveDraftUiTest {
                 }
             }
         }
-        compose.onNodeWithTag("primary-server-url")
-            .performTextReplacement("https://draft.example")
         val groups = compose.onNodeWithTag("settings_group_list")
         val details = compose.onNodeWithTag("settings_detail_list")
+        details.performScrollToNode(hasTestTag("primary-server-url"))
+        compose.onNodeWithTag("primary-server-url").performTextReplacement("https://draft.example")
         fun select(section: SettingsSection) {
             val tag = "settings_group_${section.name}"
             groups.performScrollToNode(hasTestTag(tag))

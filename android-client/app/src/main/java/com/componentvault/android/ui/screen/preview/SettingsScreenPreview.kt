@@ -22,7 +22,7 @@ private fun SettingsPhonePreview() {
             onSelectSection = {},
             onSaveSyncSettings = { _, _, _, _ -> },
             onSaveAppPreferences = {},
-            onTestConnection = { _, _, _ -> },
+            onTestConnection = { _, _, _, _ -> },
             onSyncNow = {},
             onClearImportLearningMappings = {},
         )
@@ -47,7 +47,7 @@ private fun SettingsBusyPreview() {
             onSelectSection = {},
             onSaveSyncSettings = { _, _, _, _ -> },
             onSaveAppPreferences = {},
-            onTestConnection = { _, _, _ -> },
+            onTestConnection = { _, _, _, _ -> },
             onSyncNow = {},
             onClearImportLearningMappings = {},
         )

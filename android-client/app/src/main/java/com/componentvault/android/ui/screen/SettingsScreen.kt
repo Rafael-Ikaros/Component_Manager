@@ -40,6 +40,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,6 +70,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -76,6 +80,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.AppLocaleManager
@@ -89,6 +94,7 @@ import com.componentvault.android.model.AppLanguage
 import com.componentvault.android.model.AppPreferences
 import com.componentvault.android.model.ImportLearningSummary
 import com.componentvault.android.model.OcrEngineMode
+import com.componentvault.android.model.OperationResult
 import com.componentvault.android.model.SyncConfiguration
 import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.data.AppearanceMode
@@ -115,7 +121,7 @@ internal fun SettingsRouteScreen(
     onDismiss: () -> Unit,
     onSaveSyncSettings: (String, String, Boolean, String) -> Unit,
     onSaveAppPreferences: (AppPreferences) -> Unit,
-    onTestConnection: (String, String, String) -> Unit,
+    onTestConnection: (String, String, String, (OperationResult) -> Unit) -> Unit,
     onSyncNow: () -> Unit,
     onClearImportLearningMappings: () -> Unit,
     storageLocations: List<StorageLocationRecord> = emptyList(),
@@ -183,7 +189,7 @@ internal fun SettingsScreen(
     onSelectSection: (SettingsSection?) -> Unit,
     onSaveSyncSettings: (String, String, Boolean, String) -> Unit,
     onSaveAppPreferences: (AppPreferences) -> Unit,
-    onTestConnection: (String, String, String) -> Unit,
+    onTestConnection: (String, String, String, (OperationResult) -> Unit) -> Unit,
     onSyncNow: () -> Unit,
     onClearImportLearningMappings: () -> Unit,
     storageLocations: List<StorageLocationRecord> = emptyList(),
@@ -222,7 +228,7 @@ internal fun SettingsContent(
     onSelectSection: (SettingsSection?) -> Unit,
     onSaveSyncSettings: (String, String, Boolean, String) -> Unit,
     onSaveAppPreferences: (AppPreferences) -> Unit,
-    onTestConnection: (String, String, String) -> Unit,
+    onTestConnection: (String, String, String, (OperationResult) -> Unit) -> Unit,
     onSyncNow: () -> Unit,
     onClearImportLearningMappings: () -> Unit,
     onManageLocations: (() -> Unit)? = null,
@@ -282,6 +288,9 @@ internal fun SettingsContent(
         mutableStateOf(appPreferences.appLanguage)
     }
     var showToken by rememberSaveable { mutableStateOf(false) }
+    val connectionFeedback = remember(serverUrl, externalServerUrl, apiToken) {
+        mutableStateOf<ConnectionTestFeedback?>(null)
+    }
     var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var showClearLearningConfirmation by rememberSaveable { mutableStateOf(false) }
 
@@ -354,6 +363,17 @@ internal fun SettingsContent(
                             }
                         }
                     }
+                    if (section == SettingsSection.Sync) {
+                        item(key = "sync-status") {
+                            SettingsSyncStatusPane(
+                                configuration = syncConfiguration,
+                                isBusy = isBusy,
+                                hasUnsavedConnection = hasUnsavedConnection,
+                                onSyncNow = onSyncNow,
+                                onReviewConflict = onReviewSyncConflict,
+                            )
+                        }
+                    }
                     settingsSectionDetailItems(
                         onSelectSection = onSelectSection,
                         section = section,
@@ -399,32 +419,21 @@ internal fun SettingsContent(
                         showToken = showToken,
                         onToggleToken = { showToken = !showToken },
                         isBusy = isBusy,
-                        syncRunning = syncConfiguration.syncState == "Running",
-                        syncSummary = syncConfiguration.syncSummary,
                         errorMessage = errorMessage,
                         hasUnsavedConnection = hasUnsavedConnection,
+                        connectionFeedback = connectionFeedback.value,
                         onSave = { saveDraft(true) },
                         onTestConnection = {
-                            onTestConnection(serverUrl, apiToken, externalServerUrl)
-                        },
-                        onSyncNow = {
-                            onSyncNow()
+                            connectionFeedback.value = ConnectionTestFeedback.Testing
+                            onTestConnection(serverUrl, apiToken, externalServerUrl) { result ->
+                                connectionFeedback.value = ConnectionTestFeedback.Finished(result)
+                            }
                         },
                         onClearImportLearningMappings = { showClearLearningConfirmation = true },
                     )
                     if (section == SettingsSection.Sync) {
-                        if (syncConfiguration.hasInventoryConflict && onReviewSyncConflict != null) {
-                            item {
-                                Button(
-                                    onClick = onReviewSyncConflict,
-                                    enabled = !isBusy,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(stringResource(R.string.sync_conflict_review_title))
-                                }
-                            }
-                        }
-                        item { SettingsSyncStatusPane(syncConfiguration) }
+                        item(key = "photo-status") { PhotoSyncSettings(syncConfiguration) }
+                        item(key = "sync-details") { SettingsSyncDetails(syncConfiguration) }
                     }
                 }
             }
@@ -731,18 +740,95 @@ internal fun SettingsSectionCard(
 }
 
 @Composable
-private fun SettingsSyncStatusPane(syncConfiguration: SyncConfiguration) {
+private fun SettingsSyncStatusPane(
+    configuration: SyncConfiguration,
+    isBusy: Boolean,
+    hasUnsavedConnection: Boolean,
+    onSyncNow: () -> Unit,
+    onReviewConflict: (() -> Unit)?,
+) {
+    val strings = vaultStrings()
+    val running = configuration.syncState == "Running"
+    val configured = configuration.serverBaseUrl.isNotBlank() && configuration.apiToken.isNotBlank()
+    Surface(shape = RoundedCornerShape(19.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.v2_sync_status), style = MaterialTheme.typography.titleSmall)
+            Text(
+                configuration.syncSummary.ifBlank {
+                    stringResource(if (configured) R.string.sync_run_pending else R.string.sync_run_not_configured)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (configured) {
+                SettingsStatusRow(stringResource(R.string.v2_sync_saved_connection), configuration.serverBaseUrl)
+                if (configuration.lastSyncMessage.isNotBlank()) {
+                    Text(strings.settings.lastResult, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(configuration.lastSyncMessage, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (configuration.hasInventoryConflict && onReviewConflict != null) {
+                Button(onClick = onReviewConflict, enabled = !isBusy, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.sync_conflict_review_title))
+                }
+            }
+            SettingsSecondaryButton(
+                label = if (running) stringResource(R.string.sync_action_cancel) else strings.common.actionSyncNow,
+                onClick = onSyncNow,
+                enabled = running || (configured && !isBusy && !hasUnsavedConnection),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSyncDetails(syncConfiguration: SyncConfiguration) {
     val strings = vaultStrings()
     val never = stringResource(R.string.sync_never)
-    Column {
+    SettingsFormSection(title = stringResource(R.string.v2_sync_details)) {
         SettingsStatusRow(stringResource(R.string.sync_inventory_success_label), syncConfiguration.lastSyncedAt.ifBlank { never })
-        SettingsStatusRow(strings.settings.deviceId, syncConfiguration.deviceId)
         SettingsStatusRow(stringResource(R.string.sync_bom_success_label), syncConfiguration.bomLastSyncedAt.ifBlank { never })
-        SettingsStatusRow(strings.settings.endpoint, syncConfiguration.serverBaseUrl.ifBlank { strings.common.labelNotConfigured })
-        if (syncConfiguration.lastSyncMessage.isNotBlank()) {
-            SettingsStatusRow(strings.settings.lastResult, syncConfiguration.lastSyncMessage)
+        SettingsStatusRow(strings.settings.deviceId, syncConfiguration.deviceId)
+    }
+}
+
+private sealed interface ConnectionTestFeedback {
+    data object Testing : ConnectionTestFeedback
+    data class Finished(val result: OperationResult) : ConnectionTestFeedback
+}
+
+@Composable
+private fun ConnectionTestStatus(feedback: ConnectionTestFeedback) {
+    val colors = MaterialTheme.colorScheme
+    val result = (feedback as? ConnectionTestFeedback.Finished)?.result
+    val failed = result?.isSuccess == false
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("settings_connection_feedback")
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(13.dp),
+        color = if (failed) colors.errorContainer else colors.surfaceVariant,
+        contentColor = if (failed) colors.onErrorContainer else colors.onSurfaceVariant,
+    ) {
+        if (result == null) {
+            Row(
+                Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.v2_sync_testing), style = MaterialTheme.typography.bodyMedium)
+            }
+        } else {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val failureTitle = stringResource(R.string.sync_connection_failed)
+                if (failed) Text(failureTitle, style = MaterialTheme.typography.titleSmall)
+                if (!failed || result.message != failureTitle) {
+                    Text(result.message, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
-        PhotoSyncSettings(syncConfiguration)
     }
 }
 
@@ -1059,20 +1145,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
     showToken: Boolean,
     onToggleToken: () -> Unit,
     isBusy: Boolean,
-    syncRunning: Boolean,
-    syncSummary: String,
     errorMessage: String?,
     onSave: () -> Boolean,
     hasUnsavedConnection: Boolean,
+    connectionFeedback: ConnectionTestFeedback?,
     onTestConnection: () -> Unit,
-    onSyncNow: () -> Unit,
     onClearImportLearningMappings: () -> Unit,
 ) {
     when (section) {
         SettingsSection.Sync -> {
             item {
-                SettingsFormSection(title = strings.settings.connectionTitle.takeIf { showSectionHeading }) {
-                    SettingsFormNote(syncSummary.ifBlank { strings.settings.connectionSubtitle })
+                SettingsFormSection(title = strings.settings.connectionTitle) {
                     SettingsTextField(
                         value = serverUrl,
                         onValueChange = onServerUrlChange,
@@ -1080,6 +1163,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         label = { Text(strings.common.fieldServerUrl) },
                         placeholder = { Text(strings.settings.serverUrlPlaceholder) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
                     SettingsTextField(
                         value = externalServerUrl,
@@ -1088,6 +1172,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         label = { Text(stringResource(R.string.settings_external_server_url)) },
                         supportingText = { Text(stringResource(R.string.settings_external_server_help)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
                 }
             }
@@ -1105,6 +1190,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         label = { Text(strings.common.fieldApiToken) },
                         supportingText = { Text(stringResource(R.string.settings_api_token_help)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = if (showToken) {
                             VisualTransformation.None
                         } else {
@@ -1142,16 +1228,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                 }
             }
             item {
-                SettingsFormSection {
+                SettingsFormSection(title = stringResource(R.string.settings_sync_behavior_title)) {
                     SettingsToggleRow(
-                        compact = true,
                         title = strings.settings.syncOnLaunch,
                         subtitle = strings.settings.syncOnLaunchDescription,
                         checked = autoSyncEnabled,
                         onCheckedChange = onAutoSyncChange,
                     )
                     SettingsToggleRow(
-                        compact = true,
                         title = strings.settings.syncAfterWrites,
                         subtitle = strings.settings.syncAfterWritesDescription,
                         checked = syncAfterLocalChanges,
@@ -1184,19 +1268,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         )
                         Button(
                             onClick = { onSave() },
+                            enabled = !isBusy,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(15.dp),
                         ) {
                             Text(strings.common.actionSaveSettings)
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsSecondaryButton(
-                        label = if (syncRunning) stringResource(R.string.sync_action_cancel) else strings.common.actionSyncNow,
-                        onClick = onSyncNow,
-                        enabled = syncRunning || (!isBusy && !hasUnsavedConnection),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    connectionFeedback?.let { ConnectionTestStatus(it) }
                 }
             }
         }
@@ -1679,8 +1758,8 @@ private fun PhotoSyncSettings(configuration: SyncConfiguration) {
         summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { photos.summary(configured) }
         running = com.componentvault.android.data.InventoryPhotoSync.running.get()
     }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsStatusRow(stringResource(R.string.v2_photo_sync_title), summary)
+    SettingsFormSection(title = stringResource(R.string.v2_photo_sync_title)) {
+        Text(summary, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium)
         SettingsFormNote(stringResource(R.string.v2_photo_cache_hint))
         SettingsSecondaryButton(
             label = stringResource(if (clearing) R.string.v2_photo_cache_clearing else R.string.v2_photo_cache_clear),

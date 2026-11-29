@@ -34,11 +34,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
 import com.componentvault.android.model.OperationResult
@@ -58,8 +62,13 @@ internal fun StorageLocationsScreen(
     var operationMessage by remember { mutableStateOf("") }
     var operationFailed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
 
     val listState = rememberLazyListState()
+    val matchingLocations = remember(locations, search) {
+        val query = search.trim()
+        locations.filter { it.name.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true) }
+    }
     val value = editor
     if (value != null) {
         LocationEditorPage(
@@ -87,91 +96,124 @@ internal fun StorageLocationsScreen(
             caption = stringResource(R.string.v2_locations_count, locations.size),
             onBack = onDismiss,
             navigationEnabled = !busy,
+            headerActions = {
+                Button(
+                    onClick = { operationMessage = ""; editor = LocationEditor() },
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("locations_add"),
+                    shape = RoundedCornerShape(15.dp),
+                ) { Text(stringResource(R.string.locations_add)) }
+            },
         ) { padding ->
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
-                    .padding(horizontal = 18.dp).testTag("locations_list"),
-                state = listState,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp),
+            Column(
+                Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
+                    .padding(horizontal = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (operationMessage.isNotBlank()) {
-                    item {
-                        Text(
-                            operationMessage,
-                            color = if (operationFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.testTag("locations_operation_message").padding(bottom = 12.dp),
-                        )
-                    }
-                }
-                if (locations.isEmpty()) {
-                    item {
-                        Column(Modifier.padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(stringResource(R.string.locations_empty_title), style = MaterialTheme.typography.titleMedium)
-                            Text(stringResource(R.string.locations_empty_description),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                itemsIndexed(locations, key = { _, location -> location.id }) { index, location ->
-                    val top = if (index == 0) 24.dp else 0.dp
-                    val bottom = if (index == locations.lastIndex) 24.dp else 0.dp
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom),
-                        color = MaterialTheme.colorScheme.surface,
-                    ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f)) {
-                                    SettingsSectionCard(
-                                        title = location.id,
-                                        supporting = location.name,
-                                        icon = R.drawable.v2_map_pin,
-                                        selected = false,
-                                        onClick = {
-                                            operationMessage = ""
-                                            editor = LocationEditor(location.id, location.name, isEditing = true)
-                                        },
-                                        enabled = !busy,
-                                        modifier = Modifier.testTag("locations_edit_${location.id}"),
-                                    )
-                                }
-                                var actionsExpanded by remember(location.id) { mutableStateOf(false) }
-                                Box(Modifier.padding(end = 6.dp)) {
-                                    IconButton(onClick = { actionsExpanded = true }, enabled = !busy) {
-                                        Icon(painterResource(R.drawable.v2_ellipsis_vertical),
-                                            stringResource(R.string.inventory_ui_more_actions), Modifier.size(18.dp))
-                                    }
-                                    DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.location_qr_print)) },
-                                            onClick = { actionsExpanded = false; onPrintLabel(location) },
-                                            modifier = Modifier.testTag("locations_print_${location.id}"),
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.action_delete)) },
-                                            onClick = { actionsExpanded = false; deleteTarget = location },
-                                            modifier = Modifier.testTag("locations_delete_${location.id}"),
-                                        )
-                                    }
-                                }
-                            }
-                            if (index != locations.lastIndex) {
-                                HorizontalDivider(Modifier.padding(start = 51.dp, end = 16.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant)
-                            }
-                        }
-                    }
-                }
-                item {
-                    Button(
-                        onClick = { operationMessage = ""; editor = LocationEditor() },
+                if (locations.isNotEmpty()) {
+                    SettingsTextField(
+                        value = search,
+                        onValueChange = {
+                            search = it
+                            listState.requestScrollToItem(0)
+                        },
+                        label = { Text(stringResource(R.string.v2_locations_search)) },
+                        singleLine = true,
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().padding(top = 21.dp).heightIn(min = 48.dp)
-                            .testTag("locations_add"),
-                        shape = RoundedCornerShape(15.dp),
-                    ) { Text(stringResource(R.string.locations_add)) }
+                        modifier = Modifier.testTag("locations_search"),
+                        trailingIcon = if (search.isNotEmpty()) {
+                            {
+                                IconButton(onClick = {
+                                    search = ""
+                                    listState.requestScrollToItem(0)
+                                }, enabled = !busy) {
+                                    Icon(painterResource(R.drawable.v2_x), stringResource(R.string.v2_locations_clear_search),
+                                        modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else null,
+                    )
+                }
+                if (operationMessage.isNotBlank()) {
+                    Text(
+                        operationMessage,
+                        color = if (operationFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("locations_operation_message")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("locations_list"),
+                    state = listState,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp),
+                ) {
+                    if (matchingLocations.isEmpty()) {
+                        item {
+                            Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    stringResource(if (locations.isEmpty()) R.string.locations_empty_title
+                                        else R.string.v2_locations_no_matches),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                if (locations.isEmpty()) {
+                                    Text(stringResource(R.string.locations_empty_description),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    itemsIndexed(matchingLocations, key = { _, location -> location.id }) { index, location ->
+                        val top = if (index == 0) 24.dp else 0.dp
+                        val bottom = if (index == matchingLocations.lastIndex) 24.dp else 0.dp
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom),
+                            color = MaterialTheme.colorScheme.surface,
+                        ) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.weight(1f)) {
+                                        SettingsSectionCard(
+                                            title = location.name,
+                                            supporting = location.id,
+                                            icon = R.drawable.v2_map_pin,
+                                            selected = false,
+                                            onClick = {
+                                                operationMessage = ""
+                                                editor = LocationEditor(location.id, location.name, isEditing = true)
+                                            },
+                                            enabled = !busy,
+                                            modifier = Modifier.testTag("locations_edit_${location.id}"),
+                                        )
+                                    }
+                                    var actionsExpanded by remember(location.id) { mutableStateOf(false) }
+                                    Box(Modifier.padding(end = 6.dp)) {
+                                        IconButton(onClick = { actionsExpanded = true }, enabled = !busy) {
+                                            Icon(painterResource(R.drawable.v2_ellipsis_vertical),
+                                                stringResource(R.string.inventory_ui_more_actions), Modifier.size(18.dp))
+                                        }
+                                        DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.location_qr_print)) },
+                                                onClick = { actionsExpanded = false; onPrintLabel(location) },
+                                                modifier = Modifier.testTag("locations_print_${location.id}"),
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.action_delete)) },
+                                                onClick = { actionsExpanded = false; deleteTarget = location },
+                                                modifier = Modifier.testTag("locations_delete_${location.id}"),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (index != matchingLocations.lastIndex) {
+                                    HorizontalDivider(Modifier.padding(start = 51.dp, end = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

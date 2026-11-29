@@ -47,12 +47,15 @@ import com.componentvault.android.model.SyncConfiguration
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import android.net.Uri
 
 internal data class InventoryBackupUiState(
-    val loading:Boolean=false,
-    val preview:InventoryRepository.WorkbookPreview?=null,
-    val message:String="",
+    val loading: Boolean = false,
+    val preview: InventoryRepository.WorkbookPreview? = null,
+    val message: String = "",
+    val displayName: String? = null,
 )
 
 internal data class InventoryConflictReviewUiState(
@@ -69,6 +72,7 @@ class InventoryViewModel(
 ) : AndroidViewModel(application) {
     private val repository = InventoryRepository(application)
     private val backupOperations = InventoryBackupOperations(application, repository)
+    private var backupPreviewJob: Job? = null
     private val bomImportOperations = BomImportOperations(repository)
     var startupFailure by mutableStateOf<String?>(null)
         private set
@@ -268,23 +272,28 @@ class InventoryViewModel(
     }
 
     fun previewInventoryBackup(uri: Uri) {
-        viewModelScope.launch {
-            backupUiState = InventoryBackupUiState(loading = true)
+        backupPreviewJob?.cancel()
+        backupUiState = InventoryBackupUiState(loading = true)
+        backupPreviewJob = viewModelScope.launch {
             try {
-                backupUiState = InventoryBackupUiState(preview = backupOperations.preview(uri))
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                backupUiState = InventoryBackupUiState()
+                val displayName = backupOperations.displayName(uri)
+                val preview = backupOperations.preview(uri)
+                ensureActive()
+                backupUiState = InventoryBackupUiState(preview = preview, displayName = displayName)
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                ensureActive()
                 backupUiState = InventoryBackupUiState(message = error.message ?: "备份预览失败。")
             }
         }
     }
 
     fun confirmInventoryRestore() {
+        if (backupUiState.loading) return
         val preview = backupUiState.preview ?: return
+        backupUiState = backupUiState.copy(loading = true)
         viewModelScope.launch {
-            backupUiState = backupUiState.copy(loading = true)
             try {
                 val result = backupOperations.restore(preview)
                 backupUiState = InventoryBackupUiState(message = result.message)
@@ -296,7 +305,11 @@ class InventoryViewModel(
         }
     }
 
-    fun clearInventoryBackupState() { backupUiState = InventoryBackupUiState() }
+    fun clearInventoryBackupState() {
+        backupPreviewJob?.cancel()
+        backupPreviewJob = null
+        backupUiState = InventoryBackupUiState()
+    }
 
     fun saveImportedComponent(
         draft: ComponentDraft,
@@ -758,16 +771,28 @@ class InventoryViewModel(
         )
     }
 
-    fun testConnection(serverBaseUrl: String, apiToken: String, externalServerBaseUrl: String) {
-        if (uiState.isBusy) return
+    fun testConnection(
+        serverBaseUrl: String,
+        apiToken: String,
+        externalServerBaseUrl: String,
+        onComplete: (OperationResult) -> Unit,
+    ) {
+        if (uiState.isBusy) {
+            onComplete(OperationResult(false, getApplication<Application>().getString(R.string.v2_sync_test_busy)))
+            return
+        }
         viewModelScope.launch {
             uiState = uiState.copy(isBusy = true)
-            val result = repository.testConnection(serverBaseUrl, apiToken, externalServerBaseUrl)
-            uiState = uiState.copy(
-                syncConfiguration = repository.loadSyncConfiguration(),
-                statusMessage = result.message,
-                isBusy = false,
-            )
+            val result = try {
+                repository.testConnection(serverBaseUrl, apiToken, externalServerBaseUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                OperationResult(false, error.message ?: getApplication<Application>().getString(R.string.sync_connection_failed))
+            } finally {
+                uiState = uiState.copy(isBusy = false)
+            }
+            onComplete(result)
         }
     }
 

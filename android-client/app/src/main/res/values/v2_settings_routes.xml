@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="v2_locations_count">%1$d storage locations</string>
+    <string name="v2_locations_search">Search by location name or code</string>
+    <string name="v2_locations_clear_search">Clear location search</string>
+    <string name="v2_locations_no_matches">No matching locations</string>
     <string name="v2_backup_export">Export Excel backup</string>
-    <string name="v2_backup_export_hint">Components, locations and allocations</string>
+    <string name="v2_backup_export_hint">Parts, locations, allocations, movements and saved photos</string>
     <string name="v2_backup_restore">Restore from workbook</string>
     <string name="v2_backup_restore_hint">Review before confirming the merge</string>
     <string name="v2_backup_labels">Export label workbook</string>
@@ -33,12 +36,22 @@
     <string name="v2_settings_language_en_hint">Use the English interface</string>
     <string name="v2_settings_language_note">Save to apply the selected language.</string>
     <string name="v2_photo_sync_title">Photo sync</string>
+    <string name="v2_sync_status">Sync status</string>
+    <string name="v2_sync_saved_connection">Saved connection</string>
+    <string name="v2_sync_details">Sync details</string>
+    <string name="v2_sync_testing">Testing the current connection…</string>
+    <string name="v2_sync_test_busy">Another operation is in progress. Try again when it finishes.</string>
     <string name="v2_photo_cache_loading">Reading photo sync status…</string>
     <string name="v2_photo_cache_clear_failed">Could not clear the photo cache.</string>
     <string name="v2_photo_cache_hint">Removes downloaded copies only. Local originals are kept, and synced copies can be downloaded again.</string>
     <string name="v2_photo_cache_clear">Clear downloaded photo cache</string>
     <string name="v2_photo_cache_clearing">Clearing photo cache…</string>
     <string name="v2_backup_review_title">Restore preview</string>
-    <string name="v2_backup_review_source">Workbook source</string>
+    <string name="v2_backup_review_source">Selected workbook</string>
+    <string name="v2_backup_filename_unavailable">Filename unavailable</string>
+    <string name="v2_backup_new_parts">New parts</string>
+    <string name="v2_backup_new_locations">New locations</string>
+    <string name="v2_backup_skipped_parts">Skipped parts</string>
+    <string name="v2_backup_label_location_code">%1$s (%2$s)</string>
     <string name="v2_backup_review_warning">Review warnings</string>
 </resources>
