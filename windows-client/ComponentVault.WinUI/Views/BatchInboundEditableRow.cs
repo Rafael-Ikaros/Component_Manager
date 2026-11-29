@@ -1,5 +1,4 @@
 using ComponentVault.WinUI.Services;
-using ComponentVault.WinUI.Models;
 using ComponentVault.WinUI.Services.BatchInbound;
 using ComponentVault.WinUI.Services.Catalog;
 using ComponentVault.WinUI.ViewModels;
@@ -26,7 +25,7 @@ public sealed class BatchInboundEditableRow : ObservableObject
     private bool _selected = true;
     private bool _pendingSelected;
     private double _reviewWidth = 540;
-    private double _pendingWidth = 810;
+    private double _pendingWidth = 680;
 
     public required string ReceiptId { get; init; }
     public required string Raw { get; init; }
@@ -80,8 +79,6 @@ public sealed class BatchInboundEditableRow : ObservableObject
     public string PackageName { get; set; } = "";
     public string Description { get; set; } = "";
     public string Reason { get; set; } = "";
-    public IReadOnlyList<StorageLocationRecord> LocationOptions { get; set; } = [];
-
     public string Summary => Raw.StartsWith("lcsc-order:", StringComparison.Ordinal)
         ? $"{Sku} · {Name} · 订单条目"
         : $"{Sku} · 包装 {ReceiptId[..8]}";
@@ -90,18 +87,6 @@ public sealed class BatchInboundEditableRow : ObservableObject
     public Visibility SpecificationsVisibility => string.IsNullOrWhiteSpace(Specifications)
         ? Visibility.Collapsed
         : Visibility.Visible;
-
-    public string ManualMetadata
-    {
-        get => $"{Name} | {Category} | {PackageName}";
-        set
-        {
-            var parts = value.Split('|');
-            Name = parts.ElementAtOrDefault(0)?.Trim() ?? "";
-            Category = parts.ElementAtOrDefault(1)?.Trim() ?? "";
-            PackageName = parts.ElementAtOrDefault(2)?.Trim() ?? "";
-        }
-    }
 
     public int? Quantity => double.IsFinite(QuantityInput)
         && QuantityInput == Math.Truncate(QuantityInput)

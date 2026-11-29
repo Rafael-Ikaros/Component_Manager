@@ -117,7 +117,7 @@
 							<RowDefinition Height="Auto" />
 							<RowDefinition Height="*" />
 						</Grid.RowDefinitions>
-						<TextBlock Text="解析、数量或查询失败的包装保留在本页。补齐 C 号、正整数数量、库位、名称、分类和封装后可标记为就绪。" TextWrapping="Wrap" />
+						<TextBlock Text="解析或数量异常的包装保留在本页。立创商品资料查询成功后，会根据商品分类和封装自动匹配仓库树中的二级库位；若尚未建立对应分类，请先在管理台仓库树中创建。" TextWrapping="Wrap" />
 						<ScrollViewer
 							Grid.Row="1"
 							HorizontalScrollBarVisibility="Auto"
@@ -168,40 +168,23 @@
 							VerticalScrollMode="Disabled">
 							<Grid
 								x:Name="PendingColumnsHeader"
-								Width="810"
-								MinWidth="810"
+								Width="680"
+								MinWidth="680"
 								Margin="12,0,20,4"
 								HorizontalAlignment="Left"
 								ColumnSpacing="6">
 								<Grid.ColumnDefinitions>
 									<ColumnDefinition Width="120" MinWidth="120" />
 									<ColumnDefinition Width="80" MinWidth="80" />
-									<ColumnDefinition Width="1.2*" MinWidth="180" />
-									<ColumnDefinition Width="2*" MinWidth="160" />
-									<ColumnDefinition Width="*" MinWidth="140" />
-									<ColumnDefinition Width="*" MinWidth="100" />
+									<ColumnDefinition Width="2*" MinWidth="180" />
+									<ColumnDefinition Width="1.4*" MinWidth="140" />
+									<ColumnDefinition Width="1.2*" MinWidth="120" />
 								</Grid.ColumnDefinitions>
 								<TextBlock FontWeight="SemiBold" Text="C 编号" />
-								<TextBlock
-									Grid.Column="1"
-									FontWeight="SemiBold"
-									Text="数量" />
-								<TextBlock
-									Grid.Column="2"
-									FontWeight="SemiBold"
-									Text="库位" />
-								<TextBlock
-									Grid.Column="3"
-									FontWeight="SemiBold"
-									Text="名称" />
-								<TextBlock
-									Grid.Column="4"
-									FontWeight="SemiBold"
-									Text="分类" />
-								<TextBlock
-									Grid.Column="5"
-									FontWeight="SemiBold"
-									Text="封装" />
+								<TextBlock Grid.Column="1" FontWeight="SemiBold" Text="数量" />
+								<TextBlock Grid.Column="2" FontWeight="SemiBold" Text="名称" />
+								<TextBlock Grid.Column="3" FontWeight="SemiBold" Text="元件分类" />
+								<TextBlock Grid.Column="4" FontWeight="SemiBold" Text="采购成本" />
 							</Grid>
 						</ScrollViewer>
 						<ListView
@@ -221,7 +204,7 @@
 								<DataTemplate x:DataType="local:BatchInboundEditableRow">
 									<Grid
 										Width="{x:Bind PendingWidth, Mode=OneWay}"
-										MinWidth="810"
+										MinWidth="680"
 										Margin="12,4,20,4"
 										HorizontalAlignment="Left"
 										RowSpacing="4">
@@ -274,30 +257,19 @@
 													<x:Double x:Key="TextControlThemeMinHeight">28</x:Double>
 												</NumberBox.Resources>
 											</NumberBox>
-											<ComboBox
-												x:Name="PendingLocation"
-												Grid.Column="2"
-												HorizontalAlignment="Stretch"
-												AutomationProperties.Name="库位"
-												DisplayMemberPath="Name"
-												ItemsSource="{x:Bind LocationOptions}"
-												LostFocus="OnDraftFieldLostFocus"
-												SelectedValue="{x:Bind LocationId, Mode=TwoWay}"
-												SelectedValuePath="Id"
-												Style="{StaticResource ReviewComboBoxStyle}" />
 											<TextBox
-												Grid.Column="3"
+												Grid.Column="2"
 												AutomationProperties.Name="名称"
 												LostFocus="OnDraftFieldLostFocus"
 												Style="{StaticResource ReviewTextBoxStyle}"
 												Text="{x:Bind Name, Mode=TwoWay}" />
 											<TextBox
-												Grid.Column="4"
-												AutomationProperties.Name="分类"
-												LostFocus="OnDraftFieldLostFocus"
+												Grid.Column="3"
+												AutomationProperties.Name="元件分类"
+												IsReadOnly="True"
 												Style="{StaticResource ReviewTextBoxStyle}"
-												Text="{x:Bind Category, Mode=TwoWay}" />
-											<StackPanel Grid.Column="5" Spacing="4"><TextBox AutomationProperties.Name="封装" LostFocus="OnDraftFieldLostFocus" Style="{StaticResource ReviewTextBoxStyle}" Text="{x:Bind PackageName, Mode=TwoWay}" /><TextBox Header="采购总额 ¥" PlaceholderText="留空未知；0赠品" LostFocus="OnDraftFieldLostFocus" Text="{x:Bind PurchaseAmount, Mode=TwoWay}" /><TextBlock Text="{x:Bind CostPreview, Mode=OneWay}" /></StackPanel>
+												Text="{x:Bind Category, Mode=OneWay}" />
+											<StackPanel Grid.Column="4" Spacing="4"><TextBox Header="采购总额 ¥" PlaceholderText="留空未知；0赠品" LostFocus="OnDraftFieldLostFocus" Text="{x:Bind PurchaseAmount, Mode=TwoWay}" /><TextBlock Text="{x:Bind CostPreview, Mode=OneWay}" /></StackPanel>
 										</Grid>
 									</Grid>
 								</DataTemplate>
@@ -316,7 +288,7 @@
 							<RowDefinition Height="Auto" />
 							<RowDefinition Height="*" />
 						</Grid.RowDefinitions>
-						<TextBlock Text="已识别或手动补齐资料的包装显示在本页。请核对数量、库位、名称和封装，勾选需要入库的项目后点击“确认所选入库”。" TextWrapping="Wrap" />
+						<TextBlock Text="已识别商品资料且成功匹配仓库树二级库位的包装显示在本页。库位将根据立创商品分类和封装自动确定，勾选项目后点击“确认所选入库”。" TextWrapping="Wrap" />
 						<ScrollViewer
 							Grid.Row="1"
 							HorizontalScrollBarVisibility="Auto"
@@ -337,23 +309,6 @@
 									VerticalAlignment="Center"
 									AutomationProperties.LiveSetting="Polite"
 									Text="已选 0/0 条" />
-								<ComboBox
-									x:Name="DefaultLocationBox"
-									Width="180"
-									VerticalAlignment="Center"
-									DisplayMemberPath="Name"
-									PlaceholderText="选择已有库位"
-									Style="{StaticResource ReviewComboBoxStyle}" />
-								<Button
-									x:Name="CreateLocationButton"
-									VerticalAlignment="Center"
-									Click="OnCreateLocation"
-									Content="新建库位" />
-								<Button
-									x:Name="ApplyLocationButton"
-									VerticalAlignment="Center"
-									Click="OnApplyDefaultLocation"
-									Content="应用到全部项" />
 								<Button
 									x:Name="SubmitButton"
 									VerticalAlignment="Center"
@@ -385,23 +340,14 @@
 								ColumnSpacing="6">
 								<Grid.ColumnDefinitions>
 									<ColumnDefinition Width="80" MinWidth="80" />
-									<ColumnDefinition Width="1.2*" MinWidth="180" />
-									<ColumnDefinition Width="2*" MinWidth="160" />
-									<ColumnDefinition Width="*" MinWidth="100" />
+									<ColumnDefinition Width="2*" MinWidth="180" />
+									<ColumnDefinition Width="1.3*" MinWidth="140" />
+									<ColumnDefinition Width="1.2*" MinWidth="120" />
 								</Grid.ColumnDefinitions>
 								<TextBlock FontWeight="SemiBold" Text="数量" />
-								<TextBlock
-									Grid.Column="1"
-									FontWeight="SemiBold"
-									Text="库位" />
-								<TextBlock
-									Grid.Column="2"
-									FontWeight="SemiBold"
-									Text="名称" />
-								<TextBlock
-									Grid.Column="3"
-									FontWeight="SemiBold"
-									Text="封装" />
+								<TextBlock Grid.Column="1" FontWeight="SemiBold" Text="名称" />
+								<TextBlock Grid.Column="2" FontWeight="SemiBold" Text="元件分类" />
+								<TextBlock Grid.Column="3" FontWeight="SemiBold" Text="采购成本" />
 							</Grid>
 						</ScrollViewer>
 						<ListView
@@ -470,24 +416,19 @@
 													<x:Double x:Key="TextControlThemeMinHeight">28</x:Double>
 												</NumberBox.Resources>
 											</NumberBox>
-											<ComboBox
-												x:Name="ReadyLocation"
-												Grid.Column="1"
-												HorizontalAlignment="Stretch"
-												AutomationProperties.Name="库位"
-												DisplayMemberPath="Name"
-												ItemsSource="{x:Bind LocationOptions}"
-												LostFocus="OnDraftFieldLostFocus"
-												SelectedValue="{x:Bind LocationId, Mode=TwoWay}"
-												SelectedValuePath="Id"
-												Style="{StaticResource ReviewComboBoxStyle}" />
 											<TextBox
-												Grid.Column="2"
+												Grid.Column="1"
 												AutomationProperties.Name="名称"
 												LostFocus="OnDraftFieldLostFocus"
 												Style="{StaticResource ReviewTextBoxStyle}"
 												Text="{x:Bind Name, Mode=TwoWay}" />
-											<StackPanel Grid.Column="3" Spacing="4"><TextBox AutomationProperties.Name="封装" LostFocus="OnDraftFieldLostFocus" Style="{StaticResource ReviewTextBoxStyle}" Text="{x:Bind PackageName, Mode=TwoWay}" /><TextBox Header="采购总额 ¥" PlaceholderText="留空未知；0赠品" LostFocus="OnDraftFieldLostFocus" Text="{x:Bind PurchaseAmount, Mode=TwoWay}" /><TextBlock Text="{x:Bind CostPreview, Mode=OneWay}" /></StackPanel>
+											<TextBox
+												Grid.Column="2"
+												AutomationProperties.Name="元件分类"
+												IsReadOnly="True"
+												Style="{StaticResource ReviewTextBoxStyle}"
+												Text="{x:Bind Category, Mode=OneWay}" />
+											<StackPanel Grid.Column="3" Spacing="4"><TextBox Header="采购总额 ¥" PlaceholderText="留空未知；0赠品" LostFocus="OnDraftFieldLostFocus" Text="{x:Bind PurchaseAmount, Mode=TwoWay}" /><TextBlock Text="{x:Bind CostPreview, Mode=OneWay}" /></StackPanel>
 										</Grid>
 									</Grid>
 								</DataTemplate>

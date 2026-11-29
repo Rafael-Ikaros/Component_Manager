@@ -24,7 +24,7 @@ type WarehouseGroup = {
 const ROOTS = [
   { id: "lcsc-component-library", label: "元件仓库" },
   { id: "filament-warehouse-root", label: "耗材仓库" },
-  { id: "misc-warehouse-root", label: "物品仓库" },
+  { id: "misc-warehouse-root", label: "零件仓库" },
 ] as const;
 
 export function WarehouseTreeManager() {

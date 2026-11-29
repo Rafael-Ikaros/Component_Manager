@@ -105,18 +105,14 @@ class WarehouseTreeMigrationTests(unittest.TestCase):
             "SELECT parent_id FROM inventory_groups WHERE id=(SELECT group_id FROM filament_inventory WHERE id='f1')"
         ).fetchone()[0]
         self.assertNotEqual(filament_leaf, FILAMENT_ROOT)
-        for item_id in ("x1", "x2", "x3"):
-            current = self.db.execute(
-                "SELECT group_id FROM misc_inventory WHERE id=?", (item_id,)
-            ).fetchone()[0]
-            depth = 0
-            while current and current != MISC_ROOT:
-                current = self.db.execute(
-                    "SELECT parent_id FROM inventory_groups WHERE id=?", (current,)
-                ).fetchone()[0]
-                depth += 1
-            self.assertEqual(current, MISC_ROOT)
-            self.assertEqual(depth, 2)
+        x1_group = self.db.execute("SELECT group_id FROM misc_inventory WHERE id='x1'").fetchone()[0]
+        self.assertEqual(x1_group, "old-tools-phillips")
+        self.assertEqual(
+            self.db.execute("SELECT group_id FROM misc_inventory WHERE id='x2'").fetchone()[0], None
+        )
+        self.assertEqual(
+            self.db.execute("SELECT group_id FROM misc_inventory WHERE id='x3'").fetchone()[0], None
+        )
 
     def test_existing_type_selection_is_preserved_as_parent_of_package(self):
         self.db.executescript(
@@ -149,7 +145,7 @@ class WarehouseTreeMigrationTests(unittest.TestCase):
         }
         self.assertEqual(roots[COMPONENT_ROOT], "元件仓库")
         self.assertEqual(roots[FILAMENT_ROOT], "耗材仓库")
-        self.assertEqual(roots[MISC_ROOT], "物品仓库")
+        self.assertEqual(roots[MISC_ROOT], "零件仓库")
         builtin_groups = self.db.execute(
             "SELECT COUNT(*) FROM inventory_groups WHERE source='builtin' AND sync_revision=0"
         ).fetchone()[0]

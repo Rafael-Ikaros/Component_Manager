@@ -243,9 +243,9 @@ def _ensure_filament_tree(db: sqlite3.Connection, now: str, *, sync_builtin_grou
 
 def _ensure_misc_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: bool) -> None:
     _ensure_group(db, group_id=MISC_ROOT, inventory_type="misc", parent_id=None,
-                  name="物品仓库", source_key="misc-warehouse-root", source="builtin", sort_order=-800,
+                  name="零件仓库", source_key="misc-warehouse-root", source="builtin", sort_order=-800,
                   now=now, sync_on_create=sync_builtin_groups)
-    # Legacy loose-item category roots become first-level branches below 物品仓库.
+    # Legacy loose-item category roots become first-level branches below 零件仓库.
     roots = db.execute(
         "SELECT id FROM inventory_groups WHERE inventory_type='misc' AND parent_id IS NULL "
         "AND id NOT IN (?,?) AND deleted=0",
@@ -283,21 +283,8 @@ def _ensure_misc_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: 
             db.execute("UPDATE inventory_groups SET parent_id=?,updated_at=?,sync_revision=? WHERE id=?",
                        (first_level, now, revision, group_id))
 
-    def ensure_default_leaf(parent_id: str) -> str:
-        leaf_id = "misc-default-kind" if parent_id == "misc-default-category" else _stable_id("misc-default-kind", parent_id)
-        label = "默认分类"
-        _ensure_group(db, group_id=leaf_id, inventory_type="misc", parent_id=parent_id,
-                      name=label, source="builtin",
-                      source_key=("misc-default-kind" if parent_id == "misc-default-category" else f"misc-default-kind:{parent_id}"),
-                      now=now, sync_on_create=sync_builtin_groups)
-        return leaf_id
-
-    fallback_parent = "misc-default-category"
-    _ensure_group(db, group_id=fallback_parent, inventory_type="misc", parent_id=MISC_ROOT,
-                  name="未分类", source="builtin", source_key="misc-default-category",
-                  now=now, sync_on_create=sync_builtin_groups)
-    fallback_leaf = ensure_default_leaf(fallback_parent)
-
+    # Keep old loose-part records that have no valid second-level category
+    # unassigned. New records must choose a user-managed warehouse leaf.
     rows = db.execute("SELECT id,group_id FROM misc_inventory WHERE deleted=0").fetchall()
     for row in rows:
         group_id = str(row["group_id"] or "")
@@ -315,14 +302,10 @@ def _ensure_misc_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: 
                 break
             current = str(group["parent_id"]) if group["parent_id"] else ""
             depth += 1
-        if root != MISC_ROOT:
-            target = fallback_leaf
-        elif depth == 1:
-            target = ensure_default_leaf(group_id)
-        elif depth == 2:
+        if root == MISC_ROOT and depth == 2:
             target = group_id
         else:
-            target = fallback_leaf
+            target = None
         if target != group_id:
             revision = _next_sync_revision(db)
             db.execute("UPDATE misc_inventory SET group_id=?,updated_at=?,sync_revision=? WHERE id=?",
@@ -345,21 +328,3 @@ def normalize_warehouse_tree(db: sqlite3.Connection) -> None:
     _ensure_component_tree(db, now, sync_builtin_groups=sync_builtin_groups)
     _ensure_filament_tree(db, now, sync_builtin_groups=sync_builtin_groups)
     _ensure_misc_tree(db, now, sync_builtin_groups=sync_builtin_groups)
-
-
-def ensure_filament_item_group(db: sqlite3.Connection, brand: str, material: str) -> str:
-    now = _now()
-    sync_state = db.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()
-    sync_builtin_groups = bool(sync_state and int(sync_state["current_revision"] or 0) > 0)
-    _ensure_group(db, group_id=FILAMENT_ROOT, inventory_type="misc", parent_id=None,
-                  name="耗材仓库", source_key="filament-warehouse-root", source="builtin", sort_order=-900,
-                  now=now, sync_on_create=sync_builtin_groups)
-    brand_value = brand.strip() or "未指定品牌"
-    material_value = material.strip() or "未指定种类"
-    brand_id = _stable_id("filament-brand", brand_value.casefold())
-    material_id = _stable_id("filament-kind", brand_value.casefold(), material_value.casefold())
-    _ensure_group(db, group_id=brand_id, inventory_type="misc", parent_id=FILAMENT_ROOT,
-                  name=brand_value, source_key=f"filament-brand:{brand_value.casefold()}", now=now)
-    _ensure_group(db, group_id=material_id, inventory_type="misc", parent_id=brand_id,
-                  name=material_value, source_key=f"filament-kind:{brand_value.casefold()}:{material_value.casefold()}", now=now)
-    return material_id

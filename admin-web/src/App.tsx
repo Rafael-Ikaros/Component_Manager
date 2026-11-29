@@ -21,7 +21,8 @@ export default function App() {
             <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/inventory" element={<InventoryPage />} />
-            <Route path="/inventory-types" element={<InventoryTypesPage />} />
+            <Route path="/inventory-types" element={<InventoryTypesPage initialTab="filament" />} />
+            <Route path="/parts" element={<InventoryTypesPage initialTab="misc" />} />
             <Route path="/bom" element={<BomManagementPage />} />
             <Route path="/bom-presets" element={<BomPresetsPage />} />
             <Route path="/sync" element={<SyncPage />} />

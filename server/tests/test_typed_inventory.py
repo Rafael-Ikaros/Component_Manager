@@ -162,21 +162,32 @@ def test_legacy_deep_tree_migrates_to_package_nodes_without_losing_assignment(tm
         assignment = connection.execute("SELECT group_id FROM component_group_assignments WHERE component_id='legacy-tree-component'").fetchone()
         group = connection.execute("SELECT * FROM inventory_groups WHERE id=?", (assignment['group_id'],)).fetchone()
         parent = connection.execute("SELECT * FROM inventory_groups WHERE id=?", (group['parent_id'],)).fetchone()
-        assert group['name'] == "贴片电阻 / 0603"
+        assert group['name'] == "0603"
         expected_digest = __import__("hashlib").sha256(
-            "lcsc-root-resistor\0贴片电阻 / 0603".encode("utf-8")
+            "0603".encode("utf-8")
         ).hexdigest()[:24]
-        assert group['id'] == f"local-package-{expected_digest}"
+        assert group['id'] == f"auto-package-lcsc-root-resistor-{expected_digest}"
         assert parent['id'] == "lcsc-root-resistor"
         assert connection.execute("SELECT deleted FROM inventory_groups WHERE id='legacy-package-leaf'").fetchone()[0] == 1
+        assert connection.execute("SELECT deleted FROM inventory_groups WHERE id='legacy-package-mid'").fetchone()[0] == 1
     finally:
         connection.close()
 
 
 def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> None:
     with _client(tmp_path, monkeypatch) as client:
+        brand_group = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "filament-example-brand", "inventory_type": "misc", "parent_id": "filament-warehouse-root",
+            "name": "Example", "source": "custom",
+        })
+        assert brand_group.status_code == 201, brand_group.text
+        material_group = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "filament-example-pla", "inventory_type": "misc", "parent_id": "filament-example-brand",
+            "name": "PLA", "source": "custom",
+        })
+        assert material_group.status_code == 201, material_group.text
         filament = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
-            "material": "PLA", "brand": "Example", "color_name": "Blue", "color_hex": "#3366ff",
+            "group_id": "filament-example-pla", "material": "PLA", "brand": "Example", "color_name": "Blue", "color_hex": "#3366ff",
             "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "1000",
         })
         assert filament.status_code == 201, filament.text
@@ -187,7 +198,7 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
         assert movement.status_code == 201, movement.text
         assert movement.json()["remaining_weight_g"] == "875"
         edited = client.put(f"/admin-api/inventory/filaments/{filament_id}", headers=HEADERS, json={
-            "material": "PLA", "brand": "Example Updated", "color_name": "Blue", "color_hex": "#3366ff",
+            "group_id": "filament-example-pla", "material": "PLA", "brand": "Example Updated", "color_name": "Blue", "color_hex": "#3366ff",
             "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "800",
             "sku": "PLA-BLUE", "spool_weight_g": "220", "note": "sample spool",
         })
@@ -211,10 +222,11 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
         assert category.status_code == 201, category.text
         item = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
             "name": "M3 螺丝", "sku": "SCREW-M3", "group_id": "misc-workbench-fasteners",
-            "unit": "颗", "quantity": 30, "min_stock": 5,
+            "unit": "颗", "quantity": 30, "min_stock": 5, "image_url": "https://example.com/screw.png",
         })
         assert item.status_code == 201, item.text
         item_id = item.json()["id"]
+        assert item.json()["image_url"] == "https://example.com/screw.png"
         rejected_silent_stock_edit = client.put(f"/admin-api/inventory/misc/{item_id}", headers=HEADERS, json={
             "name": "M3 螺丝", "sku": "SCREW-M3", "group_id": "misc-workbench-fasteners",
             "unit": "颗", "quantity": 99, "min_stock": 5,
@@ -348,6 +360,42 @@ def test_typed_inventory_sync_push_pull_roundtrip(tmp_path: Path, monkeypatch) -
                    for row in pulled["component_group_assignments"])
 
 
+
+def test_older_sync_client_does_not_clear_misc_image_url(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        top = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "image-preserve-top", "inventory_type": "misc", "parent_id": None,
+            "name": "紧固件", "source": "custom",
+        })
+        assert top.status_code == 201, top.text
+        leaf = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "image-preserve-leaf", "inventory_type": "misc", "parent_id": "image-preserve-top",
+            "name": "螺丝", "source": "custom",
+        })
+        assert leaf.status_code == 201, leaf.text
+        created = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
+            "id": "image-preserve-item", "name": "M3 螺丝", "group_id": "image-preserve-leaf",
+            "unit": "颗", "quantity": 12, "image_url": "https://example.com/m3.png",
+        })
+        assert created.status_code == 201, created.text
+
+        # Simulate an older device: the row timestamp advances, but its payload
+        # has no image_url property because that client version predates the field.
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "older-device", "typed_inventory_protocol": 1,
+            "misc_inventory": [{
+                "id": "image-preserve-item", "sku": None, "name": "M3 螺丝",
+                "description": None, "group_id": "image-preserve-leaf", "unit": "颗",
+                "quantity": 12, "min_stock": 0,
+                "updated_at": "2026-11-30T00:00:00Z", "deleted": False,
+            }],
+        })
+        assert pushed.status_code == 200, pushed.text
+        rows = client.get("/admin-api/inventory/misc", headers=HEADERS).json()["items"]
+        assert next(item for item in rows if item["id"] == "image-preserve-item")["image_url"] == "https://example.com/m3.png"
+
+
+
 def test_pack_replace_restores_filament_misc_groups_and_movements(tmp_path: Path, monkeypatch) -> None:
     with _client(tmp_path, monkeypatch) as client:
         area = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
@@ -360,14 +408,24 @@ def test_pack_replace_restores_filament_misc_groups_and_movements(tmp_path: Path
             "name": "紧固件", "source": "custom",
         })
         assert leaf.status_code == 201, leaf.text
+        brand_group = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "pack-filament-brand", "inventory_type": "misc", "parent_id": "filament-warehouse-root",
+            "name": "Pack Brand", "source": "custom",
+        })
+        assert brand_group.status_code == 201, brand_group.text
+        material_group = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "pack-filament-pla", "inventory_type": "misc", "parent_id": "pack-filament-brand",
+            "name": "PLA", "source": "custom",
+        })
+        assert material_group.status_code == 201, material_group.text
         filament = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
-            "id": "pack-filament", "material": "PLA", "brand": "Pack Brand", "color_name": "Red",
+            "id": "pack-filament", "group_id": "pack-filament-pla", "material": "PLA", "brand": "Pack Brand", "color_name": "Red",
             "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "1000",
         })
         assert filament.status_code == 201, filament.text
         misc = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
             "id": "pack-misc", "name": "PACK 螺丝", "group_id": "pack-misc-fasteners",
-            "unit": "颗", "quantity": 10, "min_stock": 2,
+            "unit": "颗", "quantity": 10, "min_stock": 2, "image_url": "https://example.com/pack-screw.png",
         })
         assert misc.status_code == 201, misc.text
         snapshot = client.get("/admin-api/backup/pack", headers=HEADERS)
@@ -393,6 +451,7 @@ def test_pack_replace_restores_filament_misc_groups_and_movements(tmp_path: Path
         assert next(item for item in filaments if item["id"] == "pack-filament")["remaining_weight_g"] == "1000"
         misc_items = client.get("/admin-api/inventory/misc", headers=HEADERS).json()["items"]
         assert next(item for item in misc_items if item["id"] == "pack-misc")["quantity"] == 10
+        assert next(item for item in misc_items if item["id"] == "pack-misc")["image_url"] == "https://example.com/pack-screw.png"
         assert all(item["id"] != "pack-extra" for item in misc_items)
         pulled = client.get("/sync/pull", headers=HEADERS).json()
         assert next(item for item in pulled["misc_inventory"] if item["id"] == "pack-extra")["deleted"] is True

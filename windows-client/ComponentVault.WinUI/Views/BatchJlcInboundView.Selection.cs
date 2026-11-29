@@ -221,8 +221,6 @@ public sealed partial class BatchJlcInboundView
 		private void UpdateReadySelectionState ()
 		{
 				var selectedCount = _ready.Count(row => row.Selected);
-				ApplyLocationButton.Content = selectedCount > 0 && selectedCount < _ready.Count
-					? "应用到选中项" : "应用到全部项";
 				ToggleReadySelectionButton.Content = _ready.Count > 0 && selectedCount == _ready.Count ? "清空全选" : "全选";
 				ToggleReadySelectionButton.IsEnabled = !_busy && _ready.Count > 0;
 				InvertReadySelectionButton.IsEnabled = !_busy && _ready.Count > 0;

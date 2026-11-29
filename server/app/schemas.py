@@ -210,6 +210,7 @@ class MiscInventoryPayload(BaseModel):
     sku: str | None = None
     name: str = Field(min_length=1, max_length=300)
     description: str | None = None
+    image_url: str | None = None
     group_id: str | None = None
     unit: str = "件"
     quantity: int = Field(ge=0, le=2147483647, strict=True)

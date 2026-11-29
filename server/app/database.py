@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from pathlib import Path
-import hashlib
 import sqlite3
 
 from fastapi import Depends, HTTPException
@@ -367,6 +366,9 @@ def _migrate_typed_inventory(connection: sqlite3.Connection) -> None:
     filament_columns = {row["name"] for row in connection.execute("PRAGMA table_info(filament_inventory)")}
     if "group_id" not in filament_columns:
         connection.execute("ALTER TABLE filament_inventory ADD COLUMN group_id TEXT")
+    misc_columns = {row["name"] for row in connection.execute("PRAGMA table_info(misc_inventory)")}
+    if "image_url" not in misc_columns:
+        connection.execute("ALTER TABLE misc_inventory ADD COLUMN image_url TEXT")
     assignment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(component_group_assignments)")}
     if "deleted" not in assignment_columns:
         connection.execute("ALTER TABLE component_group_assignments ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
@@ -409,10 +411,10 @@ def _migrate_typed_inventory(connection: sqlite3.Connection) -> None:
 
 
 def _normalize_component_group_tree(connection: sqlite3.Connection, now: str) -> None:
-    """Normalize legacy/partner-imported trees into the fixed three-level local tree.
+    """Normalize legacy/partner-imported trees into the local type/package tree.
 
-    Existing assignments and classification rules are redirected to flattened
-    package nodes before obsolete deeper nodes are soft-deleted.
+    Legacy deep warehouse paths are retired. Components assigned to those paths
+    are reclassified from their own category/package fields by normalize_warehouse_tree.
     """
     root_id = "lcsc-component-library"  # Stable historical sync ID; no external dependency.
     connection.execute(
@@ -506,37 +508,36 @@ def _normalize_component_group_tree(connection: sqlite3.Connection, now: str) ->
             chain = [row]
         chains[group_id] = chain
 
-    flattened: dict[tuple[str, str], str] = {}
-    for group_id, chain in chains.items():
+    # The current component tree is exactly: 元件仓库 -> 元件类型 -> 封装.
+    # Older versions could insert one or more extra warehouse-name/category
+    # levels between the type and package. Retire the entire obsolete branch
+    # below the first-level type; normalize_warehouse_tree then rebuilds the
+    # package leaf from each component's own category and package_name fields.
+    retired_group_ids: set[str] = set()
+    for chain in chains.values():
         if len(chain) <= 2:
             continue
-        type_id = str(chain[0]["id"])
-        package_path = " / ".join(str(item["name"]) for item in chain[1:])
-        key = (type_id, package_path)
-        target_id = flattened.get(key)
-        if target_id is None:
-            digest = hashlib.sha256(f"{type_id}\0{package_path}".encode("utf-8")).hexdigest()[:24]
-            target_id = f"local-package-{digest}"
-            flattened[key] = target_id
+        for legacy_node in chain[1:]:
+            legacy_id = str(legacy_node["id"])
+            if legacy_id in retired_group_ids:
+                continue
             connection.execute(
-                "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted,sync_revision) "
-                "VALUES(?,'component',?,?,'custom',?,?,?,0,0)",
-                (target_id, type_id, package_path, f"package-path:{digest}", 0, now),
+                "UPDATE component_group_assignments SET deleted=1,updated_at=?,sync_revision=0 WHERE group_id=? AND deleted=0",
+                (now, legacy_id),
             )
-        connection.execute(
-            "UPDATE component_group_assignments SET group_id=?,updated_at=?,sync_revision=0 WHERE group_id=? AND deleted=0",
-            (target_id, now, group_id),
-        )
-        connection.execute(
-            "UPDATE inventory_group_rules SET group_id=?,updated_at=?,sync_revision=0 WHERE group_id=? AND deleted=0",
-            (target_id, now, group_id),
-        )
-        connection.execute(
-            "UPDATE inventory_groups SET deleted=1,updated_at=?,sync_revision=0 WHERE id=?",
-            (now, group_id),
-        )
+            connection.execute(
+                "UPDATE inventory_group_rules SET deleted=1,updated_at=?,sync_revision=0 WHERE group_id=? AND deleted=0",
+                (now, legacy_id),
+            )
+            connection.execute(
+                "UPDATE inventory_groups SET deleted=1,updated_at=?,sync_revision=0 WHERE id=? AND deleted=0",
+                (now, legacy_id),
+            )
+            retired_group_ids.add(legacy_id)
 
     for group_id, chain in chains.items():
+        if group_id in retired_group_ids:
+            continue
         if len(chain) == 1:
             row = chain[0]
             if group_id in type_keys:

@@ -162,7 +162,7 @@ class RuleDraft(BaseModel):
 
 class FilamentDraft(BaseModel):
     id: str | None = None
-    group_id: str | None = None
+    group_id: str = Field(min_length=1, max_length=120)
     material: str = Field(min_length=1, max_length=80)
     brand: str = Field(min_length=1, max_length=120)
     color_name: str = Field(min_length=1, max_length=120)
@@ -211,10 +211,21 @@ class MiscDraft(BaseModel):
     sku: str | None = Field(default=None, max_length=120)
     name: str = Field(min_length=1, max_length=300)
     description: str | None = None
-    group_id: str | None = None
+    image_url: str | None = Field(default=None, max_length=2048)
+    group_id: str = Field(min_length=1, max_length=120)
     unit: str = Field(default="件", min_length=1, max_length=30)
     quantity: int = Field(default=0, ge=0, le=2147483647)
     min_stock: int = Field(default=0, ge=0, le=2147483647)
+
+    @field_validator("image_url")
+    @classmethod
+    def validate_image_url(cls, value: str | None):
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if not value.startswith(("https://", "http://")):
+            raise ValueError("图片地址必须使用 HTTP 或 HTTPS。")
+        return value
 
 
 class TypedMovementDraft(BaseModel):
@@ -617,12 +628,8 @@ def create_filament(draft: FilamentDraft, settings: Settings = Depends(get_setti
     item_id = draft.id or f"filament-{uuid4()}"; now = _now(); rev = _revision(db)
     with db:
         if db.execute("SELECT 1 FROM filament_inventory WHERE id=?", (item_id,)).fetchone(): raise HTTPException(409,"Filament ID already exists.")
-        from .warehouse_tree import ensure_filament_item_group
         group_id = draft.group_id
-        if group_id:
-            _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
-        else:
-            group_id = ensure_filament_item_group(db, draft.brand, draft.material)
+        _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
         db.execute("""INSERT INTO filament_inventory(id,material,brand,color_name,color_hex,diameter_mm,initial_weight_g,remaining_weight_g,spool_weight_g,sku,note,group_id,updated_at,sync_revision)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (item_id,draft.material,draft.brand,draft.color_name,draft.color_hex,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev))
         movement_id = f"move-{uuid4()}"
@@ -638,12 +645,8 @@ def update_filament(item_id: str, draft: FilamentDraft, settings: Settings = Dep
         existing = db.execute("SELECT * FROM filament_inventory WHERE id=? AND deleted=0",(item_id,)).fetchone()
         if existing is None: raise HTTPException(404,"Filament not found.")
         if Decimal(draft.remaining_weight_g) > Decimal(draft.initial_weight_g): raise HTTPException(422,"Remaining weight exceeds initial weight.")
-        from .warehouse_tree import ensure_filament_item_group
         group_id = draft.group_id
-        if group_id:
-            _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
-        else:
-            group_id = ensure_filament_item_group(db, draft.brand, draft.material)
+        _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
         old_remaining = Decimal(existing["remaining_weight_g"])
         new_remaining = Decimal(draft.remaining_weight_g)
         db.execute("""UPDATE filament_inventory SET material=?,brand=?,color_name=?,color_hex=?,diameter_mm=?,initial_weight_g=?,remaining_weight_g=?,spool_weight_g=?,sku=?,note=?,group_id=?,updated_at=?,sync_revision=? WHERE id=?""",
@@ -696,16 +699,11 @@ def get_misc(q: str | None = None, group_id: str | None = None, db: sqlite3.Conn
 def create_misc(draft: MiscDraft, settings: Settings=Depends(get_settings), db: sqlite3.Connection=Depends(get_db)):
     _write_enabled(settings)
     group_id = draft.group_id
-    if group_id:
-        _require_leaf_group(db, group_id, MISC_WAREHOUSE_ROOT_ID, "其他零件")
+    _require_leaf_group(db, group_id, MISC_WAREHOUSE_ROOT_ID, "零件")
     item_id=draft.id or f"misc-{uuid4()}"; now=_now(); rev=_revision(db)
     with db:
-        if group_id is None:
-            from .warehouse_tree import normalize_warehouse_tree
-            normalize_warehouse_tree(db)
-            group_id = "misc-default-kind"
-        db.execute("INSERT INTO misc_inventory(id,sku,name,description,group_id,unit,quantity,min_stock,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (item_id,draft.sku,draft.name.strip(),draft.description,group_id,draft.unit,draft.quantity,draft.min_stock,now,rev))
+        db.execute("INSERT INTO misc_inventory(id,sku,name,description,image_url,group_id,unit,quantity,min_stock,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (item_id,draft.sku,draft.name.strip(),draft.description,draft.image_url,group_id,draft.unit,draft.quantity,draft.min_stock,now,rev))
         if draft.quantity > 0:
             db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,source_group_id,destination_group_id,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (f"move-{uuid4()}","misc",item_id,"inbound",str(draft.quantity),draft.unit,"初始入库",None,draft.group_id,now,now,rev))
     return _row(db.execute("SELECT * FROM misc_inventory WHERE id=?",(item_id,)).fetchone())
@@ -715,18 +713,17 @@ def create_misc(draft: MiscDraft, settings: Settings=Depends(get_settings), db: 
 def update_misc(item_id: str,draft: MiscDraft,settings: Settings=Depends(get_settings),db: sqlite3.Connection=Depends(get_db)):
     _write_enabled(settings)
     group_id = draft.group_id
-    if group_id:
-        _require_leaf_group(db, group_id, MISC_WAREHOUSE_ROOT_ID, "其他零件")
+    _require_leaf_group(db, group_id, MISC_WAREHOUSE_ROOT_ID, "零件")
     now=_now();rev=_revision(db)
     with db:
         existing = db.execute("SELECT * FROM misc_inventory WHERE id=? AND deleted=0",(item_id,)).fetchone()
         if existing is None: raise HTTPException(404,"Item not found.")
         if draft.quantity != int(existing["quantity"]):
             raise HTTPException(409,"Use the inbound/outbound movement endpoint to change stock quantity.")
-        if group_id != existing["group_id"]:
+        if existing["group_id"] is not None and group_id != existing["group_id"]:
             raise HTTPException(409,"Use an adjustment movement to move an item between storage groups.")
-        db.execute("UPDATE misc_inventory SET sku=?,name=?,description=?,group_id=?,unit=?,quantity=?,min_stock=?,updated_at=?,sync_revision=? WHERE id=?",
-            (draft.sku,draft.name.strip(),draft.description,group_id,draft.unit,int(existing["quantity"]),draft.min_stock,now,rev,item_id))
+        db.execute("UPDATE misc_inventory SET sku=?,name=?,description=?,image_url=?,group_id=?,unit=?,quantity=?,min_stock=?,updated_at=?,sync_revision=? WHERE id=?",
+            (draft.sku,draft.name.strip(),draft.description,draft.image_url,group_id,draft.unit,int(existing["quantity"]),draft.min_stock,now,rev,item_id))
     return _row(db.execute("SELECT * FROM misc_inventory WHERE id=?",(item_id,)).fetchone())
 
 

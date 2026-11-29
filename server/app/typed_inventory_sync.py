@@ -25,9 +25,15 @@ def _next_revision(db: sqlite3.Connection) -> int:
 
 def _upsert(db: sqlite3.Connection, table: str, model, key_column: str, key_value: str) -> bool:
     values = model.model_dump(mode="json")
-    existing = db.execute(f"SELECT updated_at FROM {table} WHERE {key_column}=?", (key_value,)).fetchone()
+    existing_columns = "updated_at,image_url" if table == "misc_inventory" else "updated_at"
+    existing = db.execute(f"SELECT {existing_columns} FROM {table} WHERE {key_column}=?", (key_value,)).fetchone()
     if existing is not None and _time(values["updated_at"]) < _time(existing["updated_at"]):
         return False
+    # Older Android/Windows clients do not know about image_url yet. A missing
+    # field means "not supplied"; preserve the server value. An explicit null
+    # from a current client still clears the image as intended.
+    if table == "misc_inventory" and "image_url" not in getattr(model, "model_fields_set", set()) and existing is not None:
+        values["image_url"] = existing["image_url"]
     if "deleted" in values:
         values["deleted"] = int(bool(values["deleted"]))
     if "enabled" in values:
