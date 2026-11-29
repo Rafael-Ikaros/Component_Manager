@@ -725,16 +725,15 @@ class BluetoothLabelPrintUiTest {
         paperPreferences.edit().remove("last_paper").commit()
         store.save(LabelPrintQueue(paper = M1TestPaperProfile(40f, 60f, 90)))
         try {
+            val paperSummary = context.getString(R.string.label_ui_paper_summary, "40.0", "60.0", "90")
             setLabelContent {
                 MaterialTheme { BluetoothLabelPrintScreen(emptyList(), null, onDismiss = {}) }
             }
             compose.waitUntil(10_000) {
-                compose.onAllNodes(hasTestTag("label_editor_paper") and isEnabled())
+                compose.onAllNodes(hasTestTag("label_editor_paper") and isEnabled() and hasText(paperSummary))
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag("label_editor_paper").assertTextContains(
-                context.getString(R.string.label_ui_paper_summary, "40.0", "60.0", "90"),
-            )
+            compose.onNodeWithTag("label_editor_paper").assertTextContains(paperSummary)
         } finally {
             store.clear()
             paperPreferences.edit().remove("last_paper").commit()
@@ -940,12 +939,15 @@ class BluetoothLabelPrintUiTest {
             if (visible.value) BluetoothLabelPrintScreen(emptyList(), seed, onDismiss = {})
         } }
         fun expectOffset(offset: LabelPrintOffset) {
+            val offsetSummary = context.getString(R.string.label_confirmation_offset_summary, offset.xMm, offset.yMm)
+            val paperSummary = context.getString(R.string.label_ui_paper_summary, "40.0", "60.0", "90")
+            val calibrationRow = hasTestTag("label_print_calibration") and isEnabled() and hasText(offsetSummary)
+            val paperRow = hasTestTag("label_print_paper") and isEnabled() and hasText(paperSummary, substring = true)
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithText(context.getString(R.string.label_confirmation_offset_summary,
-                    offset.xMm, offset.yMm)).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(calibrationRow).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodes(paperRow).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText(context.getString(R.string.label_ui_paper_summary,
-                "40.0", "60.0", "90"), substring = true).assertExists()
+            compose.onNodeWithTag("label_print_paper").assertTextContains(paperSummary, substring = true)
             assertEquals(m1Offset, preferences.loadOffset(m1.first))
             assertEquals(p1Offset, preferences.loadOffset(p1.first))
         }
