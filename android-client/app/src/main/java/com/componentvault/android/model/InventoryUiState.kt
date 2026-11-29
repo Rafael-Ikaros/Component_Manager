@@ -25,6 +25,7 @@ data class OverviewUiState(
     val lowStockCount: Int = 0,
     val movementCount: Int = 0,
     val lowStockItems: List<InventoryListItemUiState> = emptyList(),
+    val lowStockTypedItems: List<TypedLowStockItem> = emptyList(),
     val recentMovements: List<StockMovementRecord> = emptyList(),
 )
 

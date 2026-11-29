@@ -176,6 +176,11 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             InventoryClassificationService.classifyUnassigned(db)
             normalizeComponentPackageLocations(db, now, enqueueChanges = true)
         }
+        if (oldVersion < 16 && newVersion >= 16) {
+            // Add gradient color stops and consumable minimum-stock columns to existing
+            // installations without requiring users to clear or re-import their data.
+            normalizeWarehouseTree(db, enqueueChanges = true)
+        }
     }
 
     private fun createOrderSourceIndex(db: SQLiteDatabase) {
@@ -307,8 +312,8 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         )""".trimIndent())
         db.execSQL("""CREATE TABLE IF NOT EXISTS filament_inventory (
             id TEXT PRIMARY KEY, material TEXT NOT NULL, brand TEXT NOT NULL, color_name TEXT NOT NULL,
-            color_hex TEXT, diameter_mm TEXT NOT NULL DEFAULT '1.75', initial_weight_g TEXT NOT NULL,
-            remaining_weight_g TEXT NOT NULL, spool_weight_g TEXT, sku TEXT, note TEXT, group_id TEXT,
+            color_hex TEXT, color_stops_json TEXT, diameter_mm TEXT NOT NULL DEFAULT '1.75', initial_weight_g TEXT NOT NULL,
+            remaining_weight_g TEXT NOT NULL, min_stock_g TEXT NOT NULL DEFAULT '0', spool_weight_g TEXT, sku TEXT, note TEXT, group_id TEXT,
             updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
         )""".trimIndent())
         db.execSQL("""CREATE TABLE IF NOT EXISTS misc_inventory (
@@ -337,6 +342,8 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
         }
         if ("group_id" !in filamentColumns) db.execSQL("ALTER TABLE filament_inventory ADD COLUMN group_id TEXT")
+        if ("color_stops_json" !in filamentColumns) db.execSQL("ALTER TABLE filament_inventory ADD COLUMN color_stops_json TEXT")
+        if ("min_stock_g" !in filamentColumns) db.execSQL("ALTER TABLE filament_inventory ADD COLUMN min_stock_g TEXT NOT NULL DEFAULT '0'")
         val miscColumns = db.rawQuery("PRAGMA table_info(misc_inventory)", null).use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
         }
@@ -815,6 +822,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
 
     private companion object {
         const val DATABASE_NAME = "component-vault.db"
-        const val DATABASE_VERSION = 15
+        const val DATABASE_VERSION = 16
     }
 }

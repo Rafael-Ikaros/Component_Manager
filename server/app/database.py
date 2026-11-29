@@ -366,6 +366,10 @@ def _migrate_typed_inventory(connection: sqlite3.Connection) -> None:
     filament_columns = {row["name"] for row in connection.execute("PRAGMA table_info(filament_inventory)")}
     if "group_id" not in filament_columns:
         connection.execute("ALTER TABLE filament_inventory ADD COLUMN group_id TEXT")
+    if "color_stops_json" not in filament_columns:
+        connection.execute("ALTER TABLE filament_inventory ADD COLUMN color_stops_json TEXT")
+    if "min_stock_g" not in filament_columns:
+        connection.execute("ALTER TABLE filament_inventory ADD COLUMN min_stock_g TEXT NOT NULL DEFAULT '0'")
     misc_columns = {row["name"] for row in connection.execute("PRAGMA table_info(misc_inventory)")}
     if "image_url" not in misc_columns:
         connection.execute("ALTER TABLE misc_inventory ADD COLUMN image_url TEXT")

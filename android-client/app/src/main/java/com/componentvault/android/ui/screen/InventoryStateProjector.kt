@@ -35,6 +35,7 @@ internal class InventoryStateProjector(
             .sortedWith(compareBy<ComponentRecord> { it.quantity }.thenBy { it.name.lowercase() })
             .take(6)
             .map(::listItem),
+        lowStockTypedItems = snapshot.typedLowStockItems,
         recentMovements = movements.take(8),
     )
 
@@ -53,9 +54,12 @@ internal class InventoryStateProjector(
                     .distinct().sortedBy { it.lowercase() }
             } else CategoryFilterSemantics.options(components.map { it.category }),
             availableLocations = if (warehouseFilter.hasTree) {
-                warehouseFilter.packageLeafIds.filter { id -> locations.any { it.id == id && !it.deleted } }.sortedBy { id ->
-                    locations.firstOrNull { it.id == id }?.name?.substringAfterLast(" / ")?.lowercase().orEmpty()
-                }
+                // Package choices are global and unique: 0603 appears once even when
+                // multiple component types use it. Category + package are combined by
+                // the two independent filter controls.
+                components.filterNot { it.deleted }.map { it.packageName.trim() }
+                    .filter(String::isNotBlank).distinctBy { it.lowercase() }
+                    .sortedBy { it.lowercase() }
             } else (locations.filterNot { it.deleted }.map { it.id } +
                 components.filterNot { it.deleted }.map { it.location } +
                 allocations.filter { it.quantity > 0 && it.componentId in activeComponentIds }
@@ -102,13 +106,19 @@ internal class InventoryStateProjector(
                 if (warehouseFilter.hasTree) componentCategory.equals(filters.category, ignoreCase = true)
                 else CategoryFilterSemantics.sameCategory(component.category, filters.category.orEmpty())
             val componentAllocations = allocationsByComponent[component.id].orEmpty()
-            val matchesLocation = filters.location.isNullOrBlank() ||
+            val selectedPackage = filters.location?.takeIf { selected ->
+                warehouseFilter.hasTree && components.any { !it.deleted && it.packageName.equals(selected, ignoreCase = true) }
+            }
+            val matchesLocation = filters.location.isNullOrBlank() || if (selectedPackage != null) {
+                component.packageName.equals(selectedPackage, ignoreCase = true)
+            } else {
                 (component.quantity == 0 && component.location == filters.location) ||
-                (if (componentAllocations.isEmpty()) {
-                    component.location == filters.location && component.quantity > 0
-                } else {
-                    componentAllocations.any { it.locationId == filters.location && it.quantity > 0 }
-                })
+                    (if (componentAllocations.isEmpty()) {
+                        component.location == filters.location && component.quantity > 0
+                    } else {
+                        componentAllocations.any { it.locationId == filters.location && it.quantity > 0 }
+                    })
+            }
             matchesLowStock && matchesQuery && matchesCategory && matchesLocation
         }
         return when (filters.sort) {

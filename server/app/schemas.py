@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
+import re
 from typing import Literal
 
 from pydantic import (
@@ -184,6 +186,8 @@ class FilamentPayload(BaseModel):
     brand: str = Field(min_length=1, max_length=120)
     color_name: str = Field(min_length=1, max_length=120)
     color_hex: str | None = None
+    color_stops_json: str | None = None
+    min_stock_g: str = "0"
     diameter_mm: str = "1.75"
     initial_weight_g: str
     remaining_weight_g: str
@@ -194,16 +198,32 @@ class FilamentPayload(BaseModel):
     updated_at: datetime
     deleted: bool = False
 
+    @field_validator("color_stops_json")
+    @classmethod
+    def validate_color_stops(cls, value: str | None):
+        if value is None or not value.strip():
+            return None
+        try:
+            stops = json.loads(value)
+        except (TypeError, json.JSONDecodeError) as error:
+            raise ValueError("Invalid filament color stops.") from error
+        if not isinstance(stops, list) or not 2 <= len(stops) <= 16 or any(
+            not isinstance(stop, str) or re.fullmatch(r"#[0-9a-fA-F]{6}", stop) is None for stop in stops
+        ):
+            raise ValueError("Filament gradients require 2 to 16 HEX color stops.")
+        return json.dumps([stop.upper() for stop in stops], separators=(",", ":"))
+
     @model_validator(mode="after")
     def validate_weights(self):
         from decimal import Decimal, InvalidOperation
         try:
             initial, remaining = Decimal(self.initial_weight_g), Decimal(self.remaining_weight_g)
             diameter = Decimal(self.diameter_mm)
+            minimum = Decimal(self.min_stock_g)
         except (InvalidOperation, ValueError) as error:
             raise ValueError("Invalid filament numeric value.") from error
-        if not initial.is_finite() or not remaining.is_finite() or not diameter.is_finite() or initial <= 0 or remaining < 0 or remaining > initial or diameter <= 0:
-            raise ValueError("Invalid filament weights or diameter.")
+        if not initial.is_finite() or not remaining.is_finite() or not diameter.is_finite() or not minimum.is_finite() or initial <= 0 or remaining < 0 or remaining > initial or diameter <= 0 or minimum < 0:
+            raise ValueError("Invalid filament weights, minimum stock or diameter.")
         return self
 
 

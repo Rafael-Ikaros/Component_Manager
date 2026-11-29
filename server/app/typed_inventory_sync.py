@@ -25,7 +25,11 @@ def _next_revision(db: sqlite3.Connection) -> int:
 
 def _upsert(db: sqlite3.Connection, table: str, model, key_column: str, key_value: str) -> bool:
     values = model.model_dump(mode="json")
-    existing_columns = "updated_at,image_url" if table == "misc_inventory" else "updated_at"
+    existing_columns = (
+        "updated_at,image_url" if table == "misc_inventory" else
+        "updated_at,color_stops_json,min_stock_g" if table == "filament_inventory" else
+        "updated_at"
+    )
     existing = db.execute(f"SELECT {existing_columns} FROM {table} WHERE {key_column}=?", (key_value,)).fetchone()
     if existing is not None and _time(values["updated_at"]) < _time(existing["updated_at"]):
         return False
@@ -34,6 +38,11 @@ def _upsert(db: sqlite3.Connection, table: str, model, key_column: str, key_valu
     # from a current client still clears the image as intended.
     if table == "misc_inventory" and "image_url" not in getattr(model, "model_fields_set", set()) and existing is not None:
         values["image_url"] = existing["image_url"]
+    if table == "filament_inventory" and existing is not None:
+        supplied_fields = getattr(model, "model_fields_set", set())
+        for column in ("color_stops_json", "min_stock_g"):
+            if column not in supplied_fields:
+                values[column] = existing[column]
     if "deleted" in values:
         values["deleted"] = int(bool(values["deleted"]))
     if "enabled" in values:

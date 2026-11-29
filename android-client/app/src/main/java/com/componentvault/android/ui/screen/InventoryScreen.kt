@@ -636,8 +636,9 @@ private fun InventoryDropdownFilters(
     }
     FilterMenuButton(
         label = strings.inventory.filterLocationLabel,
-        value = location?.let {
-            displayLocationName(it, uiState.storageLocations, strings.common.labelNotConfigured)
+        value = location?.let { selected ->
+            if (uiState.availableLocations.any { it.equals(selected, ignoreCase = true) }) selected
+            else displayLocationName(selected, uiState.storageLocations, strings.common.labelNotConfigured)
         } ?: strings.inventory.filterLocationAll,
         expanded = locationMenuExpanded,
         onExpandedChange = { locationMenuExpanded = it },
@@ -649,12 +650,9 @@ private fun InventoryDropdownFilters(
                 locationMenuExpanded = false
             },
         )
-        uiState.availableLocations.filter { locationId ->
-            category.isNullOrBlank() || uiState.storageLocations.firstOrNull { it.id == locationId }
-                ?.name?.substringBefore(" / ")?.equals(category, ignoreCase = true) == true
-        }.forEach { location ->
+        uiState.availableLocations.forEach { location ->
             DropdownMenuItem(
-                text = { FilterMenuItemText(displayLocationName(location, uiState.storageLocations, strings.common.labelNotConfigured)) },
+                text = { FilterMenuItemText(if (uiState.storageLocations.any { it.id == location }) displayLocationName(location, uiState.storageLocations, strings.common.labelNotConfigured) else location) },
                 onClick = {
                     onLocationChange(location)
                     locationMenuExpanded = false

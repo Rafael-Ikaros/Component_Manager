@@ -19,8 +19,17 @@ internal class InventoryPhotoSync(private val context: Context) {
     fun keys(): Set<String> {
         val helper = InventoryDatabaseHelper(context)
         return try {
-            helper.readableDatabase.rawQuery("SELECT description FROM components WHERE deleted = 0", null).use { cursor ->
-                buildSet { while (cursor.moveToNext()) store.key(cursor.getString(0).orEmpty())?.let { add(it) } }
+            helper.readableDatabase.use { db ->
+                buildSet {
+                    db.rawQuery("SELECT description FROM components WHERE deleted=0", null).use { cursor ->
+                        while (cursor.moveToNext()) store.key(cursor.getString(0).orEmpty())?.let(::add)
+                    }
+                    // Typed parts keep the same content-addressed local-photo marker in
+                    // misc_inventory.image_url; include them in the same photo sync pass.
+                    db.rawQuery("SELECT image_url FROM misc_inventory WHERE deleted=0", null).use { cursor ->
+                        while (cursor.moveToNext()) store.key(cursor.getString(0).orEmpty())?.let(::add)
+                    }
+                }
             }
         } finally { helper.close() }
     }
@@ -56,7 +65,7 @@ internal class InventoryPhotoSync(private val context: Context) {
             state.getString("state", "") == "unsupported" -> "服务器暂不支持照片同步"
             state.getInt("errors", 0) > 0 -> "照片部分失败，请同步重试"
             pending > 0 -> "照片待同步"
-            keys.isEmpty() -> "尚无元件照片"
+            keys.isEmpty() -> "尚无库存照片"
             else -> "照片同步完成"
         }
         return "$status；本机可用 $local/${keys.size}，待处理 $pending" + (if (currentScope)

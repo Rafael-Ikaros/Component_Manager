@@ -597,6 +597,7 @@ fun ComponentVaultApp(
                                 labelPrintVisible = true
                             }
                         },
+                        onTypedInventoryChanged = viewModel::refresh,
                         onPrintInventoryGroupLabel = { groupId, path ->
                             inventoryGroupLabelTitle = path
                             inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"

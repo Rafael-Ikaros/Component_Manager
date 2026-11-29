@@ -16,6 +16,7 @@ import com.componentvault.android.model.ComponentOfficialLookupResult
 import com.componentvault.android.model.ComponentOfficialMetadata
 import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.DashboardSnapshot
+import com.componentvault.android.model.TypedLowStockItem
 import com.componentvault.android.model.ImportLearningSummary
 import com.componentvault.android.model.MovementEntryDraft
 import com.componentvault.android.model.OperationResult
@@ -106,8 +107,9 @@ class InventoryRepository(
                 DashboardSnapshot(
                     componentCount = cursor.getInt(cursor.getColumnIndexOrThrow("component_count")),
                     totalUnits = cursor.getInt(cursor.getColumnIndexOrThrow("total_units")),
-                    lowStockCount = cursor.getInt(cursor.getColumnIndexOrThrow("low_stock_count")),
+                    lowStockCount = cursor.getInt(cursor.getColumnIndexOrThrow("low_stock_count")) + countTypedLowStock(db),
                     movementCount = countMovements(db),
+                    typedLowStockItems = loadTypedLowStockItems(db),
                 )
             }
         }
@@ -167,32 +169,40 @@ class InventoryRepository(
 
     suspend fun loadMovements(limit: Int = 200): List<StockMovementRecord> = withContext(Dispatchers.IO) {
         databaseHelper.readableDatabase.use { db ->
-            db.rawQuery(
+            val componentItems = db.rawQuery(
                 """
                 SELECT
-                    m.id,
-                    m.component_id,
-                    COALESCE(c.sku, m.component_id) AS component_sku,
-                    COALESCE(c.name, m.component_id) AS component_name,
-                    m.movement_type,
-                    m.quantity,
-                    m.reason,
-                    COALESCE(m.note, '') AS note,
-                    m.happened_at,
-                    m.updated_at,
-                    m.deleted,
-                    m.location_id,
-                    m.destination_location_id,
-                    m.purchase_amount,
-                    m.cost_amount
+                    m.id, m.component_id, COALESCE(c.sku, m.component_id) AS component_sku,
+                    COALESCE(c.name, m.component_id) AS component_name, m.movement_type, m.quantity,
+                    m.reason, COALESCE(m.note, '') AS note, m.happened_at, m.updated_at, m.deleted,
+                    m.location_id, m.destination_location_id, m.purchase_amount, m.cost_amount,
+                    'component' AS inventory_type, CAST(m.quantity AS TEXT) AS quantity_text, '' AS quantity_unit
                 FROM stock_movements m
                 LEFT JOIN components c ON c.id = m.component_id
                 WHERE m.deleted = 0
-                ORDER BY m.happened_at DESC, m.updated_at DESC
-                LIMIT ?
-                """.trimIndent(),
-                arrayOf(limit.toString()),
+                """.trimIndent(), null,
             ).use(::readMovements)
+            val typedItems = db.rawQuery(
+                """
+                SELECT tm.id, tm.item_id AS component_id,
+                    COALESCE(f.sku, m.sku, tm.item_id) AS component_sku,
+                    CASE WHEN tm.inventory_type='filament'
+                        THEN COALESCE(f.brand,'') || ' ' || COALESCE(f.material,'') || ' ' || COALESCE(f.color_name,tm.item_id)
+                        ELSE COALESCE(m.name,tm.item_id) END AS component_name,
+                    tm.movement_type, CAST(COALESCE(NULLIF(tm.quantity,''),'0') AS INTEGER) AS quantity,
+                    tm.reason, COALESCE(tm.note,'') AS note, tm.happened_at, tm.updated_at, tm.deleted,
+                    tm.source_group_id AS location_id, tm.destination_group_id AS destination_location_id,
+                    NULL AS purchase_amount, NULL AS cost_amount, tm.inventory_type,
+                    tm.quantity AS quantity_text, tm.unit AS quantity_unit
+                FROM typed_inventory_movements tm
+                LEFT JOIN filament_inventory f ON tm.inventory_type='filament' AND f.id=tm.item_id
+                LEFT JOIN misc_inventory m ON tm.inventory_type='misc' AND m.id=tm.item_id
+                WHERE tm.deleted=0
+                """.trimIndent(), null,
+            ).use(::readMovements)
+            (componentItems + typedItems).sortedWith(
+                compareByDescending<StockMovementRecord> { it.happenedAt }.thenByDescending { it.updatedAt },
+            ).take(limit.coerceAtLeast(1))
         }
     }
 
@@ -668,9 +678,44 @@ class InventoryRepository(
     ): com.componentvault.android.data.bom.ComponentHubImportResult =
         componentHubImporter.importComponentHub(preview)
 
+    private fun countTypedLowStock(db: SQLiteDatabase): Int = db.rawQuery(
+        "SELECT " +
+            "(SELECT COUNT(*) FROM filament_inventory WHERE deleted=0 AND CAST(min_stock_g AS REAL)>0 AND CAST(remaining_weight_g AS REAL)<=CAST(min_stock_g AS REAL)) + " +
+            "(SELECT COUNT(*) FROM misc_inventory WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock)",
+        null,
+    ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+
+    private fun loadTypedLowStockItems(db: SQLiteDatabase): List<TypedLowStockItem> {
+        val result = mutableListOf<TypedLowStockItem>()
+        db.rawQuery(
+            """
+            SELECT id, 'filament' AS inventory_type,
+                COALESCE(brand,'') || ' / ' || COALESCE(material,'') || ' / ' || COALESCE(color_name,'') AS name,
+                COALESCE(sku,'') AS subtitle, remaining_weight_g AS quantity, 'g' AS unit, min_stock_g AS minimum
+            FROM filament_inventory
+            WHERE deleted=0 AND CAST(min_stock_g AS REAL)>0 AND CAST(remaining_weight_g AS REAL)<=CAST(min_stock_g AS REAL)
+            UNION ALL
+            SELECT id, 'misc' AS inventory_type, name, COALESCE(sku,'') AS subtitle,
+                CAST(quantity AS TEXT) AS quantity, unit, CAST(min_stock AS TEXT) AS minimum
+            FROM misc_inventory
+            WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock
+            ORDER BY CAST(quantity AS REAL) ASC
+            LIMIT 6
+            """.trimIndent(), null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) result += TypedLowStockItem(
+                id = cursor.getString(0), inventoryType = cursor.getString(1), name = cursor.getString(2),
+                subtitle = cursor.getString(3), quantity = cursor.getString(4), unit = cursor.getString(5),
+                minimum = cursor.getString(6),
+            )
+        }
+        return result
+    }
+
     private fun countMovements(db: SQLiteDatabase): Int {
         db.rawQuery(
-            "SELECT COUNT(*) AS movement_count FROM stock_movements WHERE deleted = 0",
+            "SELECT (SELECT COUNT(*) FROM stock_movements WHERE deleted=0) + " +
+                "(SELECT COUNT(*) FROM typed_inventory_movements WHERE deleted=0) AS movement_count",
             null,
         ).use { cursor ->
             cursor.moveToFirst()
@@ -718,6 +763,9 @@ class InventoryRepository(
                 deleted = cursor.getInt(cursor.getColumnIndexOrThrow("deleted")) == 1,
                 locationId = cursor.getString(cursor.getColumnIndexOrThrow("location_id")),
                 destinationLocationId = cursor.getString(cursor.getColumnIndexOrThrow("destination_location_id")),
+                inventoryType = cursor.getString(cursor.getColumnIndexOrThrow("inventory_type")) ?: "component",
+                quantityText = cursor.getString(cursor.getColumnIndexOrThrow("quantity_text")),
+                quantityUnit = cursor.getString(cursor.getColumnIndexOrThrow("quantity_unit")),
             )
         }
         return items

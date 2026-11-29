@@ -211,9 +211,12 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
         assert material_group.status_code == 201, material_group.text
         filament = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
             "group_id": "filament-example-pla", "material": "PLA", "brand": "Example", "color_name": "Blue", "color_hex": "#3366ff",
+            "color_stops_json": '["#3366FF","#FF33AA"]', "min_stock_g": "900",
             "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "1000",
         })
         assert filament.status_code == 201, filament.text
+        assert filament.json()["color_stops_json"] == '["#3366FF","#FF33AA"]'
+        assert filament.json()["min_stock_g"] == "900"
         filament_id = filament.json()["id"]
         movement = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
             "movement_type": "outbound", "quantity": "125", "reason": "打印消耗",
@@ -222,11 +225,14 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
         assert movement.json()["remaining_weight_g"] == "875"
         edited = client.put(f"/admin-api/inventory/filaments/{filament_id}", headers=HEADERS, json={
             "group_id": "filament-example-pla", "material": "PLA", "brand": "Example Updated", "color_name": "Blue", "color_hex": "#3366ff",
+            "color_stops_json": '["#3366FF","#33CC66","#FF33AA"]', "min_stock_g": "850",
             "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "800",
             "sku": "PLA-BLUE", "spool_weight_g": "220", "note": "sample spool",
         })
         assert edited.status_code == 200, edited.text
         assert edited.json()["brand"] == "Example Updated"
+        assert edited.json()["min_stock_g"] == "850"
+        assert edited.json()["color_stops_json"] == '["#3366FF","#33CC66","#FF33AA"]'
         adjustments = client.get("/admin-api/inventory/movements?inventory_type=filament", headers=HEADERS).json()["items"]
         assert any(row["movement_type"] == "adjustment" and row["quantity"] == "-75" for row in adjustments)
         insufficient = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
@@ -359,11 +365,12 @@ def test_typed_inventory_sync_push_pull_roundtrip(tmp_path: Path, monkeypatch) -
             }],
             "filament_inventory": [{
                 "id": "sync-filament", "material": "PETG", "brand": "Sync Brand", "color_name": "Gray",
+                "color_stops_json": '["#808080","#DDDDDD"]', "min_stock_g": "250",
                 "diameter_mm": "1.75", "initial_weight_g": "1000", "remaining_weight_g": "920",
                 "updated_at": updated,
             }],
             "misc_inventory": [{
-                "id": "sync-misc", "name": "M4 螺母", "group_id": "sync-misc-area", "unit": "颗",
+                "id": "sync-misc", "name": "M4 螺母", "image_url": "本地图片：" + "a" * 64 + ".jpg", "group_id": "sync-misc-area", "unit": "颗",
                 "quantity": 18, "min_stock": 2, "updated_at": updated,
             }],
             "typed_inventory_movements": [{
@@ -376,12 +383,49 @@ def test_typed_inventory_sync_push_pull_roundtrip(tmp_path: Path, monkeypatch) -
         assert pushed.json()["accepted_typed_inventory"] == 5
         pulled = client.get("/sync/pull", headers=HEADERS).json()
         assert any(row["id"] == "sync-misc-area" for row in pulled["inventory_groups"])
-        assert any(row["id"] == "sync-filament" for row in pulled["filament_inventory"])
-        assert any(row["id"] == "sync-misc" for row in pulled["misc_inventory"])
+        synced_filament = next(row for row in pulled["filament_inventory"] if row["id"] == "sync-filament")
+        assert synced_filament["color_stops_json"] == '["#808080","#DDDDDD"]'
+        assert synced_filament["min_stock_g"] == "250"
+        synced_misc = next(row for row in pulled["misc_inventory"] if row["id"] == "sync-misc")
+        assert synced_misc["image_url"] == "本地图片：" + "a" * 64 + ".jpg"
         assert any(row["id"] == "sync-misc-movement" for row in pulled["typed_inventory_movements"])
         assert any(row["component_id"] == "sync-component" and row["classification_method"] == "manual"
                    for row in pulled["component_group_assignments"])
 
+
+
+def test_older_sync_client_does_not_clear_filament_gradient_or_minimum(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "legacy-compatible-filament-brand", "inventory_type": "misc",
+            "parent_id": "filament-warehouse-root", "name": "Compatible", "source": "custom",
+        })
+        client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "legacy-compatible-filament-leaf", "inventory_type": "misc",
+            "parent_id": "legacy-compatible-filament-brand", "name": "PLA", "source": "custom",
+        })
+        created = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
+            "id": "legacy-compatible-filament", "group_id": "legacy-compatible-filament-leaf",
+            "material": "PLA", "brand": "Compatible", "color_name": "Gradient",
+            "color_hex": "#3366FF", "color_stops_json": '["#3366FF","#FF33AA"]',
+            "min_stock_g": "300", "initial_weight_g": "1000", "remaining_weight_g": "500",
+        })
+        assert created.status_code == 201, created.text
+
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "older-filament-device", "typed_inventory_protocol": 1,
+            "filament_inventory": [{
+                "id": "legacy-compatible-filament", "material": "PLA", "brand": "Compatible",
+                "color_name": "Gradient", "color_hex": "#3366FF", "diameter_mm": "1.75",
+                "initial_weight_g": "1000", "remaining_weight_g": "450", "group_id": "legacy-compatible-filament-leaf",
+                "updated_at": "2026-11-30T00:00:00Z", "deleted": False,
+            }],
+        })
+        assert pushed.status_code == 200, pushed.text
+        synced = client.get("/admin-api/inventory/filaments", headers=HEADERS).json()["items"][0]
+        assert synced["color_stops_json"] == '["#3366FF","#FF33AA"]'
+        assert synced["min_stock_g"] == "300"
+        assert synced["remaining_weight_g"] == "450"
 
 
 def test_older_sync_client_does_not_clear_misc_image_url(tmp_path: Path, monkeypatch) -> None:

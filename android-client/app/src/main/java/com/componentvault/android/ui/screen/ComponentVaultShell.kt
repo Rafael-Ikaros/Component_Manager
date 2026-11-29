@@ -54,6 +54,7 @@ internal fun ComponentVaultAppShell(
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
     onPrintInventoryGroupLabel: (String, String) -> Unit = { _, _ -> },
+    onTypedInventoryChanged: () -> Unit = {},
     onOpenBluetoothPrint: () -> Unit = {},
     onPrintSelectedComponents: ((List<String>) -> Unit)? = null,
     onEditComponent: (String) -> Unit,
@@ -102,6 +103,7 @@ internal fun ComponentVaultAppShell(
         onImportComponent = onImportComponent,
         onGenerateLabel = onGenerateLabel,
         onPrintInventoryGroupLabel = onPrintInventoryGroupLabel,
+        onTypedInventoryChanged = onTypedInventoryChanged,
         onOpenBluetoothPrint = onOpenBluetoothPrint,
         onPrintSelectedComponents = onPrintSelectedComponents,
         onEditComponent = onEditComponent,
@@ -154,6 +156,7 @@ internal fun ComponentVaultAppShellContent(
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
     onPrintInventoryGroupLabel: (String, String) -> Unit = { _, _ -> },
+    onTypedInventoryChanged: () -> Unit = {},
     onOpenBluetoothPrint: () -> Unit = {},
     onPrintSelectedComponents: ((List<String>) -> Unit)? = null,
     onEditComponent: (String) -> Unit,
@@ -289,6 +292,7 @@ internal fun ComponentVaultAppShellContent(
                         onImportComponent = onImportComponent,
                         onGenerateLabel = onGenerateLabel,
                         onPrintInventoryGroupLabel = onPrintInventoryGroupLabel,
+                        onTypedInventoryChanged = onTypedInventoryChanged,
                         onOpenBluetoothPrint = onOpenBluetoothPrint,
                         onPrintSelectedComponents = onPrintSelectedComponents,
                         onEditComponent = onEditComponent,
@@ -340,6 +344,7 @@ private fun ShellContent(
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
     onPrintInventoryGroupLabel: (String, String) -> Unit,
+    onTypedInventoryChanged: () -> Unit,
     onOpenBluetoothPrint: () -> Unit,
     onPrintSelectedComponents: ((List<String>) -> Unit)?,
     onEditComponent: (String) -> Unit,
@@ -373,12 +378,14 @@ private fun ShellContent(
             contentPadding = contentPadding,
             inventoryType = "filament",
             onPrintGroupLabel = onPrintInventoryGroupLabel,
+            onInventoryChanged = onTypedInventoryChanged,
         )
 
         InventoryDestination.PartsInventory -> TypedInventoryScreen(
             contentPadding = contentPadding,
             inventoryType = "parts",
             onPrintGroupLabel = onPrintInventoryGroupLabel,
+            onInventoryChanged = onTypedInventoryChanged,
         )
 
         InventoryDestination.Inventory -> InventoryContent(

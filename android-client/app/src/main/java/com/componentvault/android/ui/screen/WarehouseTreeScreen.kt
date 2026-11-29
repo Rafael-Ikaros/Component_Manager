@@ -50,6 +50,7 @@ private data class WarehouseNode(
     val parentId: String?,
     val type: String,
     val source: String,
+    val sortOrder: Int,
 )
 
 @Composable
@@ -69,6 +70,7 @@ internal fun WarehouseTreeScreen(
     var parentId by remember { mutableStateOf("lcsc-component-library") }
     var parentMenu by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<WarehouseNode?>(null) }
+    var editActionsTarget by remember { mutableStateOf<WarehouseNode?>(null) }
     var operationMessage by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -79,13 +81,13 @@ internal fun WarehouseTreeScreen(
         groups = withContext(Dispatchers.IO) {
             val rows = mutableListOf<WarehouseNode>()
             helper.readableDatabase.rawQuery(
-                "SELECT id,name,parent_id,inventory_type,source FROM inventory_groups WHERE deleted=0 ORDER BY sort_order,name COLLATE NOCASE,id",
+                "SELECT id,name,parent_id,inventory_type,source,sort_order FROM inventory_groups WHERE deleted=0 ORDER BY sort_order,name COLLATE NOCASE,id",
                 null,
             ).use { cursor ->
                 while (cursor.moveToNext()) rows += WarehouseNode(
                     cursor.getString(0), cursor.getString(1),
                     if (cursor.isNull(2)) null else cursor.getString(2),
-                    cursor.getString(3), cursor.getString(4),
+                    cursor.getString(3), cursor.getString(4), cursor.getInt(5),
                 )
             }
             rows
@@ -118,7 +120,9 @@ internal fun WarehouseTreeScreen(
         }
     }
 
-    val availableParents = groups.filter { node ->
+    // Preserve tree order for parent selection: root branches first, then their
+    // first-level children in sort_order order. Depth is expressed with indentation.
+    val availableParents = groups.orderedWarehouseTree().filter { node ->
         groups.rootOf(node) in setOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root") &&
             groups.countDepth(node) in 0..1
     }
@@ -149,7 +153,7 @@ internal fun WarehouseTreeScreen(
                     val isRoot = node.id in setOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root")
                     Row(
                         Modifier.fillMaxWidth().padding(start = (depth * 18).dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Card(Modifier.weight(1f)) {
                             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -161,27 +165,20 @@ internal fun WarehouseTreeScreen(
                                     enabled = hasChildren,
                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                 ) { Text(if (!hasChildren) "·" else if (node.id in expandedNodeIds) "▾" else "▸") }
-                                Column(Modifier.weight(1f)) {
-                                    Text(node.name, style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        when {
-                                            isRoot -> "根仓库"
-                                            node.parentId == "lcsc-component-library" -> "元件种类"
-                                            groups.rootOf(node) == "filament-warehouse-root" -> if (depth == 1) "耗材品牌" else "耗材种类"
-                                            groups.rootOf(node) == "misc-warehouse-root" -> if (depth == 1) "零件一级分类" else "零件二级分类"
-                                            else -> if (depth == 1) "元件种类" else "元件封装"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                TextButton(onClick = {
-                                    val path = groups.pathOf(node).joinToString(" / ")
-                                    onPrintLabel(node.id, path)
-                                }) { Text("标签") }
+                                Text(node.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                TextButton(
+                                    onClick = {
+                                        val path = groups.pathOf(node).joinToString(" / ")
+                                        onPrintLabel(node.id, path)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                ) { Text("标签") }
                                 if (!isRoot) {
-                                    TextButton(onClick = { editing = node; name = node.name; editorVisible = true }) { Text("重命名") }
-                                    TextButton(onClick = { deleteTarget = node }, enabled = !busy) { Text("删除") }
+                                    TextButton(
+                                        onClick = { editActionsTarget = node },
+                                        enabled = !busy,
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    ) { Text("编辑") }
                                 }
                             }
                         }
@@ -271,6 +268,31 @@ internal fun WarehouseTreeScreen(
         )
     }
 
+    editActionsTarget?.let { node ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) editActionsTarget = null },
+            title = { Text("编辑分类") },
+            text = { Text("${node.name}\n选择要执行的操作。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    editing = node
+                    name = node.name
+                    editorVisible = true
+                    editActionsTarget = null
+                }) { Text("重命名") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(enabled = !busy, onClick = {
+                        deleteTarget = node
+                        editActionsTarget = null
+                    }) { Text("删除") }
+                    TextButton(onClick = { editActionsTarget = null }) { Text("取消") }
+                }
+            },
+        )
+    }
+
     deleteTarget?.let { node ->
         AlertDialog(
             onDismissRequest = { if (!busy) deleteTarget = null },
@@ -332,13 +354,28 @@ private fun List<WarehouseNode>.pathOf(node: WarehouseNode): List<String> {
     return result
 }
 
+private fun List<WarehouseNode>.orderedWarehouseTree(): List<WarehouseNode> {
+    val roots = listOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root")
+    val result = mutableListOf<WarehouseNode>()
+    fun visit(parentId: String) {
+        filter { it.parentId == parentId }
+            .sortedWith(compareBy<WarehouseNode> { it.sortOrder }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id })
+            .forEach { child ->
+                result += child
+                visit(child.id)
+            }
+    }
+    roots.forEach { id -> firstOrNull { it.id == id }?.let { root -> result += root; visit(root.id) } }
+    return result
+}
+
 private fun List<WarehouseNode>.visibleWarehouseTree(expanded: Set<String>): List<WarehouseNode> {
     val roots = listOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root")
     val result = mutableListOf<WarehouseNode>()
     fun visit(parentId: String) {
         if (parentId !in expanded) return
         filter { it.parentId == parentId }
-            .sortedBy { it.name.lowercase() }
+            .sortedWith(compareBy<WarehouseNode> { it.sortOrder }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id })
             .forEach { child ->
                 result += child
                 visit(child.id)

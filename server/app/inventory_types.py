@@ -167,6 +167,8 @@ class FilamentDraft(BaseModel):
     brand: str = Field(min_length=1, max_length=120)
     color_name: str = Field(min_length=1, max_length=120)
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    color_stops_json: str | None = None
+    min_stock_g: str = "0"
     diameter_mm: str = "1.75"
     initial_weight_g: str
     remaining_weight_g: str
@@ -182,7 +184,22 @@ class FilamentDraft(BaseModel):
             raise ValueError("This field is required.")
         return value
 
-    @field_validator("diameter_mm", "initial_weight_g", "remaining_weight_g", "spool_weight_g")
+    @field_validator("color_stops_json")
+    @classmethod
+    def validate_color_stops(cls, value: str | None):
+        if value is None or not value.strip():
+            return None
+        try:
+            stops = json.loads(value)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("Invalid filament color stops.") from exc
+        if not isinstance(stops, list) or not 2 <= len(stops) <= 16 or any(
+            not isinstance(stop, str) or re.fullmatch(r"#[0-9a-fA-F]{6}", stop) is None for stop in stops
+        ):
+            raise ValueError("Filament gradients require 2 to 16 HEX color stops.")
+        return json.dumps([stop.upper() for stop in stops], separators=(",", ":"))
+
+    @field_validator("diameter_mm", "initial_weight_g", "remaining_weight_g", "spool_weight_g", "min_stock_g")
     @classmethod
     def nonnegative_decimal(cls, value):
         if value is None:
@@ -203,6 +220,8 @@ class FilamentDraft(BaseModel):
             raise ValueError("Remaining weight cannot exceed initial weight.")
         if Decimal(self.diameter_mm) <= 0:
             raise ValueError("Diameter must be greater than zero.")
+        if Decimal(self.min_stock_g) < 0:
+            raise ValueError("Minimum stock cannot be negative.")
         return self
 
 
@@ -223,8 +242,10 @@ class MiscDraft(BaseModel):
         if value is None or not value.strip():
             return None
         value = value.strip()
+        if re.fullmatch(r"本地图片：[0-9a-f]{64}\.(?:png|jpg)", value):
+            return value
         if not value.startswith(("https://", "http://")):
-            raise ValueError("图片地址必须使用 HTTP 或 HTTPS。")
+            raise ValueError("图片地址必须使用 HTTP 或 HTTPS，或使用本地图片标识。")
         return value
 
 
@@ -638,8 +659,8 @@ def create_filament(draft: FilamentDraft, settings: Settings = Depends(get_setti
         if db.execute("SELECT 1 FROM filament_inventory WHERE id=?", (item_id,)).fetchone(): raise HTTPException(409,"Filament ID already exists.")
         group_id = draft.group_id
         _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
-        db.execute("""INSERT INTO filament_inventory(id,material,brand,color_name,color_hex,diameter_mm,initial_weight_g,remaining_weight_g,spool_weight_g,sku,note,group_id,updated_at,sync_revision)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (item_id,draft.material,draft.brand,draft.color_name,draft.color_hex,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev))
+        db.execute("""INSERT INTO filament_inventory(id,material,brand,color_name,color_hex,color_stops_json,diameter_mm,initial_weight_g,remaining_weight_g,min_stock_g,spool_weight_g,sku,note,group_id,updated_at,sync_revision)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (item_id,draft.material,draft.brand,draft.color_name,draft.color_hex,draft.color_stops_json,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.min_stock_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev))
         movement_id = f"move-{uuid4()}"
         db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)", (movement_id,"filament",item_id,"inbound",draft.initial_weight_g,"g","初始入库",now,now,rev))
     return _row(db.execute("SELECT * FROM filament_inventory WHERE id=?", (item_id,)).fetchone())
@@ -657,8 +678,8 @@ def update_filament(item_id: str, draft: FilamentDraft, settings: Settings = Dep
         _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
         old_remaining = Decimal(existing["remaining_weight_g"])
         new_remaining = Decimal(draft.remaining_weight_g)
-        db.execute("""UPDATE filament_inventory SET material=?,brand=?,color_name=?,color_hex=?,diameter_mm=?,initial_weight_g=?,remaining_weight_g=?,spool_weight_g=?,sku=?,note=?,group_id=?,updated_at=?,sync_revision=? WHERE id=?""",
-            (draft.material,draft.brand,draft.color_name,draft.color_hex,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev,item_id))
+        db.execute("""UPDATE filament_inventory SET material=?,brand=?,color_name=?,color_hex=?,color_stops_json=?,diameter_mm=?,initial_weight_g=?,remaining_weight_g=?,min_stock_g=?,spool_weight_g=?,sku=?,note=?,group_id=?,updated_at=?,sync_revision=? WHERE id=?""",
+            (draft.material,draft.brand,draft.color_name,draft.color_hex,draft.color_stops_json,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.min_stock_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev,item_id))
         difference = new_remaining - old_remaining
         if difference != 0:
             db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)",

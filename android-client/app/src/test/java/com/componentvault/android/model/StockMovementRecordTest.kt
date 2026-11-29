@@ -25,6 +25,18 @@ class StockMovementRecordTest {
         assertEquals(-2147483648L, record("outbound", Int.MIN_VALUE).quantityChange)
     }
 
+    @Test
+    fun typedInventoryHistoryPreservesFractionalWeightAndTransferEvents() {
+        val outbound = record("outbound", 0).copy(
+            inventoryType = "filament", quantityText = "12.500", quantityUnit = "g",
+        )
+        val transfer = record("adjustment", 0).copy(
+            inventoryType = "misc", quantityText = "0", quantityUnit = "件", reason = "零件分类转移",
+        )
+        assertEquals("-12.5 g", outbound.typedQuantityLabel)
+        assertEquals("分类转移", transfer.typedQuantityLabel)
+    }
+
     private fun record(type: String, quantity: Int) = StockMovementRecord(
         id = "movement", componentId = "component", componentSku = "C70565",
         componentName = "Crystal", movementType = type, quantity = quantity,

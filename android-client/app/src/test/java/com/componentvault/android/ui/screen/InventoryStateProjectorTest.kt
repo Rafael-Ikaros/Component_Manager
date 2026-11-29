@@ -1,6 +1,7 @@
 package com.componentvault.android.ui.screen
 
 import com.componentvault.android.model.ComponentRecord
+import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.model.ComponentAllocationRecord
 import com.componentvault.android.model.InventoryFiltersUiState
 import com.componentvault.android.model.InventoryStockFilter
@@ -93,6 +94,30 @@ class InventoryStateProjectorTest {
         assertEquals(listOf("A", "B"), projector.inventory(
             InventoryFiltersUiState(), null,
         ).availableLocations)
+    }
+
+    @Test
+    fun packageFilterIsUniqueAcrossCategoriesAndCombinesWithCategoryFilter() {
+        val resistor = stocked.copy(id = "resistor-0603", category = "电阻", packageName = "0603")
+        val capacitor = stocked.copy(id = "capacitor-0603", category = "电容", packageName = "0603")
+        val capacitor0805 = stocked.copy(id = "capacitor-0805", category = "电容", packageName = "0805")
+        val projector = InventoryStateProjector(
+            components = listOf(resistor, capacitor, capacitor0805),
+            movements = emptyList(), issuedQuantities = emptyMap(), locations = emptyList(), allocations = emptyList(),
+            warehouseFilter = WarehouseTreeRepository.ComponentFilterSnapshot(
+                categories = listOf("电容", "电阻"),
+                categoryByComponentId = mapOf(
+                    resistor.id to "电阻", capacitor.id to "电容", capacitor0805.id to "电容",
+                ),
+                packageLeafIds = setOf("resistor-0603-leaf", "capacitor-0603-leaf", "capacitor-0805-leaf"),
+            ),
+        )
+
+        assertEquals(listOf("0603", "0805"), projector.inventory(InventoryFiltersUiState(), null).availableLocations)
+        assertEquals(
+            listOf("capacitor-0603"),
+            projector.inventory(InventoryFiltersUiState(category = "电容", location = "0603"), null).list.items.map { it.id },
+        )
     }
 
     @Test

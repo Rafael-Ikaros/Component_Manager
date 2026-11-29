@@ -58,7 +58,7 @@ internal fun visibleMovementsForActiveComponents(
     includeDeletedComponents: Boolean,
 ): List<StockMovementRecord> =
     if (includeDeletedComponents || activeComponentIds == null) items
-    else items.filter { it.componentId in activeComponentIds }
+    else items.filter { it.inventoryType != "component" || it.componentId in activeComponentIds }
 @Composable
 internal fun MovementsScreen(
     contentPadding: PaddingValues,
@@ -419,7 +419,7 @@ private fun MovementMasterPane(
                 MovementHistoryRow(
                     movement = movement,
                     selected = movement.id == uiState.selectedMovementId,
-                    componentDeleted = uiState.activeComponentIds?.let { movement.componentId !in it } == true,
+                    componentDeleted = movement.inventoryType == "component" && uiState.activeComponentIds?.let { movement.componentId !in it } == true,
                     onClick = { onSelectMovement(movement.id) },
                 )
             }
