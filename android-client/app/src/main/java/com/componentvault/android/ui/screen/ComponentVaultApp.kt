@@ -106,6 +106,7 @@ internal fun ComponentVaultApp(
     var componentEditorImportCandidate by rememberSaveable(stateSaver = ComponentImportCandidateSaver) { mutableStateOf<ComponentImportCandidate?>(null) }
     var labelPrintSeed by rememberSaveable(stateSaver = LabelSeedSaver) { mutableStateOf<ComponentLabelSeed?>(null) }
     var labelPrintVisible by rememberSaveable { mutableStateOf(false) }
+    var labelPrintEntry by rememberSaveable { mutableStateOf(LabelPrintEntry.Default) }
     var labelPrintComponentIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var labelToolPickerVisible by rememberSaveable { mutableStateOf(false) }
     var locationLabelPickerVisible by rememberSaveable { mutableStateOf(false) }
@@ -497,6 +498,18 @@ internal fun ComponentVaultApp(
                     labelPrintVisible = true
                 },
                 onBack = { labelToolPickerVisible = false; labelPrintFromToolPicker = false },
+                onOpenPrinters = {
+                    labelPrintEntry = LabelPrintEntry.Printers
+                    labelPrintFromToolPicker = true
+                    labelToolPickerVisible = false
+                    labelPrintVisible = true
+                },
+                onOpenQueue = {
+                    labelPrintEntry = LabelPrintEntry.Queue
+                    labelPrintFromToolPicker = true
+                    labelToolPickerVisible = false
+                    labelPrintVisible = true
+                },
                 onOpenLocationLabels = {
                     labelToolPickerVisible = false
                     locationLabelPickerVisible = true
@@ -522,6 +535,11 @@ internal fun ComponentVaultApp(
                 components = uiState.availableComponents,
                 initialSeed = labelPrintSeed,
                 initialComponentIds = labelPrintComponentIds,
+                entry = when {
+                    labelPrintEntry != LabelPrintEntry.Default -> labelPrintEntry
+                    labelPrintFromToolPicker || locationLabelTargetId != null -> LabelPrintEntry.Template
+                    else -> LabelPrintEntry.Default
+                },
                 initialToolTemplate = if (labelPrintSeed != null) LabelToolTemplate.Component else labelToolTemplate,
                 initialFreeTitle = locationLabelTargetId?.let { id ->
                     uiState.inventory.storageLocations.firstOrNull { it.id == id }?.let { location ->
@@ -531,6 +549,7 @@ internal fun ComponentVaultApp(
                 initialFreeQrPayload = locationLabelTargetId?.let(LocationQrCodec::encode),
                 onDismiss = {
                     labelPrintVisible = false
+                    labelPrintEntry = LabelPrintEntry.Default
                     labelPrintSeed = null
                     labelPrintComponentIds = emptyList()
                     if (locationLabelTargetId != null && !locationLabelPickerVisible) storageLocationsVisible = true

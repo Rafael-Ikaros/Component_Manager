@@ -10,8 +10,8 @@
     <string name="v2_label_component_hint">型号、封装与识别码</string>
     <string name="v2_label_location">库位二维码</string>
     <string name="v2_label_location_hint">以库位编码定位</string>
-    <string name="v2_label_bluetooth">蓝牙打印</string>
-    <string name="v2_label_bluetooth_hint">打印机、纸张与队列</string>
+    <string name="v2_label_bluetooth">蓝牙打印机</string>
+    <string name="v2_label_bluetooth_hint">已配对设备和打印协议</string>
     <string name="v2_label_other_templates">其他标签模板</string>
     <string name="v2_feedback_kind">问题类型</string>
     <string name="v2_feedback_interface">界面与交互</string>

@@ -22,6 +22,7 @@ import com.componentvault.android.R
 import com.componentvault.android.data.bom.BomParser
 import com.componentvault.android.data.bom.BomReleaseLine
 import com.componentvault.android.data.bom.BomReleasePreview
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,11 +40,13 @@ class BomPreviewShortViewportUiTest {
         val context = RuntimeEnvironment.getApplication()
         val parsed = BomParser.parseCsv("SKU,Qty\nDEV23-003,1".toByteArray(), "Short viewport preview", 1)
         val requirement = parsed.requirements.single()
+        val source = byteArrayOf(1)
         compose.runOnUiThread {
             ViewModelProvider(compose.activity)[BomImportSession::class.java].apply {
                 initialized = true
                 entryMode = BomImportMode.Bom
                 selectedMode.value = BomImportMode.Bom
+                fileBytes.value = source
                 fileName.value = "dev23-bom-15-rows.xlsx"
                 projectName.value = parsed.projectName
                 expandedSearches.value = setOf(requirement.identity.canonicalKey)
@@ -59,12 +62,27 @@ class BomPreviewShortViewportUiTest {
                 }
             }
         }
+        compose.onNodeWithText(context.getString(R.string.v2_bom_ready_shortage, 0, 0)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.v2_bom_unmatched_skipped, 1, 0)).assertIsDisplayed()
+        compose.onNodeWithTag("bom_preview_list").performScrollToNode(hasText(context.getString(R.string.v2_bom_show_cost_details)))
+        compose.onNodeWithText(context.getString(R.string.v2_bom_show_cost_details)).performClick()
+        compose.onNodeWithTag("bom_preview_list").performScrollToNode(hasText(context.getString(R.string.v2_bom_hide_cost_details)))
+        compose.onNodeWithText(context.getString(R.string.v2_bom_hide_cost_details)).performClick()
         compose.onNodeWithTag("bom_preview_list").performScrollToNode(hasText(context.getString(R.string.bom_match_search_label)))
         compose.onNodeWithText(context.getString(R.string.bom_match_search_label))
             .performScrollTo().assertIsDisplayed().performClick().performTextInput("DEV23")
         compose.onNodeWithText("DEV23", substring = false).assertIsDisplayed()
         compose.onNodeWithTag("bom_preview_list").performScrollToNode(hasText("导出缺料 CSV"))
         compose.onNodeWithText("导出缺料 CSV").performScrollTo().assertIsDisplayed()
+
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText(context.getString(R.string.bom_match_inventory)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.bom_exit_title)).assertDoesNotExist()
+        compose.runOnIdle {
+            assertSame(source, ViewModelProvider(compose.activity)[BomImportSession::class.java].fileBytes.value)
+        }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText(context.getString(R.string.bom_exit_title)).assertIsDisplayed()
     }
 }
 

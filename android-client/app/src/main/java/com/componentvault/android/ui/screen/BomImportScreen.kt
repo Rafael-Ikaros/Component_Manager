@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
@@ -43,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -74,6 +77,7 @@ import kotlinx.coroutines.withContext
 
 internal enum class BomImportMode { Bom, Migration }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BomImportScreen(
     viewModel: InventoryViewModel,
@@ -119,6 +123,7 @@ internal fun BomImportScreen(
     var inspection by session.inspection
     var columnMapping by session.columnMapping
     var preview by session.preview
+    var showBomSetup by session.showBomSetup
     var hubPreview by session.hubPreview
     var selections by session.selections
     var searchQueries by session.searchQueries
@@ -140,6 +145,25 @@ internal fun BomImportScreen(
     var materialQuery by session.materialQuery
     var showSavedPresets by session.showSavedPresets
     var replaceSourceAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showMaterialSearch by rememberSaveable { mutableStateOf(false) }
+    var showCostDetails by rememberSaveable { mutableStateOf(false) }
+    var requestedResultScroll by rememberSaveable { mutableStateOf(false) }
+    val resultListState = rememberLazyListState()
+
+    LaunchedEffect(requestedResultScroll, preview != null, showBomSetup) {
+        if (requestedResultScroll && preview != null && !showBomSetup) {
+            resultListState.scrollToItem(0)
+            requestedResultScroll = false
+        }
+    }
+
+    fun openBomSetup() {
+        showBomSetup = true
+        if (!releaseApplied) {
+            message = ""
+            messageIsError = false
+        }
+    }
 
     fun newMaterialDraft() = emptyProjectMaterials(context.getString(R.string.bom_task_bom), context.getString(R.string.materials_manual))
 
@@ -212,7 +236,13 @@ internal fun BomImportScreen(
         val onResult: (Result<BomReleasePreview>) -> Unit = { result ->
             if (session.isCurrent(token)) {
                 busy = false
-                result.onSuccess { preview = it; message = context.getString(R.string.bom_matching_done); messageIsError = false }
+                result.onSuccess {
+                    preview = it
+                    if (showBomSetup) requestedResultScroll = true
+                    showBomSetup = false
+                    message = context.getString(R.string.bom_matching_done)
+                    messageIsError = false
+                }
                     .onFailure {
                         preview = null
                         message = it.message ?: "BOM 解析失败。"
@@ -373,7 +403,6 @@ internal fun BomImportScreen(
         }
     }
 
-    val resultListState = rememberLazyListState()
     val releaseReview = preview?.takeIf { confirmKind == "bom" }
     if (releaseReview != null) {
         ProjectReleaseReview(
@@ -390,6 +419,7 @@ internal fun BomImportScreen(
                     busy = false
                     confirmKind = null
                     message = result.message
+                    requestedResultScroll = true
                     messageIsError = result.outcome == com.componentvault.android.data.bom.BomReleaseOutcome.REJECTED
                     releaseApplied = result.outcome != com.componentvault.android.data.bom.BomReleaseOutcome.REJECTED
                 }
@@ -406,13 +436,14 @@ internal fun BomImportScreen(
         }),
         onBack = {
             when {
-                preview != null || hubPreview != null || fileBytes != null || activePreset != null -> exitPending = true
+                selectedMode == BomImportMode.Bom && preview != null && !showBomSetup -> openBomSetup()
+                hubPreview != null || fileBytes != null || activePreset != null -> exitPending = true
                 initialMode == null && selectedMode != null -> selectedMode = null
                 else -> { session.resetSession(); onDismiss() }
             }
         },
         caption = if (selectedMode == BomImportMode.Bom) when {
-            preview != null -> stringResource(R.string.v2_bom_results_caption)
+            preview != null && !showBomSetup -> stringResource(R.string.v2_bom_results_caption)
             else -> stringResource(R.string.bom_task_bom_description)
         } else null,
         navigationEnabled = !busy,
@@ -448,7 +479,7 @@ internal fun BomImportScreen(
             }
             return@SettingsRouteScaffold
         }
-        if (preview == null && hubPreview == null) {
+        if (showBomSetup || preview == null && hubPreview == null) {
             Column(Modifier.fillMaxSize().padding(scaffoldPadding).consumeWindowInsets(scaffoldPadding).imePadding()) {
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -635,7 +666,14 @@ internal fun BomImportScreen(
                 if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (message.isNotBlank()) item { StatusMessage(message, messageIsError) }
             }
-            if (fileBytes != null || activePreset != null) {
+            if (showBomSetup && releaseApplied && preview != null) {
+                Button(
+                    onClick = { showBomSetup = false },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(15.dp),
+                ) { Text(stringResource(R.string.v2_bom_back_to_results)) }
+            } else if (fileBytes != null || activePreset != null) {
                 Button(
                     onClick = ::requestPreview,
                     enabled = !busy && !releaseApplied && (selectedMode != BomImportMode.Bom || inspection != null || activePreset != null),
@@ -651,7 +689,7 @@ internal fun BomImportScreen(
             modifier = Modifier.fillMaxSize().padding(scaffoldPadding).consumeWindowInsets(scaffoldPadding).imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val previewHeader: @Composable () -> Unit = {
+            val previewHeader: @Composable (Boolean) -> Unit = { showStatus ->
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         if (selectedMode == BomImportMode.Bom) {
@@ -663,7 +701,7 @@ internal fun BomImportScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (message.isNotBlank()) StatusMessage(message, messageIsError)
+                    if (showStatus && message.isNotBlank()) StatusMessage(message, messageIsError)
                 }
             }
             preview?.let { current ->
@@ -675,6 +713,7 @@ internal fun BomImportScreen(
             val problemLines = current.matchingLines.filter { it.componentId == null || it.componentId in shortageIds }
             val visibleLines = if (showAllLines) current.matchingLines else problemLines
             val readyCount = current.matchingLines.size - problemLines.size
+            val unmatchedCount = problemLines.count { it.componentId == null }
             val procurementProjectKey = BomProcurementStore.projectKey(current.parsed)
             val procurementEntries = procurement.entries.filter { it.projectKey == procurementProjectKey }
             val procurementByRequirement = procurementEntries.associateBy { it.requirementCanonicalKey }
@@ -684,55 +723,48 @@ internal fun BomImportScreen(
                 state = resultListState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item { previewHeader() }
-                if (!releaseApplied) item {
+                item {
+                    val prioritizeStatus = message.isNotBlank() && (releaseApplied || messageIsError)
+                    if (prioritizeStatus) StatusMessage(message, messageIsError)
+                    if (!releaseApplied) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(
+                            stringResource(R.string.v2_bom_ready_shortage, readyCount, problemLines.size - unmatchedCount),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            stringResource(R.string.v2_bom_unmatched_skipped, unmatchedCount, skippedRequirements.size),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    previewHeader(!prioritizeStatus)
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                item {
+                    ProjectCostSection(current, showCostDetails) { showCostDetails = !showCostDetails }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { showAllLines = !showAllLines }, modifier = Modifier.weight(1f, fill = false)) {
+                            Text(stringResource(if (showAllLines) R.string.bom_show_issues else R.string.bom_show_all, current.matchingLines.size))
+                        }
+                        if (!releaseApplied) {
+                            TextButton(
+                                enabled = !busy,
+                                onClick = { showMaterialSearch = !showMaterialSearch },
+                                modifier = Modifier.weight(1f, fill = false),
+                            ) {
+                                Text(stringResource(if (showMaterialSearch) R.string.v2_bom_hide_material_search else R.string.v2_bom_add_material))
+                            }
+                        }
+                    }
+                }
+                if (showMaterialSearch && !releaseApplied) item {
                     ProjectMaterialPicker(viewModel, materialQuery, { materialQuery = it }, !busy) { component ->
                         runCatching { editableDraft().addMaterial(component) }.onSuccess {
                             activePreset = it; selections = it.selections; materialQuery = ""; showAllLines = true
                             requestPreview()
                         }.onFailure { message = context.getString(R.string.materials_edit_failed); messageIsError = true }
                     }
-                }
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(stringResource(R.string.bom_match_counts, readyCount, problemLines.size, skippedRequirements.size), style = MaterialTheme.typography.titleMedium)
-                        ProjectCostSection(current)
-                        Text(
-                            stringResource(if (current.canCommit) R.string.bom_ready_to_review else if (current.lines.isEmpty()) R.string.bom_restore_to_release else R.string.bom_resolve_hint),
-                            color = if (current.canCommit) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                        )
-                        TextButton(onClick = { showAllLines = !showAllLines }) {
-                            Text(if (showAllLines) stringResource(R.string.bom_show_issues) else stringResource(R.string.bom_show_all, current.matchingLines.size))
-                        }
-                    }
-                }
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            enabled = !busy && !releaseApplied,
-                            onClick = { presetToSave = current },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(15.dp),
-                        ) { Text(stringResource(R.string.bom_save_preset)) }
-                        FilledTonalButton(
-                            enabled = !busy && !releaseApplied,
-                            onClick = {
-                                activePreset = editableDraft()
-                                preview = null
-                            },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(15.dp),
-                        ) { Text(stringResource(R.string.materials_settings)) }
-                    }
-                }
-                item {
-                    BomProcurementSummary(
-                        inTransit = procurementEntries.count { it.status == BomProcurementStatus.InTransit },
-                        arrived = procurementEntries.count { it.status == BomProcurementStatus.ArrivedNeedsReview },
-                        error = procurement.error,
-                        enabled = !procurement.busy,
-                        onReload = procurement::refresh,
-                    )
                 }
                 if (visibleLines.isEmpty()) item {
                     Text(stringResource(R.string.bom_no_issues), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -884,8 +916,31 @@ internal fun BomImportScreen(
                         }
                     }
                 }
+                if (!releaseApplied) item {
+                    Text(
+                        stringResource(if (current.canCommit) R.string.bom_ready_to_review else if (current.lines.isEmpty()) R.string.bom_restore_to_release else R.string.bom_resolve_hint),
+                        color = if (current.canCommit) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    )
+                }
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BomProcurementSummary(
+                        inTransit = procurementEntries.count { it.status == BomProcurementStatus.InTransit },
+                        arrived = procurementEntries.count { it.status == BomProcurementStatus.ArrivedNeedsReview },
+                        error = procurement.error,
+                        enabled = !procurement.busy,
+                        onReload = procurement::refresh,
+                    )
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(enabled = !busy, onClick = ::openBomSetup) {
+                            Text(stringResource(R.string.bom_exit_back_to_setup))
+                        }
+                        if (!releaseApplied) {
+                            TextButton(enabled = !busy, onClick = { presetToSave = current }) {
+                                Text(stringResource(R.string.bom_save_preset))
+                            }
+                        }
                         OutlinedButton(
                             enabled = !busy,
                             onClick = { exportPicker.launch("${fileName.substringBeforeLast('.').ifBlank { "bom" }}-缺料.csv") },
@@ -912,14 +967,20 @@ internal fun BomImportScreen(
                 onClick = { confirmKind = "bom" },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(15.dp),
-            ) { Text(stringResource(R.string.bom_review_release, current.lines.size)) }
+            ) {
+                Text(when {
+                    releaseApplied -> stringResource(R.string.v2_bom_release_completed)
+                    problemLines.isNotEmpty() -> stringResource(R.string.v2_bom_resolve_first, problemLines.size)
+                    else -> stringResource(R.string.bom_review_release, current.lines.size)
+                })
+            }
             }
             hubPreview?.let { current ->
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                item { previewHeader() }
+                item { previewHeader(true) }
                 items(current.components, key = { it.sourceIndex }) { item ->
                     BomPanel {
                         Column(Modifier.padding(16.dp)) {
@@ -989,7 +1050,7 @@ internal fun BomImportScreen(
             text = {
                 Column {
                     Text(stringResource(R.string.bom_exit_message))
-                    if (preview != null || hubPreview != null) {
+                    if (hubPreview != null) {
                         TextButton(onClick = {
                             preview = null
                             hubPreview = null
@@ -1291,22 +1352,22 @@ private fun BomPanel(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ProjectCostSection(current: BomReleasePreview) {
+private fun ProjectCostSection(current: BomReleasePreview, expanded: Boolean, onToggle: () -> Unit) {
     val costs = com.componentvault.android.data.bom.BomCostSummary.calculate(current.lines, current.parsed.productionSets)
     val batch = costs.knownSubtotal.setScale(2, java.math.RoundingMode.HALF_EVEN).toPlainString()
     val perSet = costs.perSetKnownSubtotal.setScale(2, java.math.RoundingMode.HALF_EVEN).toPlainString()
-    Column {
-        SettingsStatusRow(
-            stringResource(if (costs.complete) R.string.v2_bom_cost_batch else R.string.v2_bom_cost_batch_known),
-            batch,
-        )
-        SettingsStatusRow(
-            stringResource(if (costs.complete) R.string.v2_bom_cost_per_set else R.string.v2_bom_cost_per_set_known),
-            perSet,
-        )
-        if (costs.missingLines.isNotEmpty()) {
-            SettingsStatusRow(stringResource(R.string.v2_bom_cost_missing), costs.missingLines.size.toString())
-        }
+    Text(
+        stringResource(
+            if (costs.complete) R.string.v2_bom_cost_compact else R.string.v2_bom_cost_compact_known,
+            perSet, batch, costs.missingLines.size,
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    TextButton(onClick = onToggle) {
+        Text(stringResource(if (expanded) R.string.v2_bom_hide_cost_details else R.string.v2_bom_show_cost_details))
+    }
+    if (expanded) {
         costs.missingLines.forEach { line ->
             Text(
                 stringResource(

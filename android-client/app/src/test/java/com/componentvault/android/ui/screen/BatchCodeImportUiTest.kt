@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -110,6 +111,25 @@ class BatchCodeImportUiTest {
         parse()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("第 2 行：", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(BatchJlcDraftStore(context).load().rows.isEmpty())
+        assertEquals(10, runBlocking { repository.loadComponents().single().quantity })
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp")
+    fun longPasteKeepsBothImportActionsVisibleAndParsesEveryLine() {
+        open()
+        val text = (1..20).joinToString("\n") { "C70565 1" }
+        compose.onNodeWithTag("batch_codes_input").performScrollTo().performTextReplacement(text)
+
+        compose.onNodeWithTag("batch_codes_xlsx").assertIsDisplayed()
+        compose.onNodeWithTag("batch_codes_parse").assertIsDisplayed()
+        parse()
+        waitForReviewedImport()
+
+        val quantity = context.getString(R.string.batch_selected_quantity, 20L)
+        compose.onNodeWithTag("batch_inbound_list").performScrollToNode(hasText(quantity))
+        compose.onNodeWithText(quantity).assertIsDisplayed()
+        assertEquals("20", BatchJlcDraftStore(context).load().rows.single().quantityText)
         assertEquals(10, runBlocking { repository.loadComponents().single().quantity })
     }
 

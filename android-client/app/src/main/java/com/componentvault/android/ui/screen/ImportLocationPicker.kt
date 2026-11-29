@@ -48,7 +48,7 @@ internal fun ImportLocationPicker(
     val repository = remember(context) { InventoryRepository(context) }
     val scope = rememberCoroutineScope()
     var locations by remember(storageLocations) { mutableStateOf(storageLocations.filterNot(StorageLocationRecord::deleted)) }
-    LaunchedEffect(storageLocations, value) { locations = repository.loadStorageLocations().filterNot(StorageLocationRecord::deleted) }
+    LaunchedEffect(storageLocations) { locations = repository.loadStorageLocations().filterNot(StorageLocationRecord::deleted) }
     var creating by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }

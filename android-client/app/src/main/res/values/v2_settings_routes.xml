@@ -10,8 +10,8 @@
     <string name="v2_label_component_hint">Model, package and identification code</string>
     <string name="v2_label_location">Location QR code</string>
     <string name="v2_label_location_hint">Find storage by location code</string>
-    <string name="v2_label_bluetooth">Bluetooth printing</string>
-    <string name="v2_label_bluetooth_hint">Printers, paper and queue</string>
+    <string name="v2_label_bluetooth">Bluetooth printers</string>
+    <string name="v2_label_bluetooth_hint">Paired devices and printer protocols</string>
     <string name="v2_label_other_templates">Other label templates</string>
     <string name="v2_feedback_kind">Issue type</string>
     <string name="v2_feedback_interface">Interface and interaction</string>

@@ -6,6 +6,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,8 +16,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -42,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
 import com.componentvault.android.data.BatchJlcCommitPlanner
@@ -80,7 +83,7 @@ import java.util.concurrent.atomic.AtomicLong
 private enum class BatchPage { Capture, Review, Pending }
 private enum class ProcessScope { Captured, Pending }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun BatchJlcInboundScreen(
     appPreferences: AppPreferences,
@@ -401,6 +404,7 @@ internal fun BatchJlcInboundScreen(
     }
     val reviewSummary = planResult.getOrNull()?.groupBy { it.sku to it.location }.orEmpty()
     val reviewSkuCount = reviewSummary.keys.map { it.first }.distinct().size
+    val selectedQuantity = planResult.getOrNull()?.sumOf { it.quantity.toLong() }
 
     fun retryPending() {
         val token = generation
@@ -449,8 +453,6 @@ internal fun BatchJlcInboundScreen(
                 ) { Text(stringResource(if (selectedReady.any { it.id.startsWith("order-") }) R.string.lcsc_order_commit_action else R.string.batch_commit)) }
                 BatchPage.Capture -> Unit
             }
-            TextButton(onClick = { confirmClear = true }, enabled = !processing && !committing,
-                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.batch_clear)) }
             if (saveFailed) OutlinedButton(onClick = { save(draft) }, enabled = !saving,
                 modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.batch_retry_save)) }
         }
@@ -462,48 +464,34 @@ internal fun BatchJlcInboundScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val colors = MaterialTheme.colorScheme
                     BatchPage.entries.forEach { candidate ->
-                        item(key = candidate.name) {
-                            val count = draft.rows.count { it.status == when (candidate) {
-                                BatchPage.Capture -> BatchJlcStatus.Captured
-                                BatchPage.Review -> BatchJlcStatus.Ready
-                                BatchPage.Pending -> BatchJlcStatus.Pending
-                            } }
-                            val colors = MaterialTheme.colorScheme
-                            FilterChip(
-                                selected = page == candidate,
-                                onClick = { page = candidate },
-                                enabled = !busy,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(13.dp),
-                                border = null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = colors.surface,
-                                    labelColor = colors.onSurface,
-                                    selectedContainerColor = colors.primaryContainer,
-                                    selectedLabelColor = colors.onPrimaryContainer,
-                                ),
-                                label = { Text(stringResource(candidate.labelRes(), count)) },
-                            )
+                        val status = when (candidate) {
+                            BatchPage.Capture -> BatchJlcStatus.Captured
+                            BatchPage.Review -> BatchJlcStatus.Ready
+                            BatchPage.Pending -> BatchJlcStatus.Pending
                         }
+                        val count = draft.rows.count { it.status == status }
+                        FilterChip(
+                            selected = page == candidate,
+                            onClick = { page = candidate },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = colors.surface,
+                                labelColor = colors.onSurface,
+                                selectedContainerColor = colors.primaryContainer,
+                                selectedLabelColor = colors.onPrimaryContainer,
+                            ),
+                            label = { Text(stringResource(candidate.labelRes(), count)) },
+                        )
                     }
                 }
             }
             if (message.isNotBlank()) item { Text(message, color = MaterialTheme.colorScheme.primary) }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        val retryScope = if (page == BatchPage.Capture) ProcessScope.Captured else ProcessScope.Pending
-                        processJob = scope.launch { processRows(retryScope, generation) }
-                    }, enabled = !processing && !committing) { Text(stringResource(R.string.catalog_retry_eda)) }
-                    draft.rows.asSequence().mapNotNull { LcscPublicCatalog.domesticSearchUrl(it.sku) }.firstOrNull()?.let { url ->
-                        TextButton(onClick = { uriHandler.openUri(url) }) {
-                            Text(stringResource(R.string.catalog_open_domestic_browser))
-                        }
-                    }
-                }
-            }
             if (processing || committing) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -523,7 +511,7 @@ internal fun BatchJlcInboundScreen(
                     }
                 }
             }
-            item {
+            if (page == BatchPage.Capture) item {
                 if (busy) {
                     Text(locations.firstOrNull { it.id == globalLocation }?.name
                         ?: stringResource(R.string.batch_default_location))
@@ -587,17 +575,19 @@ internal fun BatchJlcInboundScreen(
                 }
                 BatchPage.Review, BatchPage.Pending -> {
                     if (page == BatchPage.Review) {
-                        if (selectedReady.isNotEmpty() && planResult.isSuccess) {
-                            item(key = "purchase-summary") { BatchPurchaseSummary(selectedReady) }
-                        }
                         item(key = "review-summary-control") {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(stringResource(R.string.batch_layout_summary_count, selectedReady.size, reviewSkuCount))
-                                TextButton(onClick = { summaryExpanded = !summaryExpanded }) {
-                                    Text(stringResource(
-                                        if (summaryExpanded) R.string.batch_layout_summary_collapse
-                                        else R.string.batch_layout_summary_expand,
-                                    ))
+                                if (selectedReady.isNotEmpty() && selectedQuantity != null) {
+                                    Text(stringResource(R.string.batch_selected_quantity, selectedQuantity),
+                                        style = MaterialTheme.typography.titleSmall)
+                                    BatchPurchaseSummary(selectedReady)
+                                    TextButton(onClick = { summaryExpanded = !summaryExpanded }) {
+                                        Text(stringResource(
+                                            if (summaryExpanded) R.string.batch_layout_summary_collapse
+                                            else R.string.batch_layout_summary_expand,
+                                        ))
+                                    }
                                 }
                             }
                         }
@@ -624,6 +614,20 @@ internal fun BatchJlcInboundScreen(
                     }
                 }
             }
+            draft.rows.asSequence().mapNotNull { LcscPublicCatalog.domesticSearchUrl(it.sku) }.firstOrNull()?.let { url ->
+                item {
+                    TextButton(onClick = { uriHandler.openUri(url) }, enabled = !busy) {
+                        Text(stringResource(R.string.catalog_open_domestic_browser))
+                    }
+                }
+            }
+            if ((page == BatchPage.Capture && draft.rows.isNotEmpty()) || loadFailed || saveFailed) {
+                item {
+                    TextButton(onClick = { confirmClear = true }, enabled = !processing && !committing && !saving) {
+                        Text(stringResource(R.string.batch_clear))
+                    }
+                }
+            }
         }
     }
     if (showCodeImport && loaded && !loadFailed) BatchCodeImportDialog(
@@ -641,6 +645,7 @@ internal fun BatchJlcInboundScreen(
         },
     )
     if (confirmClear) AlertDialog(
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = { confirmClear = false }, title = { Text(stringResource(R.string.batch_clear_title)) },
         text = { Text(stringResource(R.string.batch_clear_detail)) },
         confirmButton = { Button(onClick = {
@@ -667,6 +672,7 @@ internal fun BatchJlcInboundScreen(
         },
     )
     dialogMessage?.let { detail -> AlertDialog(
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = { dialogMessage = null },
         title = { Text(stringResource(R.string.batch_attention_title)) }, text = { Text(detail) },
         confirmButton = { Button(onClick = { dialogMessage = null; page = BatchPage.Pending }) {
@@ -746,7 +752,7 @@ private fun BatchPage.labelRes() = when (this) {
 
 @Composable
 private fun LocationSelector(locations: List<StorageLocationRecord>, value: String, enabled: Boolean, onChange: (String) -> Unit) {
-    Text(stringResource(R.string.batch_default_location), style = MaterialTheme.typography.bodySmall,
+    Text(stringResource(R.string.batch_row_location), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     ImportLocationMenu(value, locations, enabled, onChange)
 }
@@ -828,7 +834,8 @@ private fun BatchEditDialog(row: BatchJlcRow, locations: List<StorageLocationRec
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SettingsTextField(sku, { sku = it.uppercase() }, label = { Text(stringResource(R.string.batch_sku)) }, modifier = Modifier.fillMaxWidth())
-            SettingsTextField(quantity, { quantity = it }, label = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_quantity else R.string.batch_quantity)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(quantity, { quantity = it }, label = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_quantity else R.string.batch_quantity)) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             if (row.id.startsWith("order-")) Text(stringResource(R.string.lcsc_order_purchase_hint))
             PurchaseCostFields(
                 text = purchase.display(purchaseIsUnit, quantityValue),

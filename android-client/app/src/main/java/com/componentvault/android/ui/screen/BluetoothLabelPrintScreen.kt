@@ -77,6 +77,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -129,6 +130,8 @@ private data class PrintPreview(
     val fitsPrintArea: Boolean = true,
 )
 
+internal enum class LabelPrintEntry { Default, Template, Printers, Queue }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BluetoothLabelPrintScreen(
@@ -141,6 +144,7 @@ internal fun BluetoothLabelPrintScreen(
     initialFreeTitle: String? = null,
     initialFreeQrPayload: String? = null,
     initialComponentIds: List<String> = emptyList(),
+    entry: LabelPrintEntry = LabelPrintEntry.Default,
     onDismiss: () -> Unit,
 ) {
     val freeMode = initialToolTemplate !in setOf(
@@ -208,7 +212,7 @@ internal fun BluetoothLabelPrintScreen(
     var draftDesignJson by rememberSaveable { mutableStateOf("{}") }
     var pendingTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingTextTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingPaper by remember { mutableStateOf<Pair<M1TestPaperProfile, LabelMediaType>?>(null) }
+    var pendingPaper by remember { mutableStateOf<Triple<M1TestPaperProfile, LabelMediaType, () -> Unit>?>(null) }
     val draftDesigns = remember(draftDesignJson) { readLabelDrafts(draftDesignJson) }
     var templateId by rememberSaveable(selectedInitialTemplateId) { mutableStateOf(selectedInitialTemplateId) }
     var textTemplateId by rememberSaveable(initialTextTemplateId) { mutableStateOf(initialTextTemplateId) }
@@ -217,6 +221,7 @@ internal fun BluetoothLabelPrintScreen(
     var rotationText by rememberSaveable { mutableStateOf("0") }
     var restoredPaper by rememberSaveable { mutableStateOf(false) }
     var confirmNewQueue by remember { mutableStateOf(false) }
+    var returnToTemplateAfterClear by remember { mutableStateOf(false) }
     var reviewItemId by remember { mutableStateOf<String?>(null) }
     var previewQueueItemId by remember { mutableStateOf<String?>(null) }
     var localMessage by remember { mutableStateOf<String?>(null) }
@@ -227,8 +232,33 @@ internal fun BluetoothLabelPrintScreen(
     var editingFromConfirmation by rememberSaveable { mutableStateOf(false) }
     var hasShownQueue by rememberSaveable { mutableStateOf(false) }
     val queue = controller.queue
-    val hasQueue = queue.items.isNotEmpty() &&
-        (!startsInConfirmation || hasShownQueue || !controller.canReplaceCompletedQueue)
+    var queueLoadFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(controller.error, controller.loaded) {
+        if (controller.error == "queue_load_failed") queueLoadFailed = true
+        if (controller.loaded) queueLoadFailed = false
+    }
+    val printersOnly = entry == LabelPrintEntry.Printers
+    var queueRequested by rememberSaveable(entry) { mutableStateOf(entry == LabelPrintEntry.Queue) }
+    var queueBeforeSubmit by remember { mutableStateOf<LabelPrintQueue?>(null) }
+    val hasQueue = queue.items.isNotEmpty() && when (entry) {
+        LabelPrintEntry.Default -> !startsInConfirmation || hasShownQueue || !controller.canReplaceCompletedQueue
+        LabelPrintEntry.Template -> queueRequested || (queueBeforeSubmit?.let { it != queue } == true)
+        LabelPrintEntry.Printers -> false
+        LabelPrintEntry.Queue -> true
+    }
+    val templateBlocked = entry == LabelPrintEntry.Template && !hasQueue && queue.items.isNotEmpty() &&
+        (freeMode || !controller.canReplaceCompletedQueue)
+    val queueStatusOnly = !hasQueue && (entry == LabelPrintEntry.Queue || templateBlocked ||
+        (entry == LabelPrintEntry.Template && !controller.loaded))
+    val canEditDraft = !printersOnly && !queueStatusOnly && !hasQueue
+    LaunchedEffect(queue.items.isEmpty(), returnToTemplateAfterClear) {
+        if (returnToTemplateAfterClear && queue.items.isEmpty()) {
+            queueRequested = false
+            queueBeforeSubmit = null
+            showPrintView = false
+            returnToTemplateAfterClear = false
+        }
+    }
     var sheetPanel by remember { mutableStateOf<String?>(null) }
     var advancedGeometry by rememberSaveable { mutableStateOf(false) }
 
@@ -236,6 +266,9 @@ internal fun BluetoothLabelPrintScreen(
         if (controller.running) {
             leaveAfterStop = true
             confirmStop = true
+        } else if (printersOnly || queueStatusOnly || (hasQueue && entry != LabelPrintEntry.Default)) {
+            if (controller.working) controller.stop()
+            onDismiss()
         } else if (!hasQueue && !showPrintView && editingFromConfirmation) {
             editingFromConfirmation = false
             showPrintView = true
@@ -306,11 +339,12 @@ internal fun BluetoothLabelPrintScreen(
     LaunchedEffect(controller.loaded, hasQueue) {
         if (controller.loaded && hasQueue) {
             hasShownQueue = true
+            if (entry == LabelPrintEntry.Template) queueRequested = true
             showPrintView = true
         }
     }
-    LaunchedEffect(controller.loaded, hasQueue) {
-        if (controller.loaded && !hasQueue && !restoredPaper) {
+    LaunchedEffect(controller.loaded, canEditDraft) {
+        if (controller.loaded && canEditDraft && !restoredPaper) {
             val rememberedPaper = paperStore.last()
             val selectedPaper = initialPaper ?: rememberedPaper ?: if (initialSeed != null)
                 queue.paper.copy(rotationDegrees = 0) else queue.paper
@@ -322,17 +356,17 @@ internal fun BluetoothLabelPrintScreen(
             restoredPaper = true
         }
     }
-    val editable = !hasQueue && controller.loaded && restoredPaper && !controller.running && !controller.working
+    val editable = canEditDraft && controller.loaded && restoredPaper && !controller.running && !controller.working
     LaunchedEffect(paper, editable) {
         if (editable && paper != null) paperStore.saveLast(paper)
     }
     val previewQueueItem = if (hasQueue) queue.items.firstOrNull { it.id == previewQueueItemId }
         ?: queue.items.firstOrNull() else null
-    val previewFreeLabel = previewQueueItem?.freeLabel ?: if (!hasQueue) draftFreeLabel else null
+    val previewFreeLabel = previewQueueItem?.freeLabel ?: if (canEditDraft) draftFreeLabel else null
     val previewSeeds = if (hasQueue) {
         previewQueueItem?.seed?.let(::listOf).orEmpty()
     } else {
-        draftSelections.map { it.first }.distinct().let { seeds ->
+        draftSelections.takeIf { canEditDraft }.orEmpty().map { it.first }.distinct().let { seeds ->
             val focused = seeds.firstOrNull { it.sku == editingSku } ?: seeds.firstOrNull()
             if (focused == null) emptyList() else listOf(focused) + seeds.filterNot { it.sku == focused.sku }
         }
@@ -372,7 +406,7 @@ internal fun BluetoothLabelPrintScreen(
         item.design?.let { design -> (item.seed?.sku ?: "__free__") to design }
     }.toMap()
         else if (previewFreeLabel != null) activeDesign?.let { mapOf("__free__" to it) }.orEmpty()
-        else draftSelections.mapNotNull { (seed, _) ->
+        else previewSeeds.mapNotNull { seed ->
             val design = draftDesigns[seed.sku]
                 ?: paper?.let { runCatching { LabelDesign.default(seed, previewTemplate, previewTextTemplate, it) }.getOrNull() }
             design?.let { seed.sku to it }
@@ -435,8 +469,8 @@ internal fun BluetoothLabelPrintScreen(
     LaunchedEffect(selectedPairedPrinter) {
         selectedPairedPrinter?.let(controller::restoreSavedPrinter)
     }
-    LaunchedEffect(showPrintView, hasQueue) {
-        if ((showPrintView || hasQueue) && BluetoothPrinterDiagnostics.permissions().all {
+    LaunchedEffect(showPrintView, hasQueue, printersOnly) {
+        if ((showPrintView || hasQueue || printersOnly) && BluetoothPrinterDiagnostics.permissions().all {
                 ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
             }
         ) controller.transport.refreshPaired()
@@ -500,27 +534,141 @@ internal fun BluetoothLabelPrintScreen(
             paper = paper ?: queue.paper,
             media = media,
             profile = activeProfile,
-            onApply = { next, nextMedia ->
+            onApply = { next, nextMedia, savePreset ->
                 sheetPanel = null
                 if (paper != null && (paper.widthMm != next.widthMm || paper.heightMm != next.heightMm) &&
                     draftDesigns.isNotEmpty()
-                ) pendingPaper = next to nextMedia
-                else applyPaper(next, nextMedia)
+                ) {
+                    pendingPaper = Triple(next, nextMedia, savePreset)
+                } else {
+                    applyPaper(next, nextMedia)
+                    savePreset()
+                }
             },
             onDismiss = { sheetPanel = null },
         )
         return
     }
 
+    val editorCanvas: @Composable (Dp) -> Unit = { maxPaperHeight ->
+        if (previewPaper != null) {
+            LabelEditorCanvas(if (preview.error == null && preview.request == previewRequest)
+                preview.bitmap else null,
+                activeDesign, previewPaper, selectedElementId, editable,
+                onSelect = { selectedElementId = it; invalidGeometryFields = arrayListOf() },
+                onMove = { id, x, y ->
+                    val design = activeDesign ?: return@LabelEditorCanvas
+                    val moved = design.moved(id, x, y, previewPaper)
+                    updateDesign(moved)
+                    val before = design.elements.firstOrNull { it.id == id }
+                    val after = moved.elements.firstOrNull { it.id == id }
+                    val prefix = "${previewSeed?.sku ?: "__free__"}:$id:"
+                    invalidGeometryFields = ArrayList(invalidGeometryFields.filterNot {
+                        (it == "${prefix}x" && before?.xMm != after?.xMm) ||
+                            (it == "${prefix}y" && before?.yMm != after?.yMm)
+                    })
+                }, maxPaperHeight = maxPaperHeight)
+        }
+    }
+
+    val printerPicker: @Composable () -> Unit = {
+        Text(stringResource(R.string.bluetooth_label_print_device), style = MaterialTheme.typography.titleLarge)
+        localMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        if (savedPrinters.isNotEmpty()) {
+            Text(stringResource(R.string.label_flow_saved_printers),
+                style = MaterialTheme.typography.titleSmall)
+            savedPrinters.forEach { printer ->
+                val paired = pairedByAddress[printer.address]
+                val protocol = labelPrinterProtocolName(LabelPrinterProfile.fromId(printer.profileId))
+                val available = controller.loaded && paired != null && controller.canSelectDevice(paired)
+                val supportingText = when {
+                    paired == null -> "$protocol · ${stringResource(R.string.label_flow_printer_unavailable)}"
+                    !available -> "$protocol · ${stringResource(R.string.label_flow_printer_incompatible)}"
+                    else -> protocol
+                }
+                LabelPrinterRow(
+                    title = printer.name.ifBlank { unknownPrinter },
+                    subtitle = supportingText,
+                    selected = controller.selectedAddress == printer.address,
+                    enabled = available,
+                    onSelect = { paired?.let(controller::selectDevice) },
+                    onForget = if (!controller.loaded ||
+                        (queue.items.isNotEmpty() && controller.selectedAddress == printer.address)) null
+                        else ({ controller.forgetPrinter(printer.address) }),
+                )
+            }
+        }
+        val otherPrinters = pairedPrinters.filterNot { it.address in savedAddresses }
+        if (otherPrinters.isNotEmpty()) {
+            Text(stringResource(R.string.label_flow_other_printers),
+                style = MaterialTheme.typography.titleSmall)
+            otherPrinters.forEach { candidate ->
+                val available = controller.loaded && controller.canSelectDevice(candidate)
+                LabelPrinterRow(
+                    title = candidate.name.orEmpty().ifBlank { unknownPrinter },
+                    subtitle = if (available) "…${candidate.address.takeLast(5)}"
+                        else stringResource(R.string.label_flow_printer_incompatible),
+                    selected = controller.selectedAddress == candidate.address,
+                    enabled = available,
+                    onSelect = { controller.selectDevice(candidate) },
+                )
+            }
+        } else if (pairedPrinters.isEmpty()) {
+            Text(stringResource(R.string.bluetooth_label_print_pair_hint))
+        }
+        if (selectedSavedPrinter != null || selectedPairedPrinter != null) {
+            Text(stringResource(R.string.label_printer_profile))
+            if (needsProtocol) Text(stringResource(R.string.label_flow_choose_protocol))
+            Row(Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LabelPrinterProfile.selectable.forEach { profile ->
+                    FilterChip(
+                        selected = controller.selectedProfile == profile,
+                        onClick = { controller.selectProfile(profile, selectedPairedPrinter) },
+                        enabled = controller.loaded && controller.canSelectProfile(profile),
+                        label = { Text(labelPrinterProtocolName(profile)) },
+                        modifier = Modifier.testTag("label_print_protocol_${profile.id}"),
+                    )
+                }
+            }
+            when (controller.selectedProfile?.configurable) {
+                LabelPrinterProfile.DetongerP1 -> Text(stringResource(R.string.label_p1_hint))
+                LabelPrinterProfile.SupvanT50Pro -> Text(stringResource(R.string.label_supvan_test_hint))
+                LabelPrinterProfile.GenericCpcl -> Text(stringResource(R.string.label_hm_experimental))
+                else -> Unit
+            }
+        }
+        OutlinedButton(onClick = ::refreshDevices) {
+            Text(stringResource(R.string.bluetooth_label_print_refresh_devices))
+        }
+        TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) {
+            Text(stringResource(R.string.bluetooth_label_print_pair_settings))
+        }
+        TextButton(onClick = { troubleshootingExpanded = !troubleshootingExpanded }) {
+            Text(stringResource(R.string.label_editor_troubleshooting))
+        }
+        if (troubleshootingExpanded) {
+            if (controller.transport.report.isNotBlank()) SelectionContainer {
+                Text(controller.transport.report, style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(controller.transport.report))
+            }, enabled = controller.transport.report.isNotBlank()) {
+                Text(stringResource(R.string.bluetooth_label_print_copy_report))
+            }
+        }
+    }
+
     SettingsRouteScaffold(
         title = stringResource(when {
-            hasQueue -> R.string.label_flow_queue_title
+            printersOnly -> R.string.v2_label_bluetooth
+            hasQueue || entry == LabelPrintEntry.Queue -> R.string.label_flow_queue_title
             showPrintView -> R.string.label_confirmation_title
             else -> R.string.bluetooth_label_print_title
         }),
         onBack = ::requestBack,
         bottomBar = {
-            Column(Modifier.fillMaxWidth()) {
+            if (!printersOnly && !queueStatusOnly) Column(Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
                     Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
@@ -538,6 +686,7 @@ internal fun BluetoothLabelPrintScreen(
                         }
                     } else if (!hasQueue) {
                         Button(onClick = { paper?.let { sheet ->
+                            if (entry == LabelPrintEntry.Template) queueBeforeSubmit = queue
                             if (draftFreeLabel != null && activeDesign != null)
                                 controller.createFree(draftFreeLabel, freeCopies.toInt(), sheet, activeDesign,
                                     printWith = selectedCandidate)
@@ -572,7 +721,32 @@ internal fun BluetoothLabelPrintScreen(
             }
         },
     ) { padding ->
-        if (!hasQueue && !showPrintView) {
+        if (printersOnly || queueStatusOnly) {
+            Column(
+                Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
+                    .imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!controller.loaded && (controller.working || (controller.error == null && !queueLoadFailed))) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.label_flow_queue_loading))
+                } else if (!controller.loaded) {
+                    Text(stringResource(R.string.label_flow_queue_recovery))
+                    OutlinedButton(onClick = controller::load) {
+                        Text(stringResource(R.string.bluetooth_label_print_retry))
+                    }
+                } else if (printersOnly) {
+                    printerPicker()
+                } else if (templateBlocked) {
+                    Text(stringResource(R.string.label_flow_queue_blocks_template))
+                    Button(onClick = { queueRequested = true }, modifier = Modifier.testTag("label_open_existing_queue")) {
+                        Text(stringResource(R.string.label_flow_queue_title))
+                    }
+                } else {
+                    Text(stringResource(R.string.label_flow_queue_empty))
+                }
+            }
+        } else if (!hasQueue && !showPrintView) {
             Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -592,25 +766,10 @@ internal fun BluetoothLabelPrintScreen(
                 }
                 if (!controller.loaded || controller.working) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Box(Modifier.fillMaxWidth().weight(1f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp)),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(20.dp)),
                     contentAlignment = Alignment.Center) {
                     if (previewPaper != null && (previewSeed != null || previewFreeLabel != null)) {
-                        LabelEditorCanvas(if (preview.error == null && preview.request == previewRequest)
-                            preview.bitmap else null,
-                            activeDesign, previewPaper, selectedElementId, editable,
-                            onSelect = { selectedElementId = it; invalidGeometryFields = arrayListOf() },
-                            onMove = { id, x, y ->
-                                val design = activeDesign ?: return@LabelEditorCanvas
-                                val moved = design.moved(id, x, y, previewPaper)
-                                updateDesign(moved)
-                                val before = design.elements.firstOrNull { it.id == id }
-                                val after = moved.elements.firstOrNull { it.id == id }
-                                val prefix = "${previewSeed?.sku ?: "__free__"}:$id:"
-                                invalidGeometryFields = ArrayList(invalidGeometryFields.filterNot {
-                                    (it == "${prefix}x" && before?.xMm != after?.xMm) ||
-                                        (it == "${prefix}y" && before?.yMm != after?.yMm)
-                                })
-                            })
+                        if (sheetPanel != "position") editorCanvas(340.dp)
                     } else Text(stringResource(R.string.label_ui_no_component),
                         Modifier.padding(24.dp), style = MaterialTheme.typography.bodyMedium)
                 }
@@ -683,9 +842,16 @@ internal fun BluetoothLabelPrintScreen(
                             }
                         }
                         if (previewPaper != null && (previewSeed != null || previewFreeLabel != null)) {
-                            LabelEditorCanvas(if (preview.error == null && preview.request == previewRequest)
-                                preview.bitmap else null,
-                                activeDesign, previewPaper, null, false, {}, { _, _, _ -> }, 170.dp)
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+                                    .padding(8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LabelEditorCanvas(if (preview.error == null && preview.request == previewRequest)
+                                    preview.bitmap else null,
+                                    activeDesign, previewPaper, null, false, {}, { _, _, _ -> }, 170.dp)
+                            }
                         }
                     }
                 }
@@ -876,6 +1042,16 @@ internal fun BluetoothLabelPrintScreen(
                 "position" -> {
                     Text(stringResource(R.string.label_editor_preview_hint),
                         style = MaterialTheme.typography.bodySmall)
+                    if (previewPaper != null) {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            editorCanvas(128.dp)
+                        }
+                    }
                     if (selectedElement == null) Text(stringResource(R.string.label_ui_select_element))
                     else {
                         TextButton(onClick = { advancedGeometry = !advancedGeometry }) {
@@ -935,92 +1111,7 @@ internal fun BluetoothLabelPrintScreen(
                             }
                         }
                 }
-                "devices" -> {
-                    Text(stringResource(R.string.bluetooth_label_print_device), style = MaterialTheme.typography.titleLarge)
-                    localMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                    if (savedPrinters.isNotEmpty()) {
-                        Text(stringResource(R.string.label_flow_saved_printers),
-                            style = MaterialTheme.typography.titleSmall)
-                        savedPrinters.forEach { printer ->
-                            val paired = pairedByAddress[printer.address]
-                            val protocol = labelPrinterProtocolName(LabelPrinterProfile.fromId(printer.profileId))
-                            val available = paired != null && controller.canSelectDevice(paired)
-                            val supportingText = when {
-                                paired == null -> "$protocol · ${stringResource(R.string.label_flow_printer_unavailable)}"
-                                !available -> "$protocol · ${stringResource(R.string.label_flow_printer_incompatible)}"
-                                else -> protocol
-                            }
-                            LabelPrinterRow(
-                                title = printer.name.ifBlank { unknownPrinter },
-                                subtitle = supportingText,
-                                selected = controller.selectedAddress == printer.address,
-                                enabled = available,
-                                onSelect = { paired?.let(controller::selectDevice) },
-                                onForget = if (hasQueue && controller.selectedAddress == printer.address) null
-                                    else ({ controller.forgetPrinter(printer.address) }),
-                            )
-                        }
-                    }
-                    val otherPrinters = pairedPrinters.filterNot { it.address in savedAddresses }
-                    if (otherPrinters.isNotEmpty()) {
-                        Text(stringResource(R.string.label_flow_other_printers),
-                            style = MaterialTheme.typography.titleSmall)
-                        otherPrinters.forEach { candidate ->
-                            val available = controller.canSelectDevice(candidate)
-                            LabelPrinterRow(
-                                title = candidate.name.orEmpty().ifBlank { unknownPrinter },
-                                subtitle = if (available) "…${candidate.address.takeLast(5)}"
-                                    else stringResource(R.string.label_flow_printer_incompatible),
-                                selected = controller.selectedAddress == candidate.address,
-                                enabled = available,
-                                onSelect = { controller.selectDevice(candidate) },
-                            )
-                        }
-                    } else if (pairedPrinters.isEmpty()) {
-                        Text(stringResource(R.string.bluetooth_label_print_pair_hint))
-                    }
-                    if (selectedSavedPrinter != null || selectedPairedPrinter != null) {
-                        Text(stringResource(R.string.label_printer_profile))
-                        if (needsProtocol) Text(stringResource(R.string.label_flow_choose_protocol))
-                        Row(Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            LabelPrinterProfile.selectable.forEach { profile ->
-                                FilterChip(
-                                    selected = controller.selectedProfile == profile,
-                                    onClick = { controller.selectProfile(profile, selectedPairedPrinter) },
-                                    enabled = controller.canSelectProfile(profile),
-                                    label = { Text(labelPrinterProtocolName(profile)) },
-                                    modifier = Modifier.testTag("label_print_protocol_${profile.id}"),
-                                )
-                            }
-                        }
-                        when (controller.selectedProfile?.configurable) {
-                            LabelPrinterProfile.DetongerP1 -> Text(stringResource(R.string.label_p1_hint))
-                            LabelPrinterProfile.SupvanT50Pro -> Text(stringResource(R.string.label_supvan_test_hint))
-                            LabelPrinterProfile.GenericCpcl -> Text(stringResource(R.string.label_hm_experimental))
-                            else -> Unit
-                        }
-                    }
-                    OutlinedButton(onClick = ::refreshDevices) {
-                        Text(stringResource(R.string.bluetooth_label_print_refresh_devices))
-                    }
-                    TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) {
-                        Text(stringResource(R.string.bluetooth_label_print_pair_settings))
-                    }
-                    TextButton(onClick = { troubleshootingExpanded = !troubleshootingExpanded }) {
-                        Text(stringResource(R.string.label_editor_troubleshooting))
-                    }
-                    if (troubleshootingExpanded) {
-                        if (controller.transport.report.isNotBlank()) SelectionContainer {
-                            Text(controller.transport.report, style = MaterialTheme.typography.bodySmall)
-                        }
-                        TextButton(onClick = {
-                            clipboard.setText(AnnotatedString(controller.transport.report))
-                        }, enabled = controller.transport.report.isNotBlank()) {
-                            Text(stringResource(R.string.bluetooth_label_print_copy_report))
-                        }
-                    }
-                }
+                "devices" -> printerPicker()
                 "copies" -> {
                     Text(stringResource(R.string.bluetooth_label_print_copies), style = MaterialTheme.typography.titleLarge)
                     if (freeMode) SettingsTextField(freeTitle, { freeTitle = it.take(80) },
@@ -1163,7 +1254,7 @@ internal fun BluetoothLabelPrintScreen(
             },
         )
     }
-    pendingPaper?.let { (value, mediaType) ->
+    pendingPaper?.let { (value, mediaType, savePreset) ->
         AlertDialog(
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1172,12 +1263,13 @@ internal fun BluetoothLabelPrintScreen(
             text = { Text(stringResource(R.string.label_ui_change_paper_warning)) },
             confirmButton = { TextButton(onClick = {
                 applyPaper(value, mediaType)
+                savePreset()
                 draftDesignJson = "{}"
                 selectedElementId = null
                 invalidGeometryFields = arrayListOf()
                 invalidFontSizeInputs.clear()
                 pendingPaper = null
-            }) { Text(stringResource(R.string.label_editor_reset_confirm)) } },
+            }) { Text(stringResource(R.string.label_paper_apply)) } },
             dismissButton = { TextButton(onClick = { pendingPaper = null }) {
                 Text(stringResource(R.string.bluetooth_label_print_cancel))
             } },
@@ -1225,7 +1317,11 @@ internal fun BluetoothLabelPrintScreen(
         onDismissRequest = { confirmNewQueue = false },
         title = { Text(stringResource(R.string.bluetooth_label_print_new_queue)) },
         text = { Text(stringResource(R.string.bluetooth_label_print_replace_warning)) },
-        confirmButton = { TextButton(onClick = { controller.clear(); confirmNewQueue = false }) {
+        confirmButton = { TextButton(onClick = {
+            controller.clear()
+            returnToTemplateAfterClear = entry == LabelPrintEntry.Template
+            confirmNewQueue = false
+        }) {
             Text(stringResource(R.string.bluetooth_label_print_clear_confirm))
         } },
         dismissButton = { TextButton(onClick = { confirmNewQueue = false }) { Text(stringResource(R.string.bluetooth_label_print_cancel)) } },
