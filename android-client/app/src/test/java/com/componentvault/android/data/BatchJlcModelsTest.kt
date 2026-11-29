@@ -48,13 +48,22 @@ class BatchJlcModelsTest {
         assertTrue("订单" !in description)
     }
     @Test fun invalidQuantityIsNotReadyAndAggregateOverflowFails(){
-        val invalid=BatchJlcRow(raw="x",status=BatchJlcStatus.Pending,sku="C1",quantityText="0",location="A")
+        val invalid=BatchJlcRow(raw="x",status=BatchJlcStatus.Pending,sku="C1",quantityText="0",location="")
         assertTrue(BatchJlcCommitPlanner.plan(listOf(invalid),emptySet()).isEmpty())
         val rows=listOf(
-            BatchJlcRow(raw="a",status=BatchJlcStatus.Ready,sku="C1",quantityText=Int.MAX_VALUE.toString(),location="A"),
-            BatchJlcRow(raw="b",status=BatchJlcStatus.Ready,sku="C1",quantityText="1",location="A"),
+            BatchJlcRow(raw="a",status=BatchJlcStatus.Ready,sku="C1",quantityText=Int.MAX_VALUE.toString(),location=""),
+            BatchJlcRow(raw="b",status=BatchJlcStatus.Ready,sku="C1",quantityText="1",location="retired-physical-shelf"),
         )
         assertFailsWith<ArithmeticException>{BatchJlcCommitPlanner.plan(rows,emptySet())}
     }
-    @Test fun receiptsExcludeRowsFromReplayPlan(){val row=BatchJlcRow(id="row-1",raw="x",status=BatchJlcStatus.Ready,sku="C1",quantityText="2",location="A");assertTrue(BatchJlcCommitPlanner.plan(listOf(row),setOf("row-1")).isEmpty())}
+    @Test fun readyRowsCanBePlannedBeforeTheirPackageLeafIsRecalculated() {
+        val row = BatchJlcRow(
+            id = "unassigned-location", raw = "C70565\t5", status = BatchJlcStatus.Ready,
+            sku = "C70565", quantityText = "5", location = "",
+        )
+        val planned = BatchJlcCommitPlanner.plan(listOf(row), emptySet())
+        assertEquals(1, planned.size)
+        assertEquals("", planned.single().location)
+    }
+    @Test fun receiptsExcludeRowsFromReplayPlan(){val row=BatchJlcRow(id="row-1",raw="x",status=BatchJlcStatus.Ready,sku="C1",quantityText="2",location="");assertTrue(BatchJlcCommitPlanner.plan(listOf(row),setOf("row-1")).isEmpty())}
 }

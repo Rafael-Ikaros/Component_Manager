@@ -11,7 +11,6 @@ import com.componentvault.android.R
 import com.componentvault.android.data.*
 import com.componentvault.android.model.AppPreferences
 import com.componentvault.android.model.SyncConfiguration
-import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,17 +79,31 @@ class InventoryNavigationUiTest {
 
     @Test
     fun hundredPackageDraftCanScrollToLastEntryAndEditIt() {
-        runBlocking {
-            InventoryRepository(context).saveStorageLocation(
-                "A", "A", com.componentvault.android.model.StorageLocationSaveIntent.Create,
+        val helper = InventoryDatabaseHelper(context)
+        try { context.deleteDatabase(helper.databaseName) } finally { helper.close() }
+        val treeHelper = InventoryDatabaseHelper(context)
+        val packageLocationId = "navigation-test-package-sot23"
+        try {
+            val db = treeHelper.writableDatabase
+            val now = "2026-11-29T00:00:00Z"
+            db.execSQL(
+                "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                    "VALUES(?,'component','lcsc-root-ic','SOT-23','custom','package:SOT-23',0,?,0)",
+                arrayOf(packageLocationId, now),
             )
+            db.execSQL(
+                "INSERT OR REPLACE INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)",
+                arrayOf(packageLocationId, "集成电路 / SOT-23", now),
+            )
+        } finally {
+            treeHelper.close()
         }
         val rows = (1..100).map { index ->
             BatchJlcRow(
                 id = UUID.nameUUIDFromBytes("package-$index".toByteArray()).toString(),
                 raw = "package-$index", status = BatchJlcStatus.Ready,
-                sku = "C$index", name = "Part $index", category = "IC", packageName = "SOT-23",
-                quantityText = "1", location = "A",
+                sku = "C$index", name = "Part $index", category = "集成电路", packageName = "SOT-23",
+                quantityText = "1", location = packageLocationId,
             )
         }
         BatchJlcDraftStore(context).save(BatchJlcDraft(rows = rows))
@@ -104,9 +117,9 @@ class InventoryNavigationUiTest {
                 )
             }
         }
-        val reviewTitle = context.getString(R.string.batch_tab_review, rows.size)
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(reviewTitle).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(reviewTitle).performClick()
+        val pendingTitle = context.getString(R.string.batch_tab_pending, rows.size)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(pendingTitle).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(pendingTitle).performClick()
         val editTag = "batch_edit_${rows.last().id}"
         compose.onNodeWithTag("batch_inbound_list").performScrollToNode(hasTestTag(editTag))
         compose.onNodeWithTag(editTag).assertIsDisplayed().performClick()

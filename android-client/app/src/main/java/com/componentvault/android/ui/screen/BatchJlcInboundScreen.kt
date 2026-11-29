@@ -372,6 +372,9 @@ internal fun BatchJlcInboundScreen(
                     codeOverlaps = overlaps
                     return@launch
                 }
+                val replacedIds = if (resolution == CodeImportResolution.Replace) {
+                    overlaps.flatMapTo(linkedSetOf()) { overlap -> overlap.existing.map { it.id } }
+                } else emptySet()
                 val (next, skipped) = BatchCodeImportParser.append(draft, rows, receipts, resolution)
                 val accepted = rows.size - skipped
                 val previousIds = draft.rows.mapTo(hashSetOf()) { it.id }
@@ -385,7 +388,17 @@ internal fun BatchJlcInboundScreen(
                 codeOverlaps = emptyList()
                 showCodeImport = false
                 message = context.getString(R.string.batch_codes_result, accepted, skipped)
-                if (accepted > 0) processRows(ProcessScope.Captured, generation, newIds)
+                if (accepted > 0) {
+                    // Replace keeps the existing row IDs. Re-process those now-pending
+                    // rows as well as any genuinely new captured rows so their quantity,
+                    // catalog metadata, and current warehouse package leaf are refreshed.
+                    if (replacedIds.isNotEmpty()) {
+                        processRows(ProcessScope.Pending, generation, replacedIds)
+                    }
+                    if (newIds.isNotEmpty()) {
+                        processRows(ProcessScope.Captured, generation, newIds)
+                    }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

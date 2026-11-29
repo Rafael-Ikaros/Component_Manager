@@ -27,12 +27,23 @@ class InventoryWorkbookServiceTest {
         val helper = InventoryDatabaseHelper(context)
         try { context.deleteDatabase(helper.databaseName) } finally { helper.close() }
         repository = InventoryRepository(context)
-        InventoryDatabaseHelper(context).use { helper ->
-            helper.writableDatabase.execSQL(
-                "INSERT INTO inventory_groups(id,inventory_type,parent_id,name,source,sort_order,updated_at,deleted) " +
-                    "VALUES(?,'component','lcsc-root-ic','SOT-23','custom',0,'2026-11-29T00:00:00Z',0)",
-                arrayOf(packageLeafId),
-            )
+        val treeHelper = InventoryDatabaseHelper(context)
+        try {
+            treeHelper.writableDatabase.apply {
+                execSQL(
+                    "INSERT INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                        "VALUES(?,'component','lcsc-root-ic','SOT-23','custom','package:SOT-23',0,'2026-11-29T00:00:00Z',0)",
+                    arrayOf(packageLeafId),
+                )
+                // The resolver consumes the package-leaf mirror in storage_locations.
+                // Database normalization ran before this test fixture was inserted.
+                execSQL(
+                    "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)",
+                    arrayOf(packageLeafId, "集成电路 / SOT-23", "2026-11-29T00:00:00Z"),
+                )
+            }
+        } finally {
+            treeHelper.close()
         }
     }
 
