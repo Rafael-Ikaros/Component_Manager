@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.data.InventoryDatabaseHelper
 import com.componentvault.android.model.StorageLocationRecord
@@ -57,7 +58,10 @@ internal fun ImportLocationPicker(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("封装", style = androidx.compose.material3.MaterialTheme.typography.labelMedium)
         androidx.compose.foundation.layout.Box {
-            OutlinedButton(onClick = { menuExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.fillMaxWidth().testTag("component_package_picker"),
+            ) {
                 Text(selectedName, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             DropdownMenu(
@@ -69,6 +73,7 @@ internal fun ImportLocationPicker(
                     DropdownMenuItem(
                         text = { Text(location.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                         onClick = { onValueChange(location.id); menuExpanded = false },
+                        modifier = Modifier.testTag("component_package_option_${location.id}"),
                     )
                 }
             }
