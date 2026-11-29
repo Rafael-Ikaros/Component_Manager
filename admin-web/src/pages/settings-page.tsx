@@ -1,5 +1,5 @@
 import { translateServerText, useI18n } from "@/lib/i18n";
-import { ChevronDown, Info, Radio, Server, SlidersHorizontal, Users, type LucideIcon } from "lucide-react";
+import { ChevronDown, FolderTree, Info, Radio, Server, SlidersHorizontal, Users, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -22,6 +22,7 @@ import { LanguageSelect } from "@/components/language-select";
 import { ServerAboutCard } from "@/components/server-about-card";
 import { AccountsSettingsCard } from "@/components/accounts-settings-card";
 import { AccountPasswordCard } from "@/components/account-password-card";
+import { WarehouseTreeManager } from "@/components/warehouse-tree-manager";
 
 export function SettingsPage() {
   const { t, locale } = useI18n();
@@ -59,6 +60,10 @@ export function SettingsPage() {
 
       <SettingsSection title={locale === "zh-CN" ? "账户安全" : "Account security"} icon={Users} desktop={desktop}>
         <AccountPasswordCard />
+      </SettingsSection>
+
+      <SettingsSection title={locale === "zh-CN" ? "管理仓库树" : "Manage warehouse tree"} icon={FolderTree} desktop={desktop}>
+        <WarehouseTreeManager />
       </SettingsSection>
 
       {isAdmin ? <>

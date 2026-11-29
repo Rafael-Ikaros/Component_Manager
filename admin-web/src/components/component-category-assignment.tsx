@@ -19,7 +19,7 @@ export function ComponentCategoryAssignment({ componentId, enabled }: { componen
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const flat = useMemo(() => flattenGroups(groups.data?.items ?? []), [groups.data]);
+  const flat = useMemo(() => packageGroups(groups.data?.items ?? []), [groups.data]);
 
   useEffect(() => {
     const value = assignment.data?.assignment?.group_id ?? assignment.data?.suggestion?.group_id ?? "";
@@ -32,7 +32,7 @@ export function ComponentCategoryAssignment({ componentId, enabled }: { componen
     try {
       await putJson(session, `/admin-api/inventory/components/${encodeURIComponent(componentId)}/assignment`, { group_id: selected });
       await assignment.reload();
-      setMessage("已保存人工分类，后续自动分类不会覆盖此选择。");
+      setMessage("已更新封装归属。");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally { setBusy(false); }
@@ -42,16 +42,16 @@ export function ComponentCategoryAssignment({ componentId, enabled }: { componen
     <CardHeader><CardTitle className="text-base">库存分类</CardTitle><CardDescription>按本地元件类型与封装分类节点归档。自动分类结果可以在此人工调整。</CardDescription></CardHeader>
     <CardContent className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
-        <label className="min-w-0 flex-1 space-y-1 text-sm"><span>目标分类</span>
+        <label className="min-w-0 flex-1 space-y-1 text-sm"><span>元件封装</span>
           <select className="min-h-10 w-full rounded-md border bg-background px-3" value={selected} onChange={(event) => setSelected(event.target.value)} disabled={!enabled || groups.loading}>
             <option value="">选择分类</option>
-            {flat.map((item) => <option key={item.id} value={item.id}>{"　".repeat(item.depth)}{item.name}</option>)}
+            {flat.map((item) => <option key={item.id} value={item.id}>{item.path}</option>)}
           </select>
         </label>
-        <Button onClick={() => void save()} disabled={!enabled || busy || !selected || selected === assignment.data?.assignment?.group_id}>保存分类</Button>
+        <Button onClick={() => void save()} disabled={!enabled || busy || !selected || selected === assignment.data?.assignment?.group_id}>保存封装</Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        {assignment.data?.assignment ? `当前方式：${assignment.data.assignment.classification_method === "manual" ? "人工指定" : assignment.data.assignment.classification_method === "rule" ? "自定义规则" : "自动识别"}` : assignment.data?.suggestion ? `建议分类：${flat.find((item) => item.id === assignment.data?.suggestion?.group_id)?.name ?? "待确认"}，置信度 ${assignment.data.suggestion.confidence}%` : "尚无分类建议，请手动选择。"}
+        {assignment.data?.assignment ? `当前封装：${flat.find((item) => item.id === assignment.data?.assignment?.group_id)?.path ?? "已分配"}` : assignment.data?.suggestion ? `建议封装：${flat.find((item) => item.id === assignment.data?.suggestion?.group_id)?.path ?? "待确认"}` : "尚未分配封装。"}
       </p>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {message ? <p role="status" className="text-sm text-emerald-700">{message}</p> : null}
@@ -59,16 +59,13 @@ export function ComponentCategoryAssignment({ componentId, enabled }: { componen
   </Card>;
 }
 
-function flattenGroups(items: Group[]) {
-  const output: Array<Group & { depth: number }> = [];
-  const visit = (parentId: string | null, depth: number, seen: Set<string>) => {
-    items.filter((item) => item.parent_id === parentId && !seen.has(item.id))
-      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
-      .forEach((item) => {
-        output.push({ ...item, depth });
-        const next = new Set(seen); next.add(item.id); visit(item.id, depth + 1, next);
-      });
-  };
-  visit(null, 0, new Set());
-  return output;
+function packageGroups(items: Group[]) {
+  const types = items.filter((item) => item.parent_id === "lcsc-component-library");
+  return items
+    .filter((item) => types.some((type) => type.id === item.parent_id))
+    .map((item) => ({
+      id: item.id,
+      path: `${types.find((type) => type.id === item.parent_id)?.name ?? "元件"} / ${item.name}`,
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path, "zh-CN"));
 }

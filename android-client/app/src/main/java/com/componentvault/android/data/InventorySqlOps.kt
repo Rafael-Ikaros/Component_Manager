@@ -24,7 +24,7 @@ internal fun randomId(): String = java.util.UUID.randomUUID().toString().replace
 internal fun ensureStorageLocation(db: SQLiteDatabase, id: String, updatedAt: String) {
     require(id.isNotBlank() && id.length <= 120) { "Invalid storage location code." }
     val deleted=db.rawQuery("SELECT deleted FROM storage_locations WHERE id = ?",arrayOf(id)).use{it.moveToFirst()&&it.getInt(0)==1}
-    check(!deleted) { "库位已删除，请改用其他编号的库位。" }
+    check(!deleted) { "封装已停用，请选择其他封装。" }
     db.insertWithOnConflict(
         "storage_locations",
         null,

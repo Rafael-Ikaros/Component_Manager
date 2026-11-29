@@ -274,8 +274,16 @@ def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object
                     restored_at = datetime.now(timezone.utc).isoformat()
                     rows = [{**row, "updated_at": restored_at} if "updated_at" in row else row for row in rows]
                 totals[table] = _upsert_rows(db, table, rows, update_revision=table in REVISION_TABLES, prefer_newer=mode == "merge")
-            # A restore is a new inventory state. Ensure the next delta cursor moves forward.
-            db.execute("INSERT OR IGNORE INTO sync_state(id,current_revision) VALUES(1,0)")
+            # Rebuild the unified warehouse taxonomy after legacy PACK data has been restored.
+            # This only adds grouping metadata and leaves quantities and movement history intact.
+            from .database import _migrate_sync_revisions, _normalize_component_group_tree
+            from .warehouse_tree import normalize_warehouse_tree
+            restored_at = datetime.now(timezone.utc).isoformat()
+            _normalize_component_group_tree(db, restored_at)
+            normalize_warehouse_tree(db)
+            # Both restore upserts and automatic taxonomy repairs must be visible
+            # to clients that resume from an existing incremental sync cursor.
+            _migrate_sync_revisions(db)
     except sqlite3.IntegrityError as error:
         raise ValueError("PACK restore failed because inventory relationships or unique SKUs conflict.") from error
     return {"mode": mode, "restored": totals, "total_rows": sum(totals.values())}

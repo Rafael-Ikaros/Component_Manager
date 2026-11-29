@@ -1035,6 +1035,25 @@ internal class InventorySyncService(
         }
         if (table == "inventory_groups" && item.isNull("parent_id")) values.putNull("parent_id")
         db.insertWithOnConflict(table, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        if (table == "inventory_groups") {
+            // Component package nodes are also exposed through the legacy allocation
+            // location table so existing stock-allocation records keep working.
+            db.execSQL(
+                "INSERT INTO storage_locations(id,name,updated_at,deleted) " +
+                    "SELECT package.id,type.name || ' / ' || package.name,package.updated_at,package.deleted " +
+                    "FROM inventory_groups package JOIN inventory_groups type ON type.id=package.parent_id " +
+                    "WHERE package.inventory_type='component' AND package.deleted=0 " +
+                    "AND type.inventory_type='component' AND type.parent_id='lcsc-component-library' " +
+                    "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=excluded.deleted"
+            )
+            db.execSQL(
+                "UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=? AND NOT EXISTS(" +
+                    "SELECT 1 FROM inventory_groups package JOIN inventory_groups type ON type.id=package.parent_id " +
+                    "WHERE package.id=storage_locations.id AND package.inventory_type='component' AND package.deleted=0 " +
+                    "AND type.parent_id='lcsc-component-library' AND type.deleted=0)",
+                arrayOf(updatedAt),
+            )
+        }
     }
 
     private fun nullableMovementLocation(db: SQLiteDatabase, value: String?): String? {

@@ -368,10 +368,10 @@ internal fun validateMovementEditorState(
         if (state.movementType != "adjustment" && quantity <= 0) {
             throw IllegalStateException(strings.forms.movementQuantityPositive)
         }
-        if (state.locationId.isBlank()) throw IllegalStateException("请选择发生库存变动的库位。")
+        if (state.locationId.isBlank()) throw IllegalStateException("请选择发生库存变动的封装。")
         if (state.movementType == "transfer" &&
             (state.destinationLocationId.isBlank() || state.destinationLocationId == state.locationId)
-        ) throw IllegalStateException("调拨必须选择两个不同库位。")
+        ) throw IllegalStateException("调拨必须选择两个不同封装。")
         MovementEntryDraft(
             purchaseAmount = if (state.movementType == "inbound") com.componentvault.android.data.InventoryCost.text(com.componentvault.android.data.InventoryCost.decimal(state.purchaseText)?.let { if (state.purchaseIsUnit) it.multiply(java.math.BigDecimal(quantity)) else it }) else null,
             componentId = selectedComponentId,

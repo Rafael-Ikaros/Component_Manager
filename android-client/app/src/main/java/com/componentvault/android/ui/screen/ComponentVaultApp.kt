@@ -434,9 +434,6 @@ fun ComponentVaultApp(
                     syncConfiguration = uiState.syncConfiguration,
                     appPreferences = uiState.appPreferences,
                     storageLocations = uiState.inventory.storageLocations,
-                    onCreateStorageLocation = { id, name, complete ->
-                        viewModel.saveStorageLocation(id, name, com.componentvault.android.model.StorageLocationSaveIntent.Create, complete)
-                    },
                     onDismiss = ::closeImportSurface,
                     onManualEntry = {
                         closeImportSurface()
@@ -470,13 +467,11 @@ fun ComponentVaultApp(
             }
 
             storageLocationsVisible -> {
-                StorageLocationsScreen(
-                    locations = uiState.inventory.storageLocations,
+                WarehouseTreeScreen(
                     onDismiss = { storageLocationsVisible = false },
-                    onSave = viewModel::saveStorageLocation,
-                    onDelete = viewModel::deleteStorageLocation,
-                    onPrintLabel = { location ->
-                        locationLabelTargetId = location.id
+                    onPrintLabel = { groupId, path ->
+                        inventoryGroupLabelTitle = path
+                        inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
                         storageLocationsVisible = false
                         labelPrintSeed = null
                         labelToolTemplate = LabelToolTemplate.Qr
@@ -774,9 +769,6 @@ fun ComponentVaultApp(
                     syncConfiguration = uiState.syncConfiguration,
                     appPreferences = uiState.appPreferences,
                     storageLocations = uiState.inventory.storageLocations,
-                    onCreateStorageLocation = { id, name, complete ->
-                        viewModel.saveStorageLocation(id, name, com.componentvault.android.model.StorageLocationSaveIntent.Create, complete)
-                    },
                     onDismiss = ::closeImportSurface,
                     onManualEntry = {
                         closeImportSurface()

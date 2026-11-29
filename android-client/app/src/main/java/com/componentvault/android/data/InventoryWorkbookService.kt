@@ -132,6 +132,9 @@ internal class InventoryWorkbookService(
                         verifyAllocationTotal(db, component.id, component.quantity)
                         enqueueEntity(db, "component", component.id, component.updatedAt)
                     }
+                    // Legacy Excel/workbook restores are automatically assigned to the
+                    // current type -> package tree without changing stock totals or movements.
+                    InventoryClassificationService.classifyUnassigned(db, selectedIds)
                     db.insertOrThrow("inventory_backup_imports", null, ContentValues().apply {
                         put("fingerprint", workbook.fingerprint)
                         put("source", workbook.source.name)

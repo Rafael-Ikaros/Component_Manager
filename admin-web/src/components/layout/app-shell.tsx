@@ -11,7 +11,7 @@ import { useAuth } from "@/hooks/use-auth";
 const navigationItems = [
   { to: "/dashboard", label: "概览", icon: LayoutDashboard },
   { to: "/inventory", label: "元件库存", icon: DatabaseZap },
-  { to: "/inventory-types", label: "其他库存", icon: Package },
+  { to: "/inventory-types", label: "耗材库存", icon: Package },
   { to: "/bom", label: "BOM 配料", icon: ClipboardList },
   { to: "/bom-presets", label: "BOM 预设", icon: ClipboardList },
   { to: "/sync", label: "同步", icon: ShieldCheck },
@@ -127,7 +127,7 @@ export function AppShell() {
                   <span className={cn("flex h-6 w-10 items-center justify-center rounded-lg", isActive && "bg-primary text-primary-foreground")}>
                     <Icon className="h-4 w-4" aria-hidden="true" />
                   </span>
-                  <span>{to === "/bom" || to === "/bom-presets" ? "BOM" : to === "/inventory-types" ? "其他" : t(label)}</span>
+                  <span>{to === "/bom" || to === "/bom-presets" ? "BOM" : to === "/inventory-types" ? (locale === "zh-CN" ? "耗材" : "Supplies") : t(label)}</span>
                 </>}
               </NavLink>
             ))}

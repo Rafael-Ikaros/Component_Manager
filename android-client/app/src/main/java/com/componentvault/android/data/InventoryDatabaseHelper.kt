@@ -78,6 +78,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         createBatchOperationTables(db)
         createMultiLocationTables(db)
         createTypedInventoryTables(db)
+        normalizeWarehouseTree(db, enqueueChanges = false)
         createBackupTables(db)
         createBatchJlcTables(db)
         createInventoryReplayHistory(db)
@@ -140,6 +141,13 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         }
         if (oldVersion < 11 && newVersion >= 11) {
             normalizeComponentCategoryTree(db, enqueueChanges = true)
+        }
+        if (oldVersion < 12 && newVersion >= 12) {
+            val filamentColumns = db.rawQuery("PRAGMA table_info(filament_inventory)", null).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
+            }
+            if ("group_id" !in filamentColumns) db.execSQL("ALTER TABLE filament_inventory ADD COLUMN group_id TEXT")
+            normalizeWarehouseTree(db, enqueueChanges = true)
         }
     }
 
@@ -273,7 +281,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         db.execSQL("""CREATE TABLE IF NOT EXISTS filament_inventory (
             id TEXT PRIMARY KEY, material TEXT NOT NULL, brand TEXT NOT NULL, color_name TEXT NOT NULL,
             color_hex TEXT, diameter_mm TEXT NOT NULL DEFAULT '1.75', initial_weight_g TEXT NOT NULL,
-            remaining_weight_g TEXT NOT NULL, spool_weight_g TEXT, sku TEXT, note TEXT,
+            remaining_weight_g TEXT NOT NULL, spool_weight_g TEXT, sku TEXT, note TEXT, group_id TEXT,
             updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
         )""".trimIndent())
         db.execSQL("""CREATE TABLE IF NOT EXISTS misc_inventory (
@@ -291,7 +299,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_local_typed_movements_item ON typed_inventory_movements(inventory_type,item_id,updated_at)")
         val now = utcNow()
         db.execSQL(
-            "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('lcsc-component-library','component',NULL,'元件库','builtin','component-library-root',-1000,?,0)",
+            "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('lcsc-component-library','component',NULL,'元件仓库','builtin','component-library-root',-1000,?,0)",
             arrayOf(now),
         )
         listOf(
@@ -306,15 +314,186 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         }
     }
 
+    private fun normalizeWarehouseTree(db: SQLiteDatabase, enqueueChanges: Boolean) {
+        val now = utcNow()
+        val filamentColumns = db.rawQuery("PRAGMA table_info(filament_inventory)", null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
+        }
+        if ("group_id" !in filamentColumns) db.execSQL("ALTER TABLE filament_inventory ADD COLUMN group_id TEXT")
+        db.execSQL("UPDATE inventory_groups SET name='元件仓库',parent_id=NULL,source='builtin',source_key='component-library-root',updated_at=? WHERE id='lcsc-component-library' AND deleted=0", arrayOf(now))
+        db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('filament-warehouse-root','misc',NULL,'耗材仓库','builtin','filament-warehouse-root',-900,?,0)", arrayOf(now))
+        db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('misc-warehouse-root','misc',NULL,'物品仓库','builtin','misc-warehouse-root',-800,?,0)", arrayOf(now))
+        db.execSQL("UPDATE inventory_groups SET name='耗材仓库',parent_id=NULL,source='builtin',source_key='filament-warehouse-root',updated_at=?,deleted=0 WHERE id='filament-warehouse-root'", arrayOf(now))
+        db.execSQL("UPDATE inventory_groups SET name='物品仓库',parent_id=NULL,source='builtin',source_key='misc-warehouse-root',updated_at=?,deleted=0 WHERE id='misc-warehouse-root'", arrayOf(now))
+        db.execSQL("UPDATE inventory_groups SET parent_id='misc-warehouse-root',updated_at=? WHERE inventory_type='misc' AND parent_id IS NULL AND id NOT IN ('filament-warehouse-root','misc-warehouse-root') AND deleted=0", arrayOf(now))
+
+        data class FilamentGroupSeed(val id: String, val brand: String, val material: String)
+        val filamentRows = mutableListOf<FilamentGroupSeed>()
+        db.rawQuery("SELECT id,brand,material FROM filament_inventory WHERE deleted=0", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val brand = cursor.getString(1)?.trim().orEmpty().ifBlank { "未指定品牌" }
+                val material = cursor.getString(2)?.trim().orEmpty().ifBlank { "未指定种类" }
+                filamentRows += FilamentGroupSeed(cursor.getString(0), brand, material)
+            }
+        }
+        fun stableGroupId(prefix: String, parts: List<String>): String {
+            val bytes = MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
+            return prefix + bytes.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
+        filamentRows.forEach { row ->
+            val brandKey = row.brand.lowercase(java.util.Locale.ROOT)
+            val materialKey = row.material.lowercase(java.util.Locale.ROOT)
+            val brandId = stableGroupId("filament-brand-", listOf(brandKey))
+            val materialId = stableGroupId("filament-kind-", listOf(brandKey, materialKey))
+            db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?,'misc','filament-warehouse-root',?,'custom',?,0,?,0)", arrayOf(brandId,row.brand,"filament-brand:$brandKey",now))
+            db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?,'misc',?,?, 'custom',?,0,?,0)", arrayOf(materialId,brandId,row.material,"filament-kind:$brandKey:$materialKey",now))
+            db.execSQL("UPDATE filament_inventory SET group_id=? WHERE id=? AND (group_id IS NULL OR group_id='')", arrayOf(materialId,row.id))
+            if (enqueueChanges) { enqueueEntity(db, "inventory_group", brandId, now); enqueueEntity(db, "inventory_group", materialId, now) }
+        }
+
+        // Keep the old miscellaneous branches but flatten anything deeper than
+        // level two. Existing group IDs are retained for movement history references.
+        fun loadMiscParents(): Map<String, String?> {
+            val result = linkedMapOf<String, String?>()
+            db.rawQuery("SELECT id,parent_id FROM inventory_groups WHERE inventory_type='misc' AND deleted=0", null).use { cursor ->
+                while (cursor.moveToNext()) result[cursor.getString(0)] = if (cursor.isNull(1)) null else cursor.getString(1)
+            }
+            return result
+        }
+        fun pathToMiscRoot(id: String, parents: Map<String, String?>): List<String>? {
+            val path = mutableListOf<String>()
+            var current: String? = id
+            val seen = mutableSetOf<String>()
+            while (current != null && seen.add(current)) {
+                path += current
+                if (current == "misc-warehouse-root") return path
+                current = parents[current]
+            }
+            return null
+        }
+        val oldParents = loadMiscParents()
+        oldParents.keys.forEach { id ->
+            val path = pathToMiscRoot(id, oldParents) ?: return@forEach
+            if (path.size > 3) {
+                val firstLevelId = path[path.lastIndex - 1]
+                db.execSQL("UPDATE inventory_groups SET parent_id=?,updated_at=? WHERE id=?", arrayOf(firstLevelId, now, id))
+            }
+        }
+        val currentParents = loadMiscParents()
+        fun ensureDefaultLeaf(parentId: String): String {
+            val leafId = if (parentId == "misc-default-category") "misc-default-kind" else stableGroupId("misc-default-kind-", listOf(parentId))
+            db.execSQL(
+                "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?,'misc',?,'默认分类','custom',?,0,?,0)",
+                arrayOf(leafId, parentId, "misc-default-kind:$parentId", now),
+            )
+            if (enqueueChanges) enqueueEntity(db, "inventory_group", leafId, now)
+            return leafId
+        }
+        db.execSQL(
+            "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('misc-default-category','misc','misc-warehouse-root','未分类','custom','misc-default-category',0,?,0)",
+            arrayOf(now),
+        )
+        val fallbackLeafId = ensureDefaultLeaf("misc-default-category")
+        val miscRows = mutableListOf<Pair<String, String?>>()
+        db.rawQuery("SELECT id,group_id FROM misc_inventory WHERE deleted=0", null).use { cursor ->
+            while (cursor.moveToNext()) miscRows += cursor.getString(0) to if (cursor.isNull(1)) null else cursor.getString(1)
+        }
+        miscRows.forEach { (itemId, originalGroupId) ->
+            val path = originalGroupId?.let { pathToMiscRoot(it, currentParents) }
+            val depth = path?.size?.minus(1)
+            val targetGroupId = when {
+                originalGroupId.isNullOrBlank() || path == null -> fallbackLeafId
+                depth == 1 -> ensureDefaultLeaf(originalGroupId)
+                depth == 2 -> originalGroupId
+                else -> fallbackLeafId
+            }
+            if (targetGroupId != originalGroupId) {
+                db.execSQL("UPDATE misc_inventory SET group_id=? WHERE id=?", arrayOf(targetGroupId, itemId))
+                if (enqueueChanges) enqueueEntity(db, "misc_item", itemId, now)
+            }
+        }
+        InventoryClassificationService.classifyUnassigned(db)
+        normalizeComponentPackageLocations(db, now, enqueueChanges)
+    }
+
+    private fun normalizeComponentPackageLocations(db: SQLiteDatabase, now: String, enqueueChanges: Boolean) {
+        val packages = mutableSetOf<String>()
+        val components = mutableListOf<Triple<String, String, String>>()
+        db.rawQuery(
+            "SELECT c.id,a.group_id,kind.name || ' / ' || package.name " +
+                "FROM components c JOIN component_group_assignments a ON a.component_id=c.id AND a.deleted=0 " +
+                "JOIN inventory_groups package ON package.id=a.group_id AND package.deleted=0 " +
+                "JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 " +
+                "WHERE c.deleted=0 AND package.inventory_type='component' AND kind.parent_id='lcsc-component-library'",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) components += Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2))
+        }
+        components.forEach { (componentId, packageId, packageName) ->
+            packages += packageId
+            db.execSQL(
+                "INSERT OR REPLACE INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)",
+                arrayOf(packageId, packageName, now),
+            )
+            val allocation = db.rawQuery(
+                "SELECT COALESCE(SUM(quantity),0),COUNT(*) FROM component_allocations WHERE component_id=?",
+                arrayOf(componentId),
+            ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) to cursor.getInt(1) }
+            if (allocation.second > 0) {
+                val current = db.rawQuery(
+                    "SELECT quantity FROM component_allocations WHERE component_id=? AND location_id=?",
+                    arrayOf(componentId, packageId),
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+                if (current != allocation.first || allocation.second > 1) {
+                    db.delete("component_allocations", "component_id=?", arrayOf(componentId))
+                    db.execSQL(
+                        "INSERT INTO component_allocations(component_id,location_id,quantity) VALUES(?,?,?)",
+                        arrayOf(componentId, packageId, allocation.first),
+                    )
+                }
+            }
+            val oldLocation = db.rawQuery("SELECT location FROM components WHERE id=?", arrayOf(componentId)).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+            if (oldLocation != packageId) {
+                db.execSQL("UPDATE components SET location=?,updated_at=? WHERE id=?", arrayOf(packageId, now, componentId))
+                if (enqueueChanges) enqueueEntity(db, "component", componentId, now)
+            }
+            val movementIds = mutableListOf<String>()
+            db.rawQuery(
+                "SELECT id FROM stock_movements WHERE component_id=? AND (location_id IS NOT NULL OR destination_location_id IS NOT NULL) " +
+                    "AND (location_id IS NOT ? OR destination_location_id IS NOT ?)",
+                arrayOf(componentId, packageId, packageId),
+            ).use { cursor -> while (cursor.moveToNext()) movementIds += cursor.getString(0) }
+            movementIds.forEach { movementId ->
+                db.execSQL(
+                    "UPDATE stock_movements SET location_id=CASE WHEN location_id IS NULL THEN NULL ELSE ? END," +
+                        "destination_location_id=CASE WHEN destination_location_id IS NULL THEN NULL ELSE ? END,updated_at=? WHERE id=?",
+                    arrayOf(packageId, packageId, now, movementId),
+                )
+                if (enqueueChanges) enqueueEntity(db, "stock_movement", movementId, now)
+            }
+        }
+        if (packages.isEmpty()) {
+            db.execSQL("UPDATE storage_locations SET deleted=1,updated_at=? WHERE deleted=0", arrayOf(now))
+        } else {
+            val placeholders = packages.joinToString(",") { "?" }
+            db.execSQL(
+                "UPDATE storage_locations SET deleted=1,updated_at=? WHERE deleted=0 AND id NOT IN ($placeholders)",
+                arrayOf(now, *packages.sorted().toTypedArray()),
+            )
+        }
+    }
+
     private fun normalizeComponentCategoryTree(db: SQLiteDatabase, enqueueChanges: Boolean) {
         val now = utcNow()
         val rootId = "lcsc-component-library" // Stable legacy sync ID; the tree is fully local.
         db.execSQL(
-            "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?,'component',NULL,'元件库','builtin','component-library-root',-1000,?,0)",
+            "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?,'component',NULL,'元件仓库','builtin','component-library-root',-1000,?,0)",
             arrayOf(rootId, now),
         )
         db.execSQL(
-            "UPDATE inventory_groups SET name='元件库',parent_id=NULL,source='builtin',source_key='component-library-root',updated_at=? WHERE id=? AND deleted=0",
+            "UPDATE inventory_groups SET name='元件仓库',parent_id=NULL,source='builtin',source_key='component-library-root',updated_at=? WHERE id=? AND deleted=0",
             arrayOf(now, rootId),
         )
         val defaultTypes = listOf(
@@ -473,6 +652,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
 
     private companion object {
         const val DATABASE_NAME = "component-vault.db"
-        const val DATABASE_VERSION = 11
+        const val DATABASE_VERSION = 12
     }
 }

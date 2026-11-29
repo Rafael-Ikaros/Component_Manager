@@ -79,7 +79,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.UUID
 
 private enum class ImportScannerMode {
     Qr,
@@ -94,7 +93,6 @@ internal fun JlcImportSurface(
     syncConfiguration: SyncConfiguration,
     appPreferences: AppPreferences,
     storageLocations: List<StorageLocationRecord> = emptyList(),
-    onCreateStorageLocation: (String, String, (OperationResult) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSaveImportedComponent: (ComponentDraft, ComponentImportCandidate, (OperationResult) -> Unit) -> Unit,
     onOpenFullEditor: (ComponentDraft, ComponentImportCandidate) -> Unit,
@@ -138,10 +136,6 @@ internal fun JlcImportSurface(
     }
     var availableLocations by remember(storageLocations) { mutableStateOf(storageLocations.filterNot { it.deleted }) }
     var locationMenuExpanded by remember { mutableStateOf(false) }
-    var creatingLocation by remember { mutableStateOf(false) }
-    var newLocationName by remember { mutableStateOf("") }
-    var locationCreationBusy by remember { mutableStateOf(false) }
-    var locationCreationError by remember { mutableStateOf<String?>(null) }
     var minStockText by remember(appPreferences.defaultImportMinStock) {
         mutableStateOf(appPreferences.defaultImportMinStock.toString())
     }
@@ -1015,14 +1009,6 @@ internal fun JlcImportSurface(
                             }
                         }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            newLocationName = ""
-                            locationCreationError = null
-                            creatingLocation = true
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_create_location)) }
                     OutlinedTextField(
                         value = minStockText,
                         onValueChange = { minStockText = it },
@@ -1088,52 +1074,7 @@ internal fun JlcImportSurface(
         )
     }
 
-    if (creatingLocation) {
-        AlertDialog(
-            onDismissRequest = { if (!locationCreationBusy) creatingLocation = false },
-            title = { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_create_location)) },
-            text = {
-                androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = newLocationName,
-                        onValueChange = { newLocationName = it; locationCreationError = null },
-                        label = { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_location_name)) },
-                        singleLine = true,
-                    )
-                    locationCreationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !locationCreationBusy && newLocationName.isNotBlank(),
-                    onClick = {
-                        val name = newLocationName.trim()
-                        val duplicate = availableLocations.firstOrNull {
-                            it.name.equals(name, ignoreCase = true)
-                        }
-                        if (duplicate != null) {
-                            locationCreationError = context.getString(com.componentvault.android.R.string.importer_location_duplicate)
-                        } else {
-                            val id = "LOC-" + UUID.randomUUID().toString().replace("-", "").take(16).uppercase()
-                            locationCreationBusy = true
-                            onCreateStorageLocation(id, name) { result ->
-                                locationCreationBusy = false
-                                if (result.isSuccess) {
-                                    location = id
-                                    creatingLocation = false
-                                } else locationCreationError = result.message
-                            }
-                        }
-                    },
-                ) { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.action_save)) }
-            },
-            dismissButton = {
-                TextButton(enabled = !locationCreationBusy, onClick = { creatingLocation = false }) {
-                    Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.action_cancel))
-                }
-            },
-        )
-    }
+
 }
 
 @Composable

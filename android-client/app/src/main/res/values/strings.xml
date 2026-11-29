@@ -2,7 +2,7 @@
     <string name="app_name">元件仓库</string>
     <string name="label_supvan_test_hint">Experimental T50 Pro printing. Load matching die-cut labels and verify each printed label before continuing.</string>
     <string name="label_supvan_print_area">Keep the label contents within the centered 48 mm print area and clear of the top and bottom edges.</string>
-    <string name="importer_create_location">Create storage location</string>
+    <string name="importer_create_location">Manage packages in warehouse settings</string>
     <string name="importer_select_location">Select an existing location</string>
     <string name="importer_location_name">Location name</string>
     <string name="importer_location_duplicate">A location with this name already exists. Select it from the list.</string>
@@ -59,8 +59,8 @@
     <string name="filter_low_stock">Low stock</string>
     <string name="filter_category_label">Category</string>
     <string name="filter_category_all">All categories</string>
-    <string name="filter_location_label">Location</string>
-    <string name="filter_location_all">All locations</string>
+    <string name="filter_location_label">Package</string>
+    <string name="filter_location_all">All packages</string>
     <string name="filter_sort_label">Sort</string>
     <string name="sort_updated_newest">Recently updated</string>
     <string name="sort_name">Name A-Z</string>
@@ -143,7 +143,7 @@
     <string name="field_category">Category</string>
     <string name="field_component">Component</string>
     <string name="field_description">Description</string>
-    <string name="field_location">Location</string>
+    <string name="field_location">Package</string>
     <string name="field_minimum_stock">Minimum stock</string>
     <string name="field_name">Name</string>
     <string name="field_note">Note</string>
@@ -169,7 +169,7 @@
     <string name="component_form_basic_title">Basic identification</string>
     <string name="component_form_basic_subtitle">Used for quick search and location lookup.</string>
     <string name="component_form_stock_title">Stock threshold</string>
-    <string name="component_form_storage_title">Storage and notes</string>
+    <string name="component_form_storage_title">Package and notes</string>
     <string name="movement_form_scope_title">Movement scope</string>
     <string name="movement_form_scope_subtitle">Select the component and movement type before entering quantity.</string>
     <string name="movement_form_entry_title">Movement details</string>

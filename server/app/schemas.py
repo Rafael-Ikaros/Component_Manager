@@ -188,6 +188,7 @@ class FilamentPayload(BaseModel):
     spool_weight_g: str | None = None
     sku: str | None = None
     note: str | None = None
+    group_id: str | None = None
     updated_at: datetime
     deleted: bool = False
 

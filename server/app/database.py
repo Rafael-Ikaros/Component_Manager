@@ -200,6 +200,8 @@ def init_db(settings: Settings, *, initialize_accounts: bool = True) -> None:
         _migrate_storage(connection)
         _migrate_typed_inventory(connection)
         _migrate_sync_revisions(connection)
+        from .warehouse_tree import normalize_warehouse_tree
+        normalize_warehouse_tree(connection)
         _migrate_sync_observability(connection)
         connection.execute(
             "INSERT OR IGNORE INTO mqtt_state (id, snapshot_seeded) VALUES (1, 0)"
@@ -365,6 +367,9 @@ def _migrate_typed_inventory(connection: sqlite3.Connection) -> None:
         'CREATE INDEX IF NOT EXISTS idx_typed_inventory_movements_item ON typed_inventory_movements(inventory_type,item_id,updated_at)' ,
     ):
         connection.execute(statement)
+    filament_columns = {row["name"] for row in connection.execute("PRAGMA table_info(filament_inventory)")}
+    if "group_id" not in filament_columns:
+        connection.execute("ALTER TABLE filament_inventory ADD COLUMN group_id TEXT")
     assignment_columns = {row["name"] for row in connection.execute("PRAGMA table_info(component_group_assignments)")}
     if "deleted" not in assignment_columns:
         connection.execute("ALTER TABLE component_group_assignments ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
@@ -382,7 +387,7 @@ def _migrate_typed_inventory(connection: sqlite3.Connection) -> None:
     now = datetime.now(timezone.utc).isoformat()
     connection.execute(
         "INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at) VALUES(?,?,?,?,?,?,?,?)",
-        ("lcsc-component-library", "component", None, "元件库", "builtin", "component-library-root", -1000, now),
+        ("lcsc-component-library", "component", None, "元件仓库", "builtin", "component-library-root", -1000, now),
     )
     for order, (key, name) in enumerate(seeds):
         connection.execute(
@@ -414,7 +419,7 @@ def _normalize_component_group_tree(connection: sqlite3.Connection, now: str) ->
     """
     root_id = "lcsc-component-library"  # Stable historical sync ID; no external dependency.
     connection.execute(
-        "UPDATE inventory_groups SET name='元件库',parent_id=NULL,source='builtin',source_key='component-library-root' "
+        "UPDATE inventory_groups SET name='元件仓库',parent_id=NULL,source='builtin',source_key='component-library-root' "
         "WHERE id=? AND inventory_type='component' AND deleted=0",
         (root_id,),
     )

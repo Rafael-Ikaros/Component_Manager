@@ -74,11 +74,11 @@ internal object BatchCodeImportParser {
             val quantity = runCatching { BigDecimal(cell(1)).intValueExact() }.getOrNull()
             require(quantity != null && quantity > 0) { "${prefix}数量必须为 1–${Int.MAX_VALUE} 的整数。" }
             val location = (if (textOnly) "" else cell(2)).ifBlank { defaultLocation.trim() }
-            require(location.isNotBlank() && location in locationIds) { "${prefix}库位编码为空或不存在：$location" }
+            require(location.isNotBlank() && location in locationIds) { "${prefix}封装编码为空或不存在：$location" }
             require(++dataRows <= BatchJlcDraftCodec.MaxRows) { "每次最多导入 500 行，请分批导入。" }
             val key = sku to location
             grouped[key] = try { Math.addExact(grouped[key] ?: 0, quantity) }
-                catch (_: ArithmeticException) { error("${prefix}相同 C 编码与库位的合计数量溢出。") }
+                catch (_: ArithmeticException) { error("${prefix}相同 C 编码与封装的合计数量溢出。") }
         }
         require(grouped.isNotEmpty()) { "没有可导入的 C 编码与数量。" }
         // Editing another row must not change this row's identity.

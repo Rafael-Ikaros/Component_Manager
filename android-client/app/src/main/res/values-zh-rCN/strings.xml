@@ -2,8 +2,8 @@
     <string name="app_name">元件仓库</string>
     <string name="label_supvan_test_hint">T50 Pro 试验打印。请装入尺寸一致的模切标签纸，每张发送后核对实物。</string>
     <string name="label_supvan_print_area">请将标签内容放在居中的 48 mm 打印区域内，并留出上下边距。</string>
-    <string name="importer_create_location">新建仓位</string>
-    <string name="importer_select_location">选择已有仓位</string>
+    <string name="importer_create_location">封装</string>
+    <string name="importer_select_location">封装</string>
     <string name="importer_location_name">仓位名称</string>
     <string name="importer_location_duplicate">仓位名称已存在，请从列表中选择已有仓位。</string>
     <string name="top_bar_title">元件仓库</string>
@@ -52,8 +52,8 @@
     <string name="filter_low_stock">低库存</string>
     <string name="filter_category_label">分类</string>
     <string name="filter_category_all">全部分类</string>
-    <string name="filter_location_label">仓位</string>
-    <string name="filter_location_all">全部仓位</string>
+    <string name="filter_location_label">封装</string>
+    <string name="filter_location_all">全部封装</string>
     <string name="filter_sort_label">排序</string>
     <string name="sort_updated_newest">最近更新</string>
     <string name="sort_name">名称 A-Z</string>
@@ -132,7 +132,7 @@
     <string name="field_category">分类</string>
     <string name="field_component">元件</string>
     <string name="field_description">说明</string>
-    <string name="field_location">仓位</string>
+    <string name="field_location">封装</string>
     <string name="field_minimum_stock">最低库存</string>
     <string name="field_name">名称</string>
     <string name="field_note">备注</string>
@@ -156,7 +156,7 @@
     <string name="component_form_basic_title">基本识别</string>
     <string name="component_form_basic_subtitle">用于快速搜索和定位元件。</string>
     <string name="component_form_stock_title">库存阈值</string>
-    <string name="component_form_storage_title">仓位与备注</string>
+    <string name="component_form_storage_title">封装与备注</string>
     <string name="movement_form_scope_title">变动对象</string>
     <string name="movement_form_scope_subtitle">先选元件和变动类型，再录入数量。</string>
     <string name="movement_form_entry_title">变动内容</string>

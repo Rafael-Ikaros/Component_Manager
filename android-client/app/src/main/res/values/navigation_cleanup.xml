@@ -10,7 +10,7 @@
     <string name="import_menu_manual">Enter a component manually</string>
     <string name="import_menu_manual_hint">For parts without a supported barcode or catalog entry</string>
     <string name="settings_inventory_data">Inventory and data</string>
-    <string name="settings_locations_title">Storage locations</string>
-    <string name="settings_locations_hint">Create locations and maintain their names</string>
+    <string name="settings_locations_title">Manage warehouse tree</string>
+    <string name="settings_locations_hint">Manage component, filament and miscellaneous category levels</string>
     <string name="settings_backup_hint">Export Excel backups, restore or migrate inventory</string>
 </resources>

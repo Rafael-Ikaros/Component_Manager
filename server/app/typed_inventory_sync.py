@@ -78,6 +78,8 @@ def save_typed_inventory_payload(db: sqlite3.Connection, payload: PushRequest) -
             raise ValueError("Category assignment references a missing component category.")
         accepted += int(_upsert(db, "component_group_assignments", item, "component_id", item.component_id))
     for item in payload.filament_inventory:
+        if item.group_id and db.execute("SELECT 1 FROM inventory_groups WHERE id=? AND inventory_type='misc'", (item.group_id,)).fetchone() is None:
+            raise ValueError("Filament inventory references a missing warehouse group.")
         accepted += int(_upsert(db, "filament_inventory", item, "id", item.id))
     for item in payload.misc_inventory:
         if item.group_id and db.execute("SELECT 1 FROM inventory_groups WHERE id=? AND inventory_type='misc'", (item.group_id,)).fetchone() is None:

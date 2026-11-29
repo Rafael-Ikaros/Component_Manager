@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+import hashlib
 import json
 import re
 import sqlite3
@@ -51,6 +52,33 @@ def _row(row: sqlite3.Row | None):
 
 
 COMPONENT_LIBRARY_ROOT_ID = "lcsc-component-library"  # Stable sync identifier retained for installed clients.
+FILAMENT_WAREHOUSE_ROOT_ID = "filament-warehouse-root"
+MISC_WAREHOUSE_ROOT_ID = "misc-warehouse-root"
+WAREHOUSE_ROOT_IDS = {COMPONENT_LIBRARY_ROOT_ID, FILAMENT_WAREHOUSE_ROOT_ID, MISC_WAREHOUSE_ROOT_ID}
+
+
+def _warehouse_root(db: sqlite3.Connection, group_id: str | None) -> tuple[str | None, int | None]:
+    current = group_id
+    depth = 0
+    seen: set[str] = set()
+    while current:
+        if current in seen:
+            return None, None
+        seen.add(current)
+        row = db.execute("SELECT parent_id,deleted FROM inventory_groups WHERE id=?", (current,)).fetchone()
+        if row is None or row["deleted"]:
+            return None, None
+        if current in (FILAMENT_WAREHOUSE_ROOT_ID, MISC_WAREHOUSE_ROOT_ID):
+            return current, depth
+        current = row["parent_id"]
+        depth += 1
+    return None, None
+
+
+def _require_leaf_group(db: sqlite3.Connection, group_id: str | None, root_id: str, label: str) -> None:
+    root, depth = _warehouse_root(db, group_id)
+    if root != root_id or depth != 2:
+        raise HTTPException(422, f"{label}必须选择对应仓库下的二级分类。")
 
 
 def _component_group_depth(db: sqlite3.Connection, group_id: str | None) -> int | None:
@@ -76,14 +104,14 @@ def _component_group_depth(db: sqlite3.Connection, group_id: str | None) -> int 
     return None
 
 
-def _component_subtree_height(db: sqlite3.Connection, group_id: str) -> int:
+def _group_subtree_height(db: sqlite3.Connection, group_id: str) -> int:
     maximum = 0
     pending = [(group_id, 0)]
     while pending:
         parent_id, depth = pending.pop()
         maximum = max(maximum, depth)
         children = db.execute(
-            "SELECT id FROM inventory_groups WHERE parent_id=? AND inventory_type='component' AND deleted=0",
+            "SELECT id FROM inventory_groups WHERE parent_id=? AND deleted=0",
             (parent_id,),
         ).fetchall()
         pending.extend((str(child["id"]), depth + 1) for child in children)
@@ -134,6 +162,7 @@ class RuleDraft(BaseModel):
 
 class FilamentDraft(BaseModel):
     id: str | None = None
+    group_id: str | None = None
     material: str = Field(min_length=1, max_length=80)
     brand: str = Field(min_length=1, max_length=120)
     color_name: str = Field(min_length=1, max_length=120)
@@ -211,19 +240,33 @@ def post_group(draft: GroupDraft, settings: Settings = Depends(get_settings), db
     _write_enabled(settings)
     now = _now()
     with db:
-        if draft.parent_id:
-            parent = db.execute("SELECT inventory_type,deleted FROM inventory_groups WHERE id=?", (draft.parent_id,)).fetchone()
+        parent_id = draft.parent_id
+        if draft.inventory_type == "misc" and parent_id is None:
+            parent_id = MISC_WAREHOUSE_ROOT_ID
+        if draft.parent_id or draft.inventory_type == "misc":
+            parent = db.execute("SELECT inventory_type,deleted FROM inventory_groups WHERE id=?", (parent_id,)).fetchone()
             if parent is None or parent["deleted"] or parent["inventory_type"] != draft.inventory_type:
                 raise HTTPException(422, "Parent group is missing or belongs to another inventory tree.")
         if draft.inventory_type == "component":
             parent_depth = _component_group_depth(db, draft.parent_id)
             if parent_depth is None or parent_depth >= 2:
-                raise HTTPException(422, "元器件分类必须遵循：元件库 → 元件类型 → 元件封装，封装下不能继续建立子分类。")
+                raise HTTPException(422, "元件分类最多三级：元件仓库 → 元件类型 → 元件封装。")
+        else:
+            root_id, parent_depth = _warehouse_root(db, parent_id)
+            if root_id not in (FILAMENT_WAREHOUSE_ROOT_ID, MISC_WAREHOUSE_ROOT_ID) or parent_depth is None or parent_depth >= 2:
+                raise HTTPException(422, "耗材或其他零件分类最多三级，且必须归属对应仓库。")
         if db.execute("SELECT 1 FROM inventory_groups WHERE id=?", (draft.id,)).fetchone():
             raise HTTPException(409, "Group ID already exists.")
         rev = _revision(db)
         db.execute("""INSERT INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,sync_revision)
-            VALUES(?,?,?,?,?,?,?,?,?)""", (draft.id,draft.inventory_type,draft.parent_id,draft.name,draft.source,draft.source_key,draft.sort_order,now,rev))
+            VALUES(?,?,?,?,?,?,?,?,?)""", (draft.id,draft.inventory_type,parent_id,draft.name,draft.source,draft.source_key,draft.sort_order,now,rev))
+        if draft.inventory_type == "component" and _component_group_depth(db, draft.id) == 2:
+            parent_name = db.execute("SELECT name FROM inventory_groups WHERE id=?", (parent_id,)).fetchone()[0]
+            db.execute(
+                "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
+                "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
+                (draft.id, f"{parent_name} / {draft.name}", now),
+            )
     return _row(db.execute("SELECT * FROM inventory_groups WHERE id=?", (draft.id,)).fetchone())
 
 
@@ -234,8 +277,8 @@ def put_group(group_id: str, draft: GroupUpdate, settings: Settings = Depends(ge
         current = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (group_id,)).fetchone()
         if current is None:
             raise HTTPException(404, "Group not found.")
-        if group_id == COMPONENT_LIBRARY_ROOT_ID:
-            raise HTTPException(422, "元件库根节点固定保留，不能重命名或移动。")
+        if group_id in WAREHOUSE_ROOT_IDS:
+            raise HTTPException(422, "仓库根节点固定保留，不能重命名或移动。")
         if current["updated_at"] != draft.expected_updated_at:
             raise HTTPException(409, "Group changed on another device.")
         if draft.parent_id == group_id:
@@ -258,13 +301,30 @@ def put_group(group_id: str, draft: GroupUpdate, settings: Settings = Depends(ge
             raise HTTPException(422, "A group cannot be moved beneath its descendant.")
         if current["inventory_type"] == "component":
             parent_depth = _component_group_depth(db, draft.parent_id)
-            subtree_height = _component_subtree_height(db, group_id)
+            subtree_height = _group_subtree_height(db, group_id)
             if parent_depth is None or parent_depth + 1 + subtree_height > 2:
-                raise HTTPException(422, "元器件分类最多三级：元件库 → 元件类型 → 元件封装。")
+                raise HTTPException(422, "元件分类最多三级：元件仓库 → 元件类型 → 元件封装。")
+        else:
+            current_root, _ = _warehouse_root(db, group_id)
+            parent_root, parent_depth = _warehouse_root(db, draft.parent_id)
+            subtree_height = _group_subtree_height(db, group_id)
+            if current_root not in (FILAMENT_WAREHOUSE_ROOT_ID, MISC_WAREHOUSE_ROOT_ID) or parent_root != current_root or parent_depth is None or parent_depth + 1 + subtree_height > 2:
+                raise HTTPException(422, "分类必须留在原仓库分支内，且最多三级。")
         now = _now()
         rev = _revision(db)
         db.execute("UPDATE inventory_groups SET parent_id=?,name=?,sort_order=?,updated_at=?,sync_revision=? WHERE id=?",
             (draft.parent_id,draft.name.strip(),draft.sort_order,now,rev,group_id))
+        if current["inventory_type"] == "component":
+            depth = _component_group_depth(db, group_id)
+            if depth == 2:
+                parent_name = db.execute("SELECT name FROM inventory_groups WHERE id=?", (draft.parent_id,)).fetchone()[0]
+                db.execute(
+                    "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
+                    "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
+                    (group_id, f"{parent_name} / {draft.name.strip()}", now),
+                )
+            else:
+                db.execute("UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=?", (now, group_id))
     return _row(db.execute("SELECT * FROM inventory_groups WHERE id=?", (group_id,)).fetchone())
 
 
@@ -274,62 +334,97 @@ def delete_group(group_id: str, settings: Settings = Depends(get_settings), db: 
     with db:
         row = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (group_id,)).fetchone()
         if row is None: raise HTTPException(404, "Group not found.")
-        if group_id == COMPONENT_LIBRARY_ROOT_ID:
-            raise HTTPException(422, "元件库根节点固定保留，不能删除。")
+        if group_id in WAREHOUSE_ROOT_IDS:
+            raise HTTPException(422, "仓库根节点固定保留，不能删除。")
         children = db.execute("SELECT COUNT(*) FROM inventory_groups WHERE parent_id=? AND deleted=0", (group_id,)).fetchone()[0]
         assigned = db.execute("SELECT COUNT(*) FROM component_group_assignments a JOIN components c ON c.id=a.component_id WHERE a.group_id=? AND a.deleted=0 AND c.deleted=0", (group_id,)).fetchone()[0]
-        items = db.execute("SELECT COUNT(*) FROM misc_inventory WHERE group_id=? AND deleted=0", (group_id,)).fetchone()[0]
+        items = db.execute("SELECT (SELECT COUNT(*) FROM misc_inventory WHERE group_id=? AND deleted=0) + (SELECT COUNT(*) FROM filament_inventory WHERE group_id=? AND deleted=0)", (group_id, group_id)).fetchone()[0]
         if children or assigned or items: raise HTTPException(409, "Move child groups and inventory items before deleting this group.")
         now = _now(); rev = _revision(db)
         db.execute("UPDATE inventory_groups SET deleted=1,updated_at=?,sync_revision=? WHERE id=?", (now,rev,group_id))
+        db.execute("UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=?", (now, group_id))
     return {"id": group_id, "deleted": True, "updated_at": now}
 
 
 def _component_suggested_group(db: sqlite3.Connection, component_id: str, *, create_missing: bool = False):
     component = db.execute("SELECT id,sku,name,category,package_name FROM components WHERE id=? AND deleted=0", (component_id,)).fetchone()
-    if component is None: raise HTTPException(404, "Component not found.")
+    if component is None:
+        raise HTTPException(404, "Component not found.")
+
+    type_group = None
+    method = "automatic"
+    confidence = 85
     rules = db.execute("SELECT * FROM inventory_group_rules WHERE enabled=1 AND deleted=0 ORDER BY priority,id").fetchall()
-    fields = {"category_contains": str(component["category"] or "").casefold(), "package_contains": str(component["package_name"] or "").casefold(), "name_contains": str(component["name"] or "").casefold(), "sku_prefix": str(component["sku"] or "").casefold()}
+    fields = {
+        "category_contains": str(component["category"] or "").casefold(),
+        "package_contains": str(component["package_name"] or "").casefold(),
+        "name_contains": str(component["name"] or "").casefold(),
+        "sku_prefix": str(component["sku"] or "").casefold(),
+    }
     for rule in rules:
         matcher = json.loads(rule["matcher_json"])
-        if all(any((fields[key].startswith(v.casefold()) if key == "sku_prefix" else v.casefold() in fields[key]) for v in values) for key, values in matcher.items()):
-            return {"group_id": rule["group_id"], "method": "rule", "confidence": 100}
-    category = str(component["category"] or "").casefold()
-    roots = db.execute("SELECT * FROM inventory_groups WHERE inventory_type='component' AND parent_id='lcsc-component-library' AND deleted=0 ORDER BY sort_order").fetchall()
-    keywords = {
-        "resistor": ("电阻", ("resistor", "电阻")), "capacitor": ("电容", ("capacitor", "电容")),
-        "inductor": ("电感", ("inductor", "电感")), "diode": ("二极管", ("diode", "二极管")),
-        "transistor": ("晶体管", ("transistor", "mosfet", "三极管", "晶体管")),
-        "ic": ("集成电路", ("integrated circuit", "集成电路", "芯片")),
-        "connector": ("连接器", ("connector", "连接器", "插座", "端子")),
-        "sensor": ("传感器", ("sensor", "传感器")), "switch": ("开关", ("switch", "开关")),
-        "power": ("电源管理", ("power", "电源管理", "稳压")),
-        "protection": ("保护器件", ("protection", "保护器件", "保险丝", "过压保护")),
-        "other": ("其他元件", ("其他", "other", "miscellaneous")),
-    }
-    chosen = None
-    for key, (label, tokens) in keywords.items():
-        matched = any(token in category for token in tokens)
-        if key == "ic" and re.search(r"\bic(?:s)?\b", category):
-            matched = True
-        if matched:
-            chosen = next((r for r in roots if r["source_key"] == key or r["id"] == f"lcsc-root-{key}"), None); break
-    if chosen is None:
-        return None
-    target = chosen
-    package = str(component["package_name"] or "").strip()
-    if package:
-        package_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", package).strip("-").lower()[:48]
-        type_key = str(chosen["source_key"] or chosen["id"]).replace("lcsc-root-", "")
-        package_id = f"auto-package-{type_key}-{package_slug or 'other'}"
-        package_row = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (package_id,)).fetchone()
-        if package_row is None and create_missing:
-            now = _now(); rev = _revision(db)
-            db.execute("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?)",
-                (package_id, "component", chosen["id"], package, "custom", f"package:{package}", now, rev))
-            package_row = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (package_id,)).fetchone()
-        target = package_row or chosen
-    return {"group_id": target["id"], "method": "automatic", "confidence": 85 if chosen["source_key"] != "other" else 40}
+        if not all(any((fields[key].startswith(v.casefold()) if key == "sku_prefix" else v.casefold() in fields[key]) for v in values) for key, values in matcher.items()):
+            continue
+        target_id = str(rule["group_id"])
+        target_depth = _component_group_depth(db, target_id)
+        if target_depth == 2:
+            return {"group_id": target_id, "method": "rule", "confidence": 100}
+        if target_depth == 1:
+            type_group = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (target_id,)).fetchone()
+            method = "rule"
+            confidence = 100
+            break
+
+    if type_group is None:
+        category = str(component["category"] or "").casefold()
+        roots = db.execute("SELECT * FROM inventory_groups WHERE inventory_type='component' AND parent_id='lcsc-component-library' AND deleted=0 ORDER BY sort_order").fetchall()
+        keywords = {
+            "resistor": ("resistor", "电阻"), "capacitor": ("capacitor", "电容"),
+            "inductor": ("inductor", "电感"), "diode": ("diode", "二极管"),
+            "transistor": ("transistor", "mosfet", "三极管", "晶体管"),
+            "ic": ("integrated circuit", "集成电路", "芯片"),
+            "connector": ("connector", "连接器", "插座", "端子"),
+            "sensor": ("sensor", "传感器"), "switch": ("switch", "开关"),
+            "power": ("power", "电源管理", "稳压"),
+            "protection": ("protection", "保护器件", "保险丝", "过压保护"),
+            "other": ("其他", "other", "miscellaneous"),
+        }
+        chosen = None
+        for key, tokens in keywords.items():
+            matched = any(token in category for token in tokens)
+            if key == "ic" and re.search(r"\bic(?:s)?\b", category):
+                matched = True
+            if matched:
+                chosen = next((row for row in roots if row["source_key"] == key or row["id"] == f"lcsc-root-{key}"), None)
+                break
+        if chosen is None:
+            return None
+        type_group = chosen
+
+    package_name = str(component["package_name"] or "").strip() or "未指定封装"
+    digest = hashlib.sha256(package_name.casefold().encode("utf-8")).hexdigest()[:24]
+    package_id = f"auto-package-{type_group['id']}-{digest}"
+    package = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (package_id,)).fetchone()
+    if package is None and create_missing:
+        now = _now()
+        revision = _revision(db)
+        db.execute(
+            "INSERT INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted,sync_revision) "
+            "VALUES(?,?,?,?,?,?,0,?,0,?)",
+            (package_id, "component", type_group["id"], package_name, "custom", f"package:{package_name}", now, revision),
+        )
+        parent_name = str(type_group["name"])
+        db.execute(
+            "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
+            "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
+            (package_id, f"{parent_name} / {package_name}", now),
+        )
+        package = db.execute("SELECT * FROM inventory_groups WHERE id=? AND deleted=0", (package_id,)).fetchone()
+    if package is None:
+        # A dry-run may identify a type node when its package leaf has not yet
+        # been materialized. Applying the classification always creates the leaf.
+        return {"group_id": type_group["id"], "method": method, "confidence": confidence}
+    return {"group_id": package_id, "method": method, "confidence": confidence}
 
 
 def classify_missing_components(db: sqlite3.Connection, component_ids: list[str]) -> int:
@@ -438,12 +533,37 @@ def assign_component(component_id: str, draft: AssignmentDraft, settings: Settin
     if db.execute("SELECT 1 FROM components WHERE id=? AND deleted=0", (component_id,)).fetchone() is None:
         raise HTTPException(404, "Component not found.")
     if db.execute("SELECT 1 FROM inventory_groups WHERE id=? AND inventory_type='component' AND deleted=0", (draft.group_id,)).fetchone() is None:
-        raise HTTPException(422, "Target must be an active component category.")
+        raise HTTPException(422, "封装必须选择有效的元件二级分类。")
+    if _component_group_depth(db, draft.group_id) != 2:
+        raise HTTPException(422, "封装必须位于元件种类下的二级分类。")
     now = _now()
     with db:
+        component = db.execute("SELECT quantity,inventory_managed,location FROM components WHERE id=? AND deleted=0", (component_id,)).fetchone()
+        parent = db.execute("SELECT parent_id,name FROM inventory_groups WHERE id=?", (draft.group_id,)).fetchone()
+        type_name = db.execute("SELECT name FROM inventory_groups WHERE id=?", (parent["parent_id"],)).fetchone()[0]
+        db.execute(
+            "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
+            "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
+            (draft.group_id, f"{type_name} / {parent['name']}", now),
+        )
         rev = _revision(db)
         db.execute("INSERT INTO component_group_assignments(component_id,group_id,classification_method,confidence,updated_at,deleted,sync_revision) VALUES(?,?,'manual',100,?,0,?) ON CONFLICT(component_id) DO UPDATE SET group_id=excluded.group_id,classification_method='manual',confidence=100,updated_at=excluded.updated_at,deleted=0,sync_revision=excluded.sync_revision",
             (component_id, draft.group_id, now, rev))
+        if component is not None:
+            old_allocations = db.execute("SELECT COALESCE(SUM(quantity),0) FROM component_allocations WHERE component_id=?", (component_id,)).fetchone()[0]
+            if component["inventory_managed"]:
+                db.execute("DELETE FROM component_allocations WHERE component_id=?", (component_id,))
+                db.execute("INSERT INTO component_allocations(component_id,location_id,quantity) VALUES(?,?,?)", (component_id, draft.group_id, old_allocations))
+            component_rev = _revision(db)
+            db.execute("UPDATE components SET location=?,category=?,package_name=?,updated_at=?,sync_revision=? WHERE id=?",
+                       (draft.group_id, type_name, parent["name"], now, component_rev, component_id))
+            for movement in db.execute("SELECT id,location_id,destination_location_id FROM stock_movements WHERE component_id=?", (component_id,)).fetchall():
+                source = draft.group_id if movement["location_id"] else None
+                destination = draft.group_id if movement["destination_location_id"] else None
+                if movement["location_id"] != source or movement["destination_location_id"] != destination:
+                    movement_rev = _revision(db)
+                    db.execute("UPDATE stock_movements SET location_id=?,destination_location_id=?,updated_at=?,sync_revision=? WHERE id=?",
+                               (source, destination, now, movement_rev, movement["id"]))
     return {"component_id": component_id, "group_id": draft.group_id, "classification_method": "manual", "confidence": 100, "updated_at": now}
 
 
@@ -497,8 +617,14 @@ def create_filament(draft: FilamentDraft, settings: Settings = Depends(get_setti
     item_id = draft.id or f"filament-{uuid4()}"; now = _now(); rev = _revision(db)
     with db:
         if db.execute("SELECT 1 FROM filament_inventory WHERE id=?", (item_id,)).fetchone(): raise HTTPException(409,"Filament ID already exists.")
-        db.execute("""INSERT INTO filament_inventory(id,material,brand,color_name,color_hex,diameter_mm,initial_weight_g,remaining_weight_g,spool_weight_g,sku,note,updated_at,sync_revision)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""", (item_id,draft.material,draft.brand,draft.color_name,draft.color_hex,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.spool_weight_g,draft.sku,draft.note,now,rev))
+        from .warehouse_tree import ensure_filament_item_group
+        group_id = draft.group_id
+        if group_id:
+            _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
+        else:
+            group_id = ensure_filament_item_group(db, draft.brand, draft.material)
+        db.execute("""INSERT INTO filament_inventory(id,material,brand,color_name,color_hex,diameter_mm,initial_weight_g,remaining_weight_g,spool_weight_g,sku,note,group_id,updated_at,sync_revision)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (item_id,draft.material,draft.brand,draft.color_name,draft.color_hex,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev))
         movement_id = f"move-{uuid4()}"
         db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)", (movement_id,"filament",item_id,"inbound",draft.initial_weight_g,"g","初始入库",now,now,rev))
     return _row(db.execute("SELECT * FROM filament_inventory WHERE id=?", (item_id,)).fetchone())
@@ -512,10 +638,16 @@ def update_filament(item_id: str, draft: FilamentDraft, settings: Settings = Dep
         existing = db.execute("SELECT * FROM filament_inventory WHERE id=? AND deleted=0",(item_id,)).fetchone()
         if existing is None: raise HTTPException(404,"Filament not found.")
         if Decimal(draft.remaining_weight_g) > Decimal(draft.initial_weight_g): raise HTTPException(422,"Remaining weight exceeds initial weight.")
+        from .warehouse_tree import ensure_filament_item_group
+        group_id = draft.group_id
+        if group_id:
+            _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
+        else:
+            group_id = ensure_filament_item_group(db, draft.brand, draft.material)
         old_remaining = Decimal(existing["remaining_weight_g"])
         new_remaining = Decimal(draft.remaining_weight_g)
-        db.execute("""UPDATE filament_inventory SET material=?,brand=?,color_name=?,color_hex=?,diameter_mm=?,initial_weight_g=?,remaining_weight_g=?,spool_weight_g=?,sku=?,note=?,updated_at=?,sync_revision=? WHERE id=?""",
-            (draft.material,draft.brand,draft.color_name,draft.color_hex,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.spool_weight_g,draft.sku,draft.note,now,rev,item_id))
+        db.execute("""UPDATE filament_inventory SET material=?,brand=?,color_name=?,color_hex=?,diameter_mm=?,initial_weight_g=?,remaining_weight_g=?,spool_weight_g=?,sku=?,note=?,group_id=?,updated_at=?,sync_revision=? WHERE id=?""",
+            (draft.material,draft.brand,draft.color_name,draft.color_hex,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev,item_id))
         difference = new_remaining - old_remaining
         if difference != 0:
             db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -563,11 +695,17 @@ def get_misc(q: str | None = None, group_id: str | None = None, db: sqlite3.Conn
 @router.post("/misc", status_code=201)
 def create_misc(draft: MiscDraft, settings: Settings=Depends(get_settings), db: sqlite3.Connection=Depends(get_db)):
     _write_enabled(settings)
-    if draft.group_id and db.execute("SELECT 1 FROM inventory_groups WHERE id=? AND inventory_type='misc' AND deleted=0",(draft.group_id,)).fetchone() is None: raise HTTPException(422,"Invalid miscellaneous storage group.")
+    group_id = draft.group_id
+    if group_id:
+        _require_leaf_group(db, group_id, MISC_WAREHOUSE_ROOT_ID, "其他零件")
     item_id=draft.id or f"misc-{uuid4()}"; now=_now(); rev=_revision(db)
     with db:
+        if group_id is None:
+            from .warehouse_tree import normalize_warehouse_tree
+            normalize_warehouse_tree(db)
+            group_id = "misc-default-kind"
         db.execute("INSERT INTO misc_inventory(id,sku,name,description,group_id,unit,quantity,min_stock,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (item_id,draft.sku,draft.name.strip(),draft.description,draft.group_id,draft.unit,draft.quantity,draft.min_stock,now,rev))
+            (item_id,draft.sku,draft.name.strip(),draft.description,group_id,draft.unit,draft.quantity,draft.min_stock,now,rev))
         if draft.quantity > 0:
             db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,source_group_id,destination_group_id,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (f"move-{uuid4()}","misc",item_id,"inbound",str(draft.quantity),draft.unit,"初始入库",None,draft.group_id,now,now,rev))
     return _row(db.execute("SELECT * FROM misc_inventory WHERE id=?",(item_id,)).fetchone())
@@ -576,17 +714,19 @@ def create_misc(draft: MiscDraft, settings: Settings=Depends(get_settings), db: 
 @router.put("/misc/{item_id}")
 def update_misc(item_id: str,draft: MiscDraft,settings: Settings=Depends(get_settings),db: sqlite3.Connection=Depends(get_db)):
     _write_enabled(settings)
-    if draft.group_id and db.execute("SELECT 1 FROM inventory_groups WHERE id=? AND inventory_type='misc' AND deleted=0",(draft.group_id,)).fetchone() is None: raise HTTPException(422,"Invalid miscellaneous storage group.")
+    group_id = draft.group_id
+    if group_id:
+        _require_leaf_group(db, group_id, MISC_WAREHOUSE_ROOT_ID, "其他零件")
     now=_now();rev=_revision(db)
     with db:
         existing = db.execute("SELECT * FROM misc_inventory WHERE id=? AND deleted=0",(item_id,)).fetchone()
         if existing is None: raise HTTPException(404,"Item not found.")
         if draft.quantity != int(existing["quantity"]):
             raise HTTPException(409,"Use the inbound/outbound movement endpoint to change stock quantity.")
-        if draft.group_id != existing["group_id"]:
+        if group_id != existing["group_id"]:
             raise HTTPException(409,"Use an adjustment movement to move an item between storage groups.")
         db.execute("UPDATE misc_inventory SET sku=?,name=?,description=?,group_id=?,unit=?,quantity=?,min_stock=?,updated_at=?,sync_revision=? WHERE id=?",
-            (draft.sku,draft.name.strip(),draft.description,draft.group_id,draft.unit,int(existing["quantity"]),draft.min_stock,now,rev,item_id))
+            (draft.sku,draft.name.strip(),draft.description,group_id,draft.unit,int(existing["quantity"]),draft.min_stock,now,rev,item_id))
     return _row(db.execute("SELECT * FROM misc_inventory WHERE id=?",(item_id,)).fetchone())
 
 
@@ -603,7 +743,8 @@ def misc_movement(item_id:str,draft:TypedMovementDraft,settings:Settings=Depends
         quantity=int(item["quantity"])+delta
         if quantity<0: raise HTTPException(409,"Insufficient stock.")
         group_id=draft.destination_group_id or item["group_id"]
-        if group_id and db.execute("SELECT 1 FROM inventory_groups WHERE id=? AND inventory_type='misc' AND deleted=0",(group_id,)).fetchone() is None: raise HTTPException(422,"Invalid destination group.")
+        if group_id:
+            _require_leaf_group(db, group_id, MISC_WAREHOUSE_ROOT_ID, "其他零件")
         rev=_revision(db)
         db.execute("UPDATE misc_inventory SET quantity=?,group_id=?,updated_at=?,sync_revision=? WHERE id=?",(quantity,group_id,now,rev,item_id))
         db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,note,source_group_id,destination_group_id,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
