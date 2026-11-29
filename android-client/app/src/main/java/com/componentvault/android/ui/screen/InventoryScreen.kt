@@ -470,8 +470,12 @@ private fun InventoryListPane(
                     }
                 } else {
                     val colors = MaterialTheme.colorScheme
-                    Surface(shape = RoundedCornerShape(14.dp), color = colors.primaryContainer,
-                        contentColor = colors.onPrimaryContainer) {
+                    Surface(
+                        modifier = Modifier.padding(bottom = 6.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer,
+                    ) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
