@@ -28,7 +28,6 @@ internal fun startupFailureDetails(error: Throwable): String = buildString {
     repeat(5) {
         val current = cause ?: return@repeat
         appendLine(current.javaClass.name)
-        current.message?.takeIf(String::isNotBlank)?.let { appendLine("  message: $it") }
         current.stackTrace.filter { frame ->
             frame.className.startsWith("com.componentvault.") ||
                 frame.className.startsWith("android.database.")
