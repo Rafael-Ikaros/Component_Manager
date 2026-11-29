@@ -170,6 +170,7 @@ jobs:
             android-client/app/build/test-results/testDebugUnitTest/
 
       - name: Run Android inventory regressions
+        if: always() && !cancelled()
         timeout-minutes: 15
         shell: bash
         run: >-

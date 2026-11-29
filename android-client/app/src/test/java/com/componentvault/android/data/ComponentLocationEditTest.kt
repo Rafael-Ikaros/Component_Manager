@@ -33,57 +33,68 @@ class ComponentLocationEditTest {
     }
 
     @Test
-    fun editingLocationMovesAllAllocationsAndKeepsTotal() = runBlocking {
+    fun editingPackageLeafMovesAllAllocationsAndKeepsTotal() = runBlocking {
         val draft = ComponentDraft(
             sku = "LOCATION-EDIT", name = "Part", category = "IC", packageName = "SOT-23",
-            location = "A", description = "", quantity = 10, minStock = 0,
+            location = "", description = "", quantity = 10, minStock = 0,
         )
         val created = repository.saveComponent(draft)
         assertTrue(created.isSuccess, created.message)
         val componentId = requireNotNull(created.entityId)
-        assertTrue(repository.recordMovement(MovementEntryDraft(
-            componentId = componentId, movementType = "transfer", quantity = 4,
-            reason = "Split", note = "", locationId = "A", destinationLocationId = "B",
-        )).isSuccess)
-        assertEquals(mapOf("A" to 6, "B" to 4), allocations(componentId).filterValues { it > 0 })
+        val original = repository.loadComponents().single()
+        val originalLeaf = original.location
+        assertTrue(originalLeaf.isNotBlank())
+        assertEquals(mapOf(originalLeaf to 10), allocations(componentId))
 
         val edited = repository.saveComponent(draft.copy(
-            id = componentId, location = "C", expectedUpdatedAt = repository.loadComponents().single().updatedAt,
+            id = componentId,
+            packageName = "QFN-32",
+            expectedUpdatedAt = original.updatedAt,
         ))
 
         assertTrue(edited.isSuccess, edited.message)
-        assertEquals(mapOf("A" to 0, "B" to 0, "C" to 10), allocations(componentId))
-        assertEquals(10, repository.loadComponents().single { it.id == componentId }.quantity)
+        val updated = repository.loadComponents().single { it.id == componentId }
+        assertTrue(updated.location.isNotBlank())
+        assertTrue(updated.location != originalLeaf)
+        assertEquals(mapOf(originalLeaf to 0, updated.location to 10), allocations(componentId))
+        assertEquals(10, updated.quantity)
+        assertEquals("IC", updated.category)
+        assertEquals("QFN-32", updated.packageName)
     }
 
     @Test
-    fun editingTotalWithoutChangingLocationPreservesOtherAllocation() = runBlocking {
+    fun editingTotalWithoutChangingPackageLeafUpdatesItsAllocation() = runBlocking {
         val draft = ComponentDraft(
             sku = "QUANTITY-EDIT", name = "Part", category = "IC", packageName = "SOT-23",
-            location = "A", description = "", quantity = 10, minStock = 0,
+            location = "", description = "", quantity = 10, minStock = 0,
         )
         val created = repository.saveComponent(draft)
         assertTrue(created.isSuccess, created.message)
         val componentId = requireNotNull(created.entityId)
+        val original = repository.loadComponents().single()
         assertTrue(repository.recordMovement(MovementEntryDraft(
-            componentId = componentId, movementType = "transfer", quantity = 4,
-            reason = "Split", note = "", locationId = "A", destinationLocationId = "B",
+            componentId = componentId, movementType = "outbound", quantity = 4,
+            reason = "Used four", note = "", locationId = original.location,
         )).isSuccess)
+        val current = repository.loadComponents().single()
 
         val edited = repository.saveComponent(draft.copy(
-            id = componentId, location = "A", quantity = 12,
-            expectedUpdatedAt = repository.loadComponents().single().updatedAt,
+            id = componentId,
+            location = current.location,
+            quantity = 12,
+            expectedUpdatedAt = current.updatedAt,
         ))
 
         assertTrue(edited.isSuccess, edited.message)
-        assertEquals(mapOf("A" to 8, "B" to 4), allocations(componentId))
+        assertEquals(12, repository.loadComponents().single { it.id == componentId }.quantity)
+        assertEquals(mapOf(current.location to 12), allocations(componentId))
     }
 
     @Test
     fun staleEditKeepsCurrentQuantityAllocationsAndHistory() = runBlocking {
         val draft = ComponentDraft(
             sku = "STALE", name = "Part", category = "IC", packageName = "SOT-23",
-            location = "A", description = "", quantity = 10, minStock = 0,
+            location = "", description = "", quantity = 10, minStock = 0,
         )
         val created = repository.saveComponent(draft)
         assertTrue(created.isSuccess, created.message)
@@ -91,7 +102,7 @@ class ComponentLocationEditTest {
         val edit = draft.copy(id = original.id, expectedUpdatedAt = original.updatedAt, name = "New name")
         assertTrue(repository.recordMovement(MovementEntryDraft(
             componentId = original.id, movementType = "outbound", quantity = 2,
-            reason = "Used two", note = "", locationId = "A",
+            reason = "Used two", note = "", locationId = original.location,
         )).isSuccess)
         val current = repository.loadComponents().single()
         val movements = repository.loadMovements()
@@ -101,7 +112,7 @@ class ComponentLocationEditTest {
         assertEquals(context.getString(R.string.sync_component_edit_stale), rejected.message)
         assertEquals(current, repository.loadComponents().single())
         assertEquals(8, current.quantity)
-        assertEquals(mapOf("A" to 8), allocations(original.id))
+        assertEquals(mapOf(original.location to 8), allocations(original.id))
         assertEquals(movements, repository.loadMovements())
     }
 
@@ -109,7 +120,7 @@ class ComponentLocationEditTest {
     fun editsCannotReviveDeletedOrMissingComponentsOrSaveWithoutVersion() = runBlocking {
         val draft = ComponentDraft(
             sku = "DELETED", name = "Part", category = "IC", packageName = "SOT-23",
-            location = "A", description = "", quantity = 10, minStock = 0,
+            location = "", description = "", quantity = 10, minStock = 0,
         )
         val created = repository.saveComponent(draft)
         assertTrue(created.isSuccess, created.message)

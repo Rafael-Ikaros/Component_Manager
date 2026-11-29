@@ -133,11 +133,22 @@ internal object WarehouseTreeRepository {
         }, SQLiteDatabase.CONFLICT_IGNORE)
 
         val kindKey = componentTypeKey(categoryName)
-        val existingKind = db.rawQuery(
-            "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id=? AND deleted=0 " +
-                "AND ((? IS NOT NULL AND source_key=?) OR name=? COLLATE NOCASE) ORDER BY sort_order,id LIMIT 1",
-            arrayOf(COMPONENT_ROOT_ID, kindKey, kindKey, categoryName),
-        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        // SQLiteDatabase.rawQuery does not accept null bind arguments. Standard
+        // categories can be resolved by their stable source key; custom categories
+        // are matched by their exact visible name and intentionally have no type key.
+        val existingKind = if (kindKey == null) {
+            db.rawQuery(
+                "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id=? AND deleted=0 " +
+                    "AND name=? COLLATE NOCASE ORDER BY sort_order,id LIMIT 1",
+                arrayOf(COMPONENT_ROOT_ID, categoryName),
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        } else {
+            db.rawQuery(
+                "SELECT id FROM inventory_groups WHERE inventory_type='component' AND parent_id=? AND deleted=0 " +
+                    "AND (source_key=? OR name=? COLLATE NOCASE) ORDER BY sort_order,id LIMIT 1",
+                arrayOf(COMPONENT_ROOT_ID, kindKey, categoryName),
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }
         val kindId = existingKind ?: run {
             val id = if (kindKey != null) "lcsc-root-$kindKey" else stableId("component-kind-", categoryName)
             db.insertWithOnConflict("inventory_groups", null, ContentValues().apply {
@@ -276,6 +287,7 @@ internal object WarehouseTreeRepository {
     }
 
     private fun componentTypeKey(value: String): String? {
+        val normalized = value.trim().lowercase(Locale.ROOT).filterNot(Char::isWhitespace)
         val types = listOf(
             "resistor" to listOf("电阻", "resistor"),
             "capacitor" to listOf("电容", "capacitor"),
@@ -291,7 +303,9 @@ internal object WarehouseTreeRepository {
             "other" to listOf("其他元件", "其他", "other", "miscellaneous"),
         )
         return types.firstOrNull { (key, aliases) ->
-            aliases.any(value::contains) || (key == "ic" && Regex("(^|[^a-z0-9])ic([^a-z0-9]|$)").containsMatchIn(value))
+            aliases.any { alias ->
+                normalized.contains(alias.lowercase(Locale.ROOT).filterNot(Char::isWhitespace))
+            } || (key == "ic" && Regex("(^|[^a-z0-9])ic([^a-z0-9]|$)").containsMatchIn(normalized))
         }?.first
     }
 

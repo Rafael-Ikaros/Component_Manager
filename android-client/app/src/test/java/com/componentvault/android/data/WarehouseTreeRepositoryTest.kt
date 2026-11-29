@@ -163,6 +163,32 @@ class WarehouseTreeRepositoryTest {
     }
 
     @Test
+    fun standardComponentKindsAreMatchedWithoutCaseSensitivity() {
+        val icLocation = WarehouseTreeRepository.ensureComponentPackageLeaf(
+            db = db,
+            category = "IC",
+            packageName = "QFN-32",
+            now = "2026-11-29T00:03:00Z",
+            enqueueChanges = false,
+        )
+        val capacitorLocation = WarehouseTreeRepository.ensureComponentPackageLeaf(
+            db = db,
+            category = "Capacitor",
+            packageName = "0603",
+            now = "2026-11-29T00:03:00Z",
+            enqueueChanges = false,
+        )
+        val parents = db.rawQuery(
+            "SELECT id FROM inventory_groups WHERE id IN (?,?) ORDER BY id",
+            arrayOf("lcsc-root-ic", "lcsc-root-capacitor"),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+        assertEquals(listOf("lcsc-root-capacitor", "lcsc-root-ic"), parents)
+        assertTrue(WarehouseTreeRepository.componentFilterSnapshot(db).packageLeafIds.containsAll(
+            listOf(icLocation, capacitorLocation),
+        ))
+    }
+
+    @Test
     fun typedInventoryCanCreateIndependentParentAndLeafCategories() {
         val brand = WarehouseTreeRepository.createMiscGroup(
             db, WarehouseTreeRepository.FILAMENT_ROOT_ID, WarehouseTreeRepository.FILAMENT_ROOT_ID, "Bambu Lab",
