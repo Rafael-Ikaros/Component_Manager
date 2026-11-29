@@ -188,13 +188,13 @@ internal fun InventoryContent(
     onQuickMovement: QuickMovementAction? = null,
     onDetailAction: ((String, InventoryDetailAction) -> Unit)? = null,
     lowStockCount: Int? = null,
+    selectionModeState: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
 ) {
     val density = LocalDensity.current
     val imeOccludesBottom = WindowInsets.isImeVisible &&
         WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
-    val selectionModeState = rememberSaveable { mutableStateOf(false) }
     val selectedIdsState = rememberSaveable { mutableStateOf(emptyList<String>()) }
     var lastNavigatedComponentId by rememberSaveable { mutableStateOf<String?>(null) }
     if (layoutMode.showsListDetail) {
@@ -436,28 +436,25 @@ private fun InventoryListPane(
                     onSortChange = onSortChange,
                     lowStockCount = lowStockCount,
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.inventory_ui_result_count, uiState.list.items.size),
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if ((onBatchTransfer != null || onPrintSelectedComponents != null) && !selecting) {
-                        TextButton(onClick = { selecting = true }) {
-                            Text(stringResource(R.string.inventory_ui_select), fontSize = 13.sp)
+                if (!selecting) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inventory_ui_result_count, uiState.list.items.size),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (onBatchTransfer != null || onPrintSelectedComponents != null) {
+                            TextButton(onClick = { selecting = true }) {
+                                Text(stringResource(R.string.inventory_ui_select), fontSize = 13.sp)
+                            }
                         }
-                    }
-                    if (!selecting) {
                         TextButton(onClick = onScanInventory) {
                             Text(stringResource(R.string.location_qr_scan), fontSize = 13.sp)
                         }
-                    }
-                    if (!selecting) {
                         Box {
                             IconButton(onClick = { actionsExpanded = true }) {
                                 Icon(painterResource(R.drawable.v2_ellipsis_vertical), contentDescription = stringResource(R.string.inventory_ui_more_actions),
@@ -471,33 +468,46 @@ private fun InventoryListPane(
                             }
                         }
                     }
-                }
-                if (selecting) {
+                } else {
                     val colors = MaterialTheme.colorScheme
                     Surface(shape = RoundedCornerShape(14.dp), color = colors.primaryContainer,
                         contentColor = colors.onPrimaryContainer) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
-                            Text(stringResource(R.string.batch_transfer_selected_count, selectedItems.size),
-                                fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                TextButton(onClick = ::exitSelection, modifier = Modifier.heightIn(min = 48.dp)) {
-                                    Text(stringResource(R.string.action_cancel))
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(R.string.batch_transfer_selected_count, selectedItems.size),
+                                    modifier = Modifier.weight(1f),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (onPrintSelectedComponents != null) {
+                                    TextButton(onClick = { selectedIds = uiState.list.items.map { it.id } }) {
+                                        Text(stringResource(R.string.label_batch_select_results))
+                                    }
                                 }
+                                TextButton(onClick = ::exitSelection) { Text(stringResource(R.string.action_cancel)) }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 if (onBatchTransfer != null) FilledTonalButton(
                                     enabled = selectedItems.isNotEmpty(),
                                     onClick = { transferVisible = true },
-                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(11.dp),
                                 ) { Text(stringResource(R.string.batch_transfer_select)) }
                                 if (onPrintSelectedComponents != null) {
-                                    TextButton(onClick = { selectedIds = uiState.list.items.map { it.id } },
-                                        modifier = Modifier.heightIn(min = 48.dp)) {
-                                        Text(stringResource(R.string.label_batch_select_results))
-                                    }
                                     FilledTonalButton(
                                         enabled = selectedItems.isNotEmpty(),
                                         onClick = { onPrintSelectedComponents(selectedItems.map { it.id }) },
-                                        modifier = Modifier.heightIn(min = 48.dp).testTag("inventory_print_selected"),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            .testTag("inventory_print_selected"),
+                                        shape = RoundedCornerShape(11.dp),
                                     ) { Text(stringResource(R.string.label_batch_print_selected)) }
                                 }
                             }

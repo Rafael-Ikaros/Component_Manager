@@ -36,6 +36,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -237,6 +240,7 @@ internal fun ComponentVaultAppShellContent(
     }
     val effectiveSnackbarHostState = snackbarHostState ?: remember { SnackbarHostState() }
     val destinationStateHolder = rememberSaveableStateHolder()
+    val inventorySelectionMode = rememberSaveable { mutableStateOf(false) }
 
     val topBar: @Composable () -> Unit = {
         VaultScreenHeader(
@@ -259,6 +263,7 @@ internal fun ComponentVaultAppShellContent(
     val showPhoneNavigation = usesBottomNavigation && !imeOccludesBottom && settingsDetail == null
     val navigationType = if (usesBottomNavigation) NavigationSuiteType.None else adaptiveNavigationType
     val dockInventoryAction = usesBottomNavigation && layoutMode.widthClass == InventoryWidthClass.Compact
+    val showInventoryAction = destination == InventoryDestination.Inventory && !inventorySelectionMode.value
     val navigationItemColors = NavigationSuiteDefaults.itemColors(
         navigationRailItemColors = NavigationRailItemDefaults.colors(
             indicatorColor = colors.primaryContainer,
@@ -289,7 +294,7 @@ internal fun ComponentVaultAppShellContent(
                 if (showPhoneNavigation) {
                     Column(Modifier.fillMaxWidth().background(colors.background)
                         .windowInsetsPadding(WindowInsets.navigationBars)) {
-                        if (dockInventoryAction && destination == InventoryDestination.Inventory) {
+                        if (dockInventoryAction && showInventoryAction) {
                             Button(
                                 onClick = onAddComponent,
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 8.dp)
@@ -305,7 +310,7 @@ internal fun ComponentVaultAppShellContent(
                 }
             },
             floatingActionButton = {
-                if (!dockInventoryAction && destination == InventoryDestination.Inventory) {
+                if (!dockInventoryAction && showInventoryAction) {
                     ExtendedFloatingActionButton(
                         onClick = onAddComponent,
                         text = { Text(stringResource(R.string.shell_add_import)) },
@@ -324,6 +329,7 @@ internal fun ComponentVaultAppShellContent(
                         contentPadding = padding,
                         uiState = uiState,
                         destination = destination,
+                        inventorySelectionMode = inventorySelectionMode,
                         layoutMode = layoutMode,
                         onQueryChange = onQueryChange,
                         onStockFilterChange = onStockFilterChange,
@@ -457,6 +463,7 @@ private fun ShellContent(
     contentPadding: PaddingValues,
     uiState: InventoryUiState,
     destination: InventoryDestination,
+    inventorySelectionMode: MutableState<Boolean>,
     layoutMode: InventoryLayoutMode,
     onQueryChange: (String) -> Unit,
     onStockFilterChange: (InventoryStockFilter) -> Unit,
@@ -523,6 +530,7 @@ private fun ShellContent(
             onDetailAction = onDetailAction,
             onRecordMovement = { componentId -> onRecordMovement(componentId) },
             lowStockCount = uiState.overview.lowStockCount,
+            selectionModeState = inventorySelectionMode,
         )
 
         InventoryDestination.Movements -> MovementsContent(

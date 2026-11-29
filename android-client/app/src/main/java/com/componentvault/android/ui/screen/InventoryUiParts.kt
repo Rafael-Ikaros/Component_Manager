@@ -389,20 +389,17 @@ internal fun InventoryFlatListRowContent(
     ) {
         Column {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 80.dp else 100.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 80.dp else 92.dp)
                     .padding(start = if (compact) 0.dp else if (narrow) 7.dp else 9.dp)
-                    .padding(vertical = if (compact) 8.dp else 14.dp)
+                    .padding(vertical = if (compact) 8.dp else 10.dp)
                     .then(if (compact) Modifier.testTag("inventory_tablet_row") else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(if (compact || narrow) 8.dp else 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ProductThumbnail(sku = item.sku, imageUrl = item.productImageUrl,
-                        description = item.description, imageSize = thumbWidth,
-                        imageHeight = if (narrow) 44.dp else 49.dp, compactPlaceholder = true,
-                        cornerRadius = if (narrow) 9.dp else 11.dp, crop = true)
-                    if (selectionMode) Checkbox(checked = selected, onCheckedChange = null)
-                }
+                ProductThumbnail(sku = item.sku, imageUrl = item.productImageUrl,
+                    description = item.description, imageSize = thumbWidth,
+                    imageHeight = if (narrow) 44.dp else 49.dp, compactPlaceholder = true,
+                    cornerRadius = if (narrow) 9.dp else 11.dp, crop = true)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(item.name, style = MaterialTheme.typography.titleSmall.copy(fontSize = if (narrow) 14.sp else 15.sp, lineHeight = 21.sp),
                         fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -445,7 +442,11 @@ internal fun InventoryFlatListRowContent(
                     }
                 }
                 // Overflow owns its own touch target, never a second row under the quantity.
-                if (actions.isNotEmpty() && !showOverflow) {
+                if (selectionMode) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Checkbox(checked = selected, onCheckedChange = null)
+                    }
+                } else if (actions.isNotEmpty() && !showOverflow) {
                     Box(Modifier.size(48.dp))
                 } else if (actions.isNotEmpty()) Box {
                     IconButton(onClick = { menuExpanded = true },
