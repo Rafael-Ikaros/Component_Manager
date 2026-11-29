@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -601,7 +602,7 @@ internal fun JlcImportSurface(
 
     AdaptiveFormSurface(
         title = strings.importer.title,
-        caption = strings.importer.subtitle,
+        caption = stringResource(R.string.import_menu_single_hint),
         layoutMode = layoutMode,
         onDismiss = onDismiss,
         onSave = {
@@ -617,8 +618,12 @@ internal fun JlcImportSurface(
         },
     ) {
         if (baseCandidate == null && onManualEntry != null) item {
-            OutlinedButton(onClick = onManualEntry, modifier = Modifier.fillMaxWidth()) {
-                Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.import_manual_entry))
+            OutlinedButton(
+                onClick = onManualEntry,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(15.dp),
+            ) {
+                Text(stringResource(R.string.import_manual_entry))
             }
         }
         item {
@@ -628,7 +633,8 @@ internal fun JlcImportSurface(
                 FilledTonalButton(
                     onClick = { scannerMode = ImportScannerMode.Qr },
                     enabled = !photoRecognitionInProgress,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(15.dp),
                 ) {
                     Text(strings.importer.actionScanQr)
                 }
@@ -656,12 +662,14 @@ internal fun JlcImportSurface(
                     OutlinedButton(
                         onClick = { scannerMode = ImportScannerMode.SupplierText },
                         enabled = !photoRecognitionInProgress,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(15.dp),
                     ) { Text(stringResource(R.string.import_reel_capture)) }
                     OutlinedButton(
                         onClick = { pickLabelPhoto.launch("image/*") },
                         enabled = !photoRecognitionInProgress,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(15.dp),
                     ) { Text(stringResource(R.string.import_reel_choose_photo)) }
                 }
                 if (photoRecognitionInProgress) {

@@ -27,7 +27,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,8 +36,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -894,7 +891,6 @@ internal fun DeleteComponentConfirmationDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdaptiveFormSurface(
     title: String,
@@ -915,6 +911,18 @@ internal fun AdaptiveFormSurface(
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val strings = vaultStrings()
+
+    @Composable
+    fun Header() {
+        VaultScreenHeader(title = title, caption = caption, onBack = onDismiss) {
+            if (footerSaveLabel == null) {
+                if (saveLabel != null && onSecondarySave != null) {
+                    TextButton(onClick = onSecondarySave, enabled = saveEnabled) { Text(saveLabel) }
+                }
+                TextButton(onClick = onSave, enabled = saveEnabled) { Text(strings.common.actionSave) }
+            }
+        }
+    }
 
     @Composable
     fun Footer() {
@@ -993,29 +1001,7 @@ internal fun AdaptiveFormSurface(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        if (footerSaveLabel != null) {
-                            VaultScreenHeader(title = title, caption = caption, onBack = onDismiss)
-                        } else TopAppBar(
-                            title = { Text(title) },
-                            navigationIcon = {
-                                TextButton(onClick = onDismiss) {
-                                    Text(strings.common.actionCancel)
-                                }
-                            },
-                            actions = {
-                                if (saveLabel != null && onSecondarySave != null) {
-                                    TextButton(onClick = onSecondarySave) {
-                                        Text(saveLabel)
-                                    }
-                                }
-                                TextButton(onClick = onSave, enabled = saveEnabled) {
-                                    Text(strings.common.actionSave)
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.background,
-                            ),
-                        )
+                        Header()
                         LazyColumn(
                             modifier = Modifier.fillMaxWidth().weight(1f).testTag("component_editor_fields"),
                             contentPadding = PaddingValues(16.dp),
@@ -1030,31 +1016,7 @@ internal fun AdaptiveFormSurface(
     } else {
         val page: @Composable () -> Unit = {
             Scaffold(
-                topBar = {
-                    if (footerSaveLabel != null) {
-                        VaultScreenHeader(title = title, caption = caption, onBack = onDismiss)
-                    } else TopAppBar(
-                        title = { Text(title) },
-                        navigationIcon = {
-                            TextButton(onClick = onDismiss) {
-                                Text(strings.common.actionBack)
-                            }
-                        },
-                        actions = {
-                            if (saveLabel != null && onSecondarySave != null) {
-                                TextButton(onClick = onSecondarySave) {
-                                    Text(saveLabel)
-                                }
-                            }
-                            TextButton(onClick = onSave, enabled = saveEnabled) {
-                                Text(strings.common.actionSave)
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                        ),
-                    )
-                },
+                topBar = { Header() },
                 containerColor = MaterialTheme.colorScheme.background,
             ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {

@@ -425,25 +425,27 @@ internal fun BatchJlcInboundScreen(
         }
     }
 
-    SecondaryPageScaffold(
+    SettingsRouteScaffold(
         title = stringResource(R.string.batch_title),
         onBack = ::requestDismiss,
         navigationEnabled = !processing && !committing,
         bottomBar = {
         Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (page) {
                 BatchPage.Pending -> OutlinedButton(
                     onClick = ::retryPending,
                     enabled = visibleRows.isNotEmpty() && !busy,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(15.dp),
                 ) { Text(stringResource(R.string.batch_retry_pending)) }
                 BatchPage.Review -> Button(
                     onClick = ::commitSelected,
                     enabled = selectedReady.isNotEmpty() && planResult.isSuccess && !busy && !saveFailed,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(15.dp),
                 ) { Text(stringResource(if (selectedReady.any { it.id.startsWith("order-") }) R.string.lcsc_order_commit_action else R.string.batch_commit)) }
                 BatchPage.Capture -> Unit
             }
@@ -456,7 +458,7 @@ internal fun BatchJlcInboundScreen(
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).testTag("batch_inbound_list"),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
@@ -549,17 +551,21 @@ internal fun BatchJlcInboundScreen(
                             Button(
                                 onClick = { scanner = true },
                                 enabled = loaded && !busy,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(15.dp),
                             ) { Text(stringResource(R.string.batch_scan)) }
                             OutlinedButton(
                                 onClick = { showScannerSettings = true },
                                 enabled = !busy,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(15.dp),
                             ) { Text(stringResource(R.string.batch_scanner_settings)) }
                         }
                     }
                     item {
                         OutlinedButton(onClick = { codeImportError = null; showCodeImport = true },
-                            enabled = loaded && !busy, modifier = Modifier.fillMaxWidth()) {
+                            enabled = loaded && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(15.dp)) {
                             Text(stringResource(R.string.batch_codes_title))
                         }
                     }
@@ -567,14 +573,16 @@ internal fun BatchJlcInboundScreen(
                         OutlinedButton(
                             onClick = { orderPicker.launch(arrayOf("*/*")) },
                             enabled = loaded && !busy,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(15.dp),
                         ) { Text(stringResource(R.string.lcsc_order_import_action)) }
                     }
                     item { OutlinedButton(onClick = {
                         val token = generation
                         processJob = scope.launch { processRows(ProcessScope.Captured, token) }
                     }, enabled = draft.rows.any { it.status == BatchJlcStatus.Captured } && !busy,
-                        modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.batch_finish_capture)) } }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(15.dp)) { Text(stringResource(R.string.batch_finish_capture)) } }
                     item { Text(stringResource(R.string.batch_saved_count, draft.rows.size)) }
                 }
                 BatchPage.Review, BatchPage.Pending -> {
