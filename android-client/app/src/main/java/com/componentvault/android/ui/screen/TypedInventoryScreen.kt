@@ -249,15 +249,15 @@ internal fun TypedInventoryScreen(
                                 onEdit = { editingPart = item; editingFilament = null; editorVisible = true },
                                 onDelete = {
                                     val now = utcNow()
-                                    mutate { db ->
+                                    mutate(action = { db ->
                                         db.execSQL("UPDATE misc_inventory SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, item.id))
                                         enqueueEntity(db, "misc_item", item.id, now)
-                                    }
+                                    })
                                 },
                                 onMove = { groupId ->
                                     val now = utcNow()
                                     val movementId = "move-${randomId()}"
-                                    mutate { db ->
+                                    mutate(action = { db ->
                                         check(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.PARTS_ROOT_ID, groupId)) {
                                             "请选择零件仓库中已有的二级分类。"
                                         }
@@ -271,14 +271,14 @@ internal fun TypedInventoryScreen(
                                             put("updated_at", now); put("deleted", 0)
                                         })
                                         enqueueEntity(db, "typed_inventory_movement", movementId, now)
-                                    }
+                                    })
                                 },
                                 onMovement = { amount, outbound ->
                                     val value = amount.toIntOrNull()
                                     if (value == null || value <= 0) { message = "请输入正整数。"; return@PartInventoryCard }
                                     val now = utcNow()
                                     val movementId = "move-${randomId()}"
-                                    mutate { db ->
+                                    mutate(action = { db ->
                                         val current = db.rawQuery(
                                             "SELECT quantity FROM misc_inventory WHERE id=? AND deleted=0", arrayOf(item.id),
                                         ).use { c -> check(c.moveToFirst()); c.getInt(0) }
@@ -295,7 +295,7 @@ internal fun TypedInventoryScreen(
                                             put("happened_at", now); put("updated_at", now); put("deleted", 0)
                                         })
                                         enqueueEntity(db, "typed_inventory_movement", movementId, now)
-                                    }
+                                    })
                                 },
                             )
                         }

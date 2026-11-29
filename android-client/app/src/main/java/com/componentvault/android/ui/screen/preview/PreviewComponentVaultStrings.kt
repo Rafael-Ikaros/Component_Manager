@@ -15,6 +15,8 @@ internal object PreviewComponentVaultStrings {
         shell = ShellStrings(
             appTitle = "Component Vault",
             inventoryDestination = "Inventory",
+            filamentDestination = "Filament",
+            partsDestination = "Parts",
             movementsDestination = "Movements",
             overviewDestination = "Overview",
             settingsDestination = "Settings",
