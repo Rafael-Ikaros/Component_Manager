@@ -528,7 +528,8 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             val movementIds = mutableListOf<String>()
             db.rawQuery(
                 "SELECT id FROM stock_movements WHERE component_id=? AND (location_id IS NOT NULL OR destination_location_id IS NOT NULL) " +
-                    "AND (location_id IS NOT ? OR destination_location_id IS NOT ?)",
+                    "AND ((location_id IS NOT NULL AND location_id IS NOT ?) OR " +
+                    "(destination_location_id IS NOT NULL AND destination_location_id IS NOT ?))",
                 arrayOf(componentId, packageId, packageId),
             ).use { cursor -> while (cursor.moveToNext()) movementIds += cursor.getString(0) }
             movementIds.forEach { movementId ->
