@@ -229,6 +229,38 @@ class WarehouseTreeMigrationTests(unittest.TestCase):
         ).fetchone()[0]
         self.assertEqual(first_revision, second_revision)
 
+    def test_rfid_brand_and_material_presets_are_preseeded_with_stable_ids(self):
+        import hashlib
+
+        normalize_warehouse_tree(self.db)
+
+        def stable_id(prefix, *parts):
+            digest = hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:24]
+            return f"{prefix}-{digest}"
+
+        brand_specs = {
+            "Bambu Lab": "PETG Basic",
+            "Creality": "PLA",
+            "Snapmaker": "PETG HF",
+            "eSUN": "PETG",
+            "Polymaker": "PLA",
+        }
+        for brand, material in brand_specs.items():
+            brand_id = stable_id("filament-brand", brand.casefold())
+            material_id = stable_id("filament-kind", brand.casefold(), material.casefold())
+            brand_row = self.db.execute(
+                "SELECT parent_id,name,source FROM inventory_groups WHERE id=? AND deleted=0",
+                (brand_id,),
+            ).fetchone()
+            self.assertIsNotNone(brand_row, brand)
+            self.assertEqual(tuple(brand_row), (FILAMENT_ROOT, brand, "builtin"))
+            material_row = self.db.execute(
+                "SELECT parent_id,name,source FROM inventory_groups WHERE id=? AND deleted=0",
+                (material_id,),
+            ).fetchone()
+            self.assertIsNotNone(material_row, f"{brand}/{material}")
+            self.assertEqual(tuple(material_row), (brand_id, material, "builtin"))
+
     def test_normalization_is_idempotent_and_advances_incremental_cursor(self):
         self.db.execute(
             "INSERT INTO components VALUES('r1','电阻','0603','旧库位',2,0,0,'2025-01-01',1)"

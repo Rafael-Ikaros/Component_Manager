@@ -24,6 +24,50 @@ _COMPONENT_TYPES = (
     ("other", "其他元件", ("其他", "other", "miscellaneous")),
 )
 
+_FILAMENT_PRESETS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ('Bambu Lab', (
+        'ABS', 'ABS-GF', 'ASA', 'ASA-Aero',
+        'ASA-CF', 'PA-CF', 'PA6-CF', 'PA6-GF',
+        'PAHT-CF', 'PC', 'PC FR', 'PET-CF',
+        'PETG Basic', 'PETG HF', 'PETG Translucent', 'PETG-CF',
+        'PLA Aero', 'PLA Basic', 'PLA Dynamic', 'PLA Galaxy',
+        'PLA Glow', 'PLA Impact', 'PLA Lite', 'PLA Marble',
+        'PLA Matte', 'PLA Metal', 'PLA Silk', 'PLA Silk+',
+        'PLA Sparkle', 'PLA Tough', 'PLA Tough+', 'PLA Translucent',
+        'PLA Wood', 'PLA-CF', 'PLA Pure', 'PPA-CF',
+        'PPA-GF', 'PPS-CF', 'PVA', 'Support for ABS',
+        'Support For PA PET', 'Support For PLA', 'Support For PLA-PETG', 'Support G',
+        'Support W', 'TPU 85A', 'TPU 90A', 'TPU 95A',
+        'TPU 95A HF', 'TPU for AMS'
+    )),
+    ('Creality', (
+        'PETG', 'PLA', 'PA-CF', 'PETG-GF',
+        'PETG-CF', 'PC', 'ASA', 'TPU',
+        'PLA-CF', 'PA', 'ABS'
+    )),
+    ('Generic', (
+        'PCTG', 'PP-CF', 'PP-GF', 'PA-GF',
+        'PETG-GF', 'ASA-CF', 'TPU', 'PA-CF',
+        'PLA', 'PA', 'PETG-CF', 'ASA',
+        'PC', 'PET', 'PP', 'PPS-CF',
+        'PPS', 'PET-CF', 'HIPS', 'PVA',
+        'BVOH', 'PLA-CF', 'ABS', 'PETG'
+    )),
+    ('Polymaker', (
+        'PLA',
+    )),
+    ('eSUN', (
+        'ASA', 'ABS', 'PET', 'PETG',
+        'PLA-CF', 'PLA'
+    )),
+    ('Snapmaker', (
+        'PLA', 'PLA Basic', 'PLA Matte', 'PLA SnapSpeed',
+        'PLA Silk', 'PETG', 'PETG Basic', 'PETG Matte',
+        'PETG SnapSpeed', 'PETG HF', 'ABS', 'TPU',
+        'TPU 95A', 'TPU 95A HF', 'PVA', 'PVA Support'
+    )),
+)
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -275,6 +319,26 @@ def _ensure_filament_tree(db: sqlite3.Connection, now: str, *, sync_builtin_grou
     _ensure_group(db, group_id=FILAMENT_ROOT, inventory_type="misc", parent_id=None,
                   name="耗材仓库", source_key="filament-warehouse-root", source="builtin", sort_order=-900,
                   now=now, sync_on_create=sync_builtin_groups)
+    # Pre-seed the material taxonomy used by supported RFID brands. INSERT OR IGNORE
+    # deliberately preserves user-renamed labels on later API requests.
+    for brand_order, (brand, materials) in enumerate(_FILAMENT_PRESETS):
+        brand_key = brand.casefold()
+        brand_id = _stable_id("filament-brand", brand_key)
+        db.execute(
+            "INSERT OR IGNORE INTO inventory_groups "
+            "(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted,sync_revision) "
+            "VALUES(?, 'misc', ?, ?, 'builtin', ?, ?, ?, 0, 0)",
+            (brand_id, FILAMENT_ROOT, brand, f"filament-brand:{brand_key}", brand_order, now),
+        )
+        for material_order, material in enumerate(materials):
+            material_key = material.casefold()
+            material_id = _stable_id("filament-kind", brand_key, material_key)
+            db.execute(
+                "INSERT OR IGNORE INTO inventory_groups "
+                "(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted,sync_revision) "
+                "VALUES(?, 'misc', ?, ?, 'builtin', ?, ?, ?, 0, 0)",
+                (material_id, brand_id, material, f"filament-kind:{brand_key}:{material_key}", material_order, now),
+            )
     # Assign only records with real brand and material values. Incomplete legacy
     # rows remain unassigned instead of creating visible placeholder branches.
     rows = db.execute(

@@ -1,6 +1,12 @@
 package com.componentvault.android.ui.screen
 
+import android.app.Activity
 import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
+import android.nfc.NfcAdapter
+import android.os.Handler
+import android.os.Looper
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -90,6 +96,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.componentvault.android.data.InventoryDatabaseHelper
+import com.componentvault.android.data.FilamentRfidData
+import com.componentvault.android.data.FilamentRfidReader
 import com.componentvault.android.data.InventoryImageStore
 import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.data.enqueueEntity
@@ -272,6 +280,10 @@ internal fun TypedInventoryScreen(
     var filaments by remember { mutableStateOf(emptyList<LocalFilament>()) }
     var parts by remember { mutableStateOf(emptyList<LocalMiscItem>()) }
     var editorVisible by remember { mutableStateOf(false) }
+    var importChooserVisible by remember { mutableStateOf(false) }
+    var rfidScanVisible by remember { mutableStateOf(false) }
+    var rfidStatus by remember { mutableStateOf("") }
+    var rfidPrefill by remember { mutableStateOf<FilamentRfidData?>(null) }
     var editingFilament by remember { mutableStateOf<LocalFilament?>(null) }
     var editingPart by remember { mutableStateOf<LocalMiscItem?>(null) }
     var movementFilament by remember { mutableStateOf<LocalFilament?>(null) }
@@ -280,6 +292,53 @@ internal fun TypedInventoryScreen(
     var detailPart by remember { mutableStateOf<LocalMiscItem?>(null) }
     var recentTypedMovements by remember { mutableStateOf(emptyList<LocalTypedMovement>()) }
     var message by remember { mutableStateOf<String?>(null) }
+
+    val nfcAdapter = remember(context) { NfcAdapter.getDefaultAdapter(context) }
+    val hostActivity = remember(context) { context.findActivity() }
+    DisposableEffect(rfidScanVisible, nfcAdapter, hostActivity) {
+        if (rfidScanVisible && nfcAdapter != null && hostActivity != null && nfcAdapter.isEnabled) {
+            val handled = java.util.concurrent.atomic.AtomicBoolean(false)
+            val callback = NfcAdapter.ReaderCallback { tag ->
+                if (handled.compareAndSet(false, true)) {
+                    val result = runCatching {
+                        val catalog = context.assets.open("creality_rfid_materials.json").bufferedReader().use { it.readText() }
+                        FilamentRfidReader.read(tag, catalog)
+                    }
+                    Handler(Looper.getMainLooper()).post {
+                        result.onSuccess { data ->
+                            rfidPrefill = data
+                            rfidStatus = "识别成功：${data.brand} · ${data.material} · ${data.initialWeightGrams}g"
+                            rfidScanVisible = false
+                            editingFilament = null
+                            editingPart = null
+                            editorVisible = true
+                        }.onFailure { failure ->
+                            rfidStatus = (failure.message ?: "RFID 识别失败。") + " 可重新贴近标签尝试，或取消后改用手动导入。"
+                            handled.set(false)
+                        }
+                    }
+                }
+            }
+            runCatching {
+                nfcAdapter.enableReaderMode(
+                    hostActivity,
+                    callback,
+                    NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
+                    null,
+                )
+            }.onFailure { rfidStatus = it.message ?: "无法启动 NFC 读取。" }
+        } else if (rfidScanVisible) {
+            rfidStatus = when {
+                nfcAdapter == null -> "当前设备没有 NFC 硬件。"
+                !nfcAdapter.isEnabled -> "请先在系统设置中开启 NFC。"
+                hostActivity == null -> "无法启动 NFC 读取界面。"
+                else -> "当前设备不支持 NFC 读取。"
+            }
+        }
+        onDispose {
+            if (hostActivity != null && nfcAdapter != null) runCatching { nfcAdapter.disableReaderMode(hostActivity) }
+        }
+    }
 
     LaunchedEffect(inventoryType) {
         selectedParentFilter = ""
@@ -571,7 +630,10 @@ internal fun TypedInventoryScreen(
         }
 
         ExtendedFloatingActionButton(
-            onClick = { editingFilament = null; editingPart = null; editorVisible = true },
+            onClick = {
+                if (showFilament) importChooserVisible = true
+                else { editingFilament = null; editingPart = null; editorVisible = true }
+            },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
             icon = { Icon(Icons.Outlined.Inventory2, contentDescription = null) },
             text = { Text("导入") },
@@ -645,12 +707,50 @@ internal fun TypedInventoryScreen(
         )
     }
 
+    if (importChooserVisible) {
+        AlertDialog(
+            onDismissRequest = { importChooserVisible = false },
+            title = { Text("导入耗材") },
+            text = { Text("选择耗材信息的录入方式。RFID 识别仅支持已知的 Bambu Lab、Creality 兼容和 Snapmaker MIFARE Classic 标签。") },
+            confirmButton = {
+                Column {
+                    TextButton(onClick = {
+                        importChooserVisible = false
+                        rfidPrefill = null
+                        editingFilament = null; editingPart = null; editorVisible = true
+                    }) { Text("手动导入") }
+                    TextButton(onClick = {
+                        importChooserVisible = false
+                        rfidPrefill = null
+                        rfidStatus = "请将耗材卷芯上的 RFID 标签贴近手机背部 NFC 感应区。"
+                        rfidScanVisible = true
+                    }) { Text("RFID 识别导入") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { importChooserVisible = false }) { Text("取消") } },
+        )
+    }
+    if (rfidScanVisible) {
+        AlertDialog(
+            onDismissRequest = { rfidScanVisible = false },
+            title = { Text("RFID 耗材识别") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(rfidStatus.ifBlank { "正在等待 NFC 标签……" })
+                    Text("设备需要支持 NFC-A / MIFARE Classic。读取过程为只读，不会写入或修改 RFID 标签。", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { rfidScanVisible = false }) { Text("取消扫描") } },
+        )
+    }
+
     if (editorVisible) {
         TypedInventoryEditorDialog(
             type = inventoryType,
             filament = editingFilament,
             part = editingPart,
-            onDismiss = { editorVisible = false; editingFilament = null; editingPart = null },
+            rfidPrefill = rfidPrefill,
+            onDismiss = { editorVisible = false; editingFilament = null; editingPart = null; rfidPrefill = null },
             onSubmit = { rows ->
                 val now = utcNow()
                 mutate({ db ->
@@ -720,7 +820,7 @@ internal fun TypedInventoryScreen(
                             }
                         }
                     }
-                }, onDone = { editorVisible = false; editingFilament = null; editingPart = null })
+                }, onDone = { editorVisible = false; editingFilament = null; editingPart = null; rfidPrefill = null })
             },
         )
     }
@@ -841,6 +941,7 @@ private fun TypedInventoryEditorDialog(
     type: String,
     filament: LocalFilament?,
     part: LocalMiscItem?,
+    rfidPrefill: FilamentRfidData? = null,
     onDismiss: () -> Unit,
     onSubmit: (List<TypedInventoryImportRow>) -> Unit,
 ) {
@@ -857,17 +958,17 @@ private fun TypedInventoryEditorDialog(
     var groupMenu by remember { mutableStateOf(false) }
     var creatingLevel by remember { mutableStateOf<String?>(null) }
     var newGroupName by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf(filament?.color ?: part?.name.orEmpty()) }
-    var colorHex by remember { mutableStateOf(filament?.colorHex ?: "#FFFFFF") }
-    var colorStops by remember { mutableStateOf(filament?.colorStops?.takeIf { it.size > 1 } ?: listOf(filament?.colorHex ?: "#FFFFFF", "#000000")) }
-    var gradientEnabled by remember { mutableStateOf((filament?.colorStops?.size ?: 0) > 1) }
+    var name by remember { mutableStateOf(filament?.color ?: part?.name ?: rfidPrefill?.displayName?.ifBlank { rfidPrefill.colorHex } ?: "") }
+    var colorHex by remember { mutableStateOf(filament?.colorHex ?: rfidPrefill?.colorHex ?: "#FFFFFF") }
+    var colorStops by remember { mutableStateOf(filament?.colorStops?.takeIf { it.size > 1 } ?: rfidPrefill?.colorStops?.takeIf { it.size > 1 } ?: listOf(filament?.colorHex ?: rfidPrefill?.colorHex ?: "#FFFFFF", "#000000")) }
+    var gradientEnabled by remember { mutableStateOf((filament?.colorStops?.size ?: rfidPrefill?.colorStops?.size ?: 0) > 1) }
     var colorPickerIndex by remember { mutableIntStateOf(0) }
-    var initialWeight by remember { mutableStateOf(filament?.initial ?: "1000") }
-    var remainingWeight by remember { mutableStateOf(filament?.remaining ?: "1000") }
-    var diameter by remember { mutableStateOf(filament?.diameter ?: "1.75") }
-    var sku by remember { mutableStateOf(filament?.sku ?: part?.sku.orEmpty()) }
+    var initialWeight by remember { mutableStateOf(filament?.initial ?: rfidPrefill?.initialWeightGrams?.toString() ?: "1000") }
+    var remainingWeight by remember { mutableStateOf(filament?.remaining ?: rfidPrefill?.initialWeightGrams?.toString() ?: "1000") }
+    var diameter by remember { mutableStateOf(filament?.diameter ?: rfidPrefill?.diameterMm ?: "1.75") }
+    var sku by remember { mutableStateOf(filament?.sku ?: part?.sku ?: rfidPrefill?.let { "RFID:${it.tagUid}" }.orEmpty()) }
     var extra by remember { mutableStateOf(filament?.spoolWeight.orEmpty()) }
-    var description by remember { mutableStateOf(filament?.note ?: part?.description.orEmpty()) }
+    var description by remember { mutableStateOf(filament?.note ?: part?.description ?: rfidPrefill?.let { "RFID UID: ${it.tagUid}（${it.tagFamily}）" }.orEmpty()) }
     var quantity by remember { mutableStateOf(part?.quantity?.toString() ?: "0") }
     var unit by remember { mutableStateOf(part?.unit ?: "件") }
     var minStock by remember { mutableStateOf(part?.minStock?.toString() ?: filament?.minimum ?: "0") }
@@ -892,13 +993,39 @@ private fun TypedInventoryEditorDialog(
         return loaded.second
     }
 
-    LaunchedEffect(type, filament?.groupId, part?.groupId) {
-        val loadedOptions = reloadOptions()
+    LaunchedEffect(type, filament?.groupId, part?.groupId, rfidPrefill?.brand, rfidPrefill?.material) {
+        var loadedOptions = reloadOptions()
         val savedGroupId = filament?.groupId ?: part?.groupId
         if (!savedGroupId.isNullOrBlank()) {
             val current = loadedOptions.firstOrNull { it.id == savedGroupId }
             selectedParentId = current?.parentId.orEmpty()
             selectedGroup = current?.id.orEmpty()
+        } else if (rfidPrefill != null && isFilament) {
+            // If an RFID catalogue introduces a new manufacturer/material, create
+            // that path on demand instead of leaving the imported spool unselectable.
+            val ids = withContext(Dispatchers.IO) {
+                val db = helper.writableDatabase
+                try {
+                    db.beginTransaction()
+                    try {
+                        val existingParent = WarehouseTreeRepository.parentOptions(db, rootId)
+                            .firstOrNull { it.second.equals(rfidPrefill.brand, ignoreCase = true) }?.first
+                        val parentId = existingParent ?: WarehouseTreeRepository.createMiscGroup(
+                            db, rootId, rootId, rfidPrefill.brand,
+                        )
+                        val existingLeaf = WarehouseTreeRepository.options(db, rootId)
+                            .firstOrNull { it.parentId == parentId && it.leafName.equals(rfidPrefill.material, ignoreCase = true) }?.id
+                        val leafId = existingLeaf ?: WarehouseTreeRepository.createMiscGroup(
+                            db, rootId, parentId, rfidPrefill.material,
+                        )
+                        db.setTransactionSuccessful()
+                        parentId to leafId
+                    } finally { db.endTransaction() }
+                } finally { db.close() }
+            }
+            loadedOptions = reloadOptions(selectGroupId = ids.second, selectParent = ids.first)
+            selectedParentId = ids.first
+            selectedGroup = loadedOptions.firstOrNull { it.id == ids.second }?.id.orEmpty()
         }
     }
 
@@ -1187,39 +1314,55 @@ private fun FilamentTile(
                 runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.White)
             }
         }
+        val safeColors = remember(tileColors) { filamentTileGradientColors(tileColors) }
+        val representativeColor = remember(safeColors) {
+            Color(
+                red = safeColors.map { it.red }.average().toFloat(),
+                green = safeColors.map { it.green }.average().toFloat(),
+                blue = safeColors.map { it.blue }.average().toFloat(),
+            )
+        }
+        val frameColor = remember(representativeColor) { filamentProgressTrackColor(representativeColor) }
         val labelColor = if (tileColors.map { it.luminance() }.average() > 0.52) Color(0xFF202124) else Color.White
         val remainingPercent = filamentRemainingPercentage(item.remaining, item.initial)
         val remainingFraction = filamentRemainingFraction(item.remaining, item.initial)
+        val low = runCatching {
+            item.minimum.toBigDecimal() > BigDecimal.ZERO && item.remaining.toBigDecimal() <= item.minimum.toBigDecimal()
+        }.getOrDefault(false)
         Card(
-            modifier = Modifier.fillMaxWidth().height(124.dp).combinedClickable(
+            modifier = Modifier.fillMaxWidth().height(76.dp).combinedClickable(
                 onClick = onOpenDetail,
                 onLongClick = { menu = true },
             ),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(11.dp),
+            colors = CardDefaults.cardColors(containerColor = frameColor),
+            border = androidx.compose.foundation.BorderStroke(1.dp, frameColor.copy(alpha = 0.95f)),
         ) {
             Row(
-                Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
-                    .background(Brush.horizontalGradient(filamentTileGradientColors(tileColors))),
+                Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(8.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // Left information field and right gauge share one dark, high-contrast
+                // outer color-card frame; the colored spool swatch no longer floats alone.
                 Column(
-                    Modifier.weight(1f).fillMaxHeight().padding(horizontal = 7.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    Modifier.weight(1f).fillMaxHeight()
+                        .background(Brush.horizontalGradient(safeColors))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(item.material, color = labelColor, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    Text(item.color, color = labelColor, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                    Text(remainingPercent, color = labelColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    val low = runCatching {
-                        item.minimum.toBigDecimal() > BigDecimal.ZERO &&
-                            item.remaining.toBigDecimal() <= item.minimum.toBigDecimal()
-                    }.getOrDefault(false)
-                    if (low) Text("低库存", color = labelColor, style = MaterialTheme.typography.labelSmall)
+                    Text(item.material, color = labelColor, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text(item.color, color = labelColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(remainingPercent, color = labelColor, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        if (low) Text("低库存", color = labelColor, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 FilamentRemainingIndicator(
                     fraction = remainingFraction,
-                    colors = tileColors,
-                    modifier = Modifier.width(40.dp).fillMaxHeight(),
+                    colors = safeColors,
+                    modifier = Modifier.width(18.dp).fillMaxHeight()
+                        .padding(start = 1.dp, end = 1.dp),
                 )
             }
         }
@@ -1229,8 +1372,7 @@ private fun FilamentTile(
     }
 }
 
-/** Vertical per-spool gauge: the fill follows the spool color/gradient and the
- * dark complementary track carries coarse 0/25/50/75/100 tick marks. */
+/** Compact vertical gauge: no numeric labels, only five coarse tick marks. */
 @Composable
 private fun FilamentRemainingIndicator(
     fraction: Float?,
@@ -1246,61 +1388,39 @@ private fun FilamentRemainingIndicator(
         )
     }
     val trackColor = remember(representativeColor) { filamentProgressTrackColor(representativeColor) }
-    Row(
-        modifier.background(trackColor).padding(horizontal = 3.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Canvas(Modifier.width(11.dp).fillMaxHeight()) {
-            val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+    Canvas(modifier.background(trackColor).padding(horizontal = 3.dp, vertical = 5.dp)) {
+        val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+        drawRoundRect(
+            color = Color(0xFF080A0D),
+            size = Size(size.width, size.height),
+            cornerRadius = radius,
+        )
+        val visibleFraction = fraction?.coerceIn(0f, 1f) ?: 0f
+        val filledHeight = size.height * visibleFraction
+        if (filledHeight > 0f) {
             drawRoundRect(
-                color = Color(0xFF080A0D),
-                size = Size(size.width, size.height),
+                brush = Brush.verticalGradient(safeColors, startY = 0f, endY = size.height),
+                topLeft = Offset(0f, size.height - filledHeight),
+                size = Size(size.width, filledHeight),
                 cornerRadius = radius,
             )
-            val visibleFraction = fraction?.coerceIn(0f, 1f) ?: 0f
-            val filledHeight = size.height * visibleFraction
-            if (filledHeight > 0f) {
-                drawRoundRect(
-                    brush = Brush.verticalGradient(safeColors, startY = 0f, endY = size.height),
-                    topLeft = Offset(0f, size.height - filledHeight),
-                    size = Size(size.width, filledHeight),
-                    cornerRadius = radius,
-                )
-            }
-            // 100%, 75%, 50%, 25%, 0% — top to bottom.
-            for (index in 0..4) {
-                val y = size.height * (index / 4f)
-                drawLine(
-                    color = Color.White.copy(alpha = 0.88f),
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1.dp.toPx(),
-                )
-            }
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.62f),
-                size = Size(size.width, size.height),
-                cornerRadius = radius,
-                style = Stroke(width = 0.8.dp.toPx()),
+        }
+        // 100%, 75%, 50%, 25%, 0% — visible ticks, without distracting text.
+        for (index in 0..4) {
+            val y = size.height * (index / 4f)
+            drawLine(
+                color = Color.White.copy(alpha = 0.96f),
+                start = Offset(-1.dp.toPx(), y),
+                end = Offset(size.width + 1.dp.toPx(), y),
+                strokeWidth = 2.1.dp.toPx(),
             )
         }
-        Column(
-            Modifier.weight(1f).fillMaxHeight(),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.End,
-        ) {
-            listOf("100", "75", "50", "25", "0").forEach { tick ->
-                Text(
-                    tick,
-                    color = Color.White,
-                    fontSize = 7.sp,
-                    lineHeight = 8.sp,
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                )
-            }
-        }
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.6f),
+            size = Size(size.width, size.height),
+            cornerRadius = radius,
+            style = Stroke(width = 0.8.dp.toPx()),
+        )
     }
 }
 
@@ -1745,4 +1865,10 @@ private fun TypedInventoryDetailDialog(
             dismissButton = { TextButton(onClick = { deleteConfirmation = false }) { Text("取消") } },
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

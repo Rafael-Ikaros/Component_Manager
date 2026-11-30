@@ -528,9 +528,9 @@
     <string name="locations_delete_title">Delete empty location?</string>
     <string name="locations_delete_description">Delete %1$s (%2$s)? Locations with inventory cannot be deleted.</string>
     <string name="bom_import_title">BOM and Component Hub import</string>
-    <string name="backup_title">Excel backup and restore</string>
+    <string name="backup_title">Backup and restore</string>
     <string name="backup_back">Back</string>
-    <string name="backup_description">Exports a component-vault schemaVersion=1 workbook containing locations, allocations, movement history, and persisted images.</string>
+    <string name="backup_description">Choose a complete local PACK snapshot or a portable Excel workbook.</string>
     <string name="backup_create">Create backup file</string>
     <string name="backup_choose">Choose backup and preview</string>
     <string name="backup_own_source">Component Vault backup</string>

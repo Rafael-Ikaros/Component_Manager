@@ -510,9 +510,9 @@
     <string name="locations_delete_title">删除空库位？</string>
     <string name="locations_delete_description">确定删除 %1$s（%2$s）？仍有库存的库位无法删除。</string>
     <string name="bom_import_title">BOM 与 Component Hub 导入</string>
-    <string name="backup_title">Excel 备份与恢复</string>
+    <string name="backup_title">备份与恢复</string>
     <string name="backup_back">返回</string>
-    <string name="backup_description">导出 component-vault schemaVersion=1 工作簿，包含库位、分配、流水和已持久化图片。</string>
+    <string name="backup_description">可以使用 PACK 进行完整本机数据备份恢复，也可以使用 Excel 进行表格查看和数据迁移。</string>
     <string name="backup_create">创建备份文件</string>
     <string name="backup_choose">选择备份并预览</string>
     <string name="backup_own_source">Component Vault 自有备份</string>

@@ -24,6 +24,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -204,6 +205,7 @@ internal fun ComponentVaultAppShellContent(
     }
     val effectiveSnackbarHostState = snackbarHostState ?: remember { SnackbarHostState() }
     val destinationStateHolder = rememberSaveableStateHolder()
+    val quoteDialogVisible = remember { mutableStateOf(false) }
 
     val topBar: @Composable () -> Unit = {
         TopAppBar(
@@ -219,6 +221,11 @@ internal fun ComponentVaultAppShellContent(
                 containerColor = MaterialTheme.colorScheme.background,
             ),
             actions = {
+                if (destination == InventoryDestination.FilamentInventory) {
+                    androidx.compose.material3.TextButton(onClick = { quoteDialogVisible.value = true }) {
+                        Text("报价计算器")
+                    }
+                }
                 if (uiState.isBusy) {
                     CircularProgressIndicator(
                         modifier = Modifier
@@ -329,6 +336,9 @@ internal fun ComponentVaultAppShellContent(
                 }
             }
         }
+    }
+    if (quoteDialogVisible.value && destination == InventoryDestination.FilamentInventory) {
+        FilamentQuoteCalculatorDialog(onDismiss = { quoteDialogVisible.value = false })
     }
 }
 

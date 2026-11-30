@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
 import com.componentvault.android.data.LabelWorkbookColumn
 import com.componentvault.android.data.LabelWorkbookExporter
+import com.componentvault.android.data.InventoryDatabaseHelper
+import com.componentvault.android.data.InventoryPackLocalOperations
+import com.componentvault.android.data.WarehouseWorkbookSnapshot
 import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.ComponentAllocationRecord
 import kotlinx.coroutines.Dispatchers
@@ -50,12 +54,13 @@ internal fun InventoryBackupScreen(
     var selectedLocationIds by remember { mutableStateOf<Set<String?>>(emptySet()) }
     var packBusy by remember { mutableStateOf(false) }
     var packMessage by remember { mutableStateOf("") }
-    var packRestoreMode by remember { mutableStateOf("merge") }
+    var packRestoreMode by remember { mutableStateOf("replace") }
     var confirmPackReplace by remember { mutableStateOf(false) }
-    val packOperations = remember(context.applicationContext) { InventoryPackRemoteOperations(context.applicationContext) }
-    val syncConfiguration = viewModel.uiState.syncConfiguration
-    val hasPendingSync = syncConfiguration.pendingInventory != 0 || syncConfiguration.pendingBomPresets != 0
-    val packReady = syncConfiguration.serverBaseUrl.isNotBlank() && syncConfiguration.apiToken.isNotBlank() && !hasPendingSync
+    val packDatabase = remember(context.applicationContext) { InventoryDatabaseHelper(context.applicationContext) }
+    val packOperations = remember(packDatabase) {
+        InventoryPackLocalOperations(context.applicationContext, packDatabase)
+    }
+    DisposableEffect(packDatabase) { onDispose { packDatabase.close() } }
     var pendingLabelRows by remember { mutableStateOf<List<LabelWorkbookExporter.Row>>(emptyList()) }
     var pendingLabelColumns by remember { mutableStateOf<Set<LabelWorkbookColumn>>(emptySet()) }
     val allocations = viewModel.uiState.inventory.allocations
@@ -86,9 +91,9 @@ internal fun InventoryBackupScreen(
             scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        packOperations.export(uri, syncConfiguration.serverBaseUrl, syncConfiguration.apiToken)
+                        packOperations.export(uri)
                     }
-                }.onSuccess { packMessage = "账户 PACK 备份已导出。" }
+                }.onSuccess { packMessage = "本机 PACK 完整备份已导出。" }
                     .onFailure { packMessage = it.message ?: "PACK 备份导出失败。" }
                 packBusy = false
             }
@@ -101,11 +106,11 @@ internal fun InventoryBackupScreen(
             scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        packOperations.restore(uri, syncConfiguration.serverBaseUrl, syncConfiguration.apiToken, packRestoreMode)
+                        packOperations.restore(uri, packRestoreMode)
                     }
-                }.onSuccess {
-                    packMessage = if (packRestoreMode == "merge") "PACK 合并导入完成，正在同步到本机。" else "PACK 完整恢复完成，正在同步到本机。"
-                    viewModel.runSync()
+                }.onSuccess { result ->
+                    viewModel.refresh()
+                    packMessage = "本机 PACK ${if (result.mode == "merge") "合并" else "完整恢复"}完成：${result.rows} 条记录，${result.photos} 张图片。未连接同步服务器。"
                 }.onFailure { packMessage = it.message ?: "PACK 导入失败。" }
                 packBusy = false
             }
@@ -119,14 +124,15 @@ internal fun InventoryBackupScreen(
         pendingLabelRows = emptyList()
         pendingLabelColumns = emptySet()
         if (uri != null) {
-            if (selectedRows.isEmpty() || selectedColumns.isEmpty()) {
+            if (selectedColumns.isEmpty()) {
                 labelExportMessage = context.getString(R.string.label_workbook_export_retry)
             } else {
                 labelExportBusy = true
                 scope.launch {
                     runCatching {
                         val bytes = withContext(Dispatchers.Default) {
-                            LabelWorkbookExporter.exportRows(selectedRows, selectedColumns)
+                            val warehouse = withContext(Dispatchers.IO) { WarehouseWorkbookSnapshot.read(context.applicationContext) }
+                            LabelWorkbookExporter.exportRows(selectedRows, selectedColumns, warehouse)
                         }
                         withContext(Dispatchers.IO) {
                             context.contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
@@ -153,11 +159,11 @@ internal fun InventoryBackupScreen(
             Text(stringResource(R.string.backup_description))
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("PACK 账户完整备份", style = MaterialTheme.typography.titleMedium)
-                    Text("PACK 通过已配置的同步服务器备份整个账户数据，包括三类库存、分类树、BOM、流水和图片资源。建议先完成同步再导出。", style = MaterialTheme.typography.bodySmall)
+                    Text("PACK 完整备份（本机快照）", style = MaterialTheme.typography.titleMedium)
+                    Text("适合完整迁移或灾难恢复。直接从本机数据库、BOM 预设和本地图片生成文件，不需要同步服务器、账户或网络。", style = MaterialTheme.typography.bodySmall)
                     Button(
                         onClick = { createPack.launch("component-vault-backup.pack") },
-                        enabled = !packBusy && packReady,
+                        enabled = !packBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("导出 PACK") }
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -168,29 +174,30 @@ internal fun InventoryBackupScreen(
                     }
                     OutlinedButton(
                         onClick = { if (packRestoreMode == "replace") confirmPackReplace = true else openPack.launch(arrayOf("application/vnd.component-vault.pack+zip", "application/zip")) },
-                        enabled = !packBusy && packReady,
+                        enabled = !packBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("选择 PACK 并导入") }
-                    Text("合并导入保留备份中没有的现存数据，双方同 ID 记录按更新时间处理。完整恢复会替换当前账户库存，请先导出当前备份。导入后本机将执行同步。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("合并恢复会按记录 ID 写入备份内容并保留其他本机记录；完整恢复会替换本机库存、分类树、流水和 BOM 预设。PACK 不会自动连接或触发同步服务器。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (packBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (packMessage.isNotBlank()) Text(packMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    if (syncConfiguration.serverBaseUrl.isBlank() || syncConfiguration.apiToken.isBlank()) {
-                        Text("请先在同步设置中配置服务器地址和 API Token。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    } else if (hasPendingSync) {
-                        Text("检测到尚未同步的本地库存或 BOM 修改。请先完成同步，再导出或导入 PACK，以免覆盖离线修改。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
                 }
             }
-            Button(
-                onClick = { create.launch("component-vault-backup.xlsx") },
-                enabled = !state.loading,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.backup_create)) }
-            OutlinedButton(
-                onClick = { open.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/zip")) },
-                enabled = !state.loading,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.backup_choose)) }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Excel 表格备份与恢复", style = MaterialTheme.typography.titleMedium)
+                    Text("适合查看、筛选和跨系统迁移元件数据。Excel 备份保留现有表格兼容与导入预览流程；它不是完整数据快照。", style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = { create.launch("component-vault-backup.xlsx") },
+                        enabled = !state.loading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.backup_create)) }
+                    OutlinedButton(
+                        onClick = { open.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/zip")) },
+                        enabled = !state.loading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.backup_choose)) }
+                }
+            }
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             state.preview?.let { preview ->
                 Card(Modifier.fillMaxWidth()) {
@@ -214,13 +221,13 @@ internal fun InventoryBackupScreen(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.label_workbook_export_title), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.label_workbook_export_description), style = MaterialTheme.typography.bodyMedium)
+                    Text("导出标签打印字段，并同时附带当前耗材仓库与零件仓库两个工作表。", style = MaterialTheme.typography.bodyMedium)
                     Button(
                         onClick = { labelExportDialogVisible = true },
-                        enabled = !state.loading && !labelExportBusy && components.any { !it.deleted },
+                        enabled = !state.loading && !labelExportBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(stringResource(R.string.label_workbook_export_action)) }
-                    if (components.none { !it.deleted }) Text(stringResource(R.string.label_workbook_export_empty), style = MaterialTheme.typography.bodySmall)
+                    Text("工作簿将包含：标签打印数据、耗材仓库、零件仓库。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (labelExportMessage.isNotBlank()) Text(labelExportMessage)
                 }
             }
@@ -230,7 +237,7 @@ internal fun InventoryBackupScreen(
         AlertDialog(
             onDismissRequest = { confirmPackReplace = false },
             title = { Text("确认完整恢复 PACK？") },
-            text = { Text("此操作会将服务器账户库存恢复为所选 PACK 的内容，并通过同步将结果传播到其他设备。建议先导出当前 PACK 备份。") },
+            text = { Text("此操作会完整替换本机元件、耗材、零件库存、仓库分类树、库存流水、BOM 预设和本地图片。不会修改服务器数据。建议先导出当前 PACK 备份。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmPackReplace = false

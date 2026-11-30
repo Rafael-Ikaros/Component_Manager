@@ -64,6 +64,19 @@ class BomPresetStore(private val file: File) {
 
     fun syncSnapshot(): JSONArray = synchronized(lock) { JSONArray().apply { records().forEach { put(portableRecord(it)) } } }
 
+    /** Full local backup snapshot, including Android-only selection metadata. */
+    fun backupSnapshot(): List<JSONObject> = synchronized(lock) {
+        records().map { JSONObject(it.toString()) }
+    }
+
+    /** Restores a validated full local backup snapshot without contacting the sync service. */
+    fun restoreBackupSnapshot(snapshot: List<JSONObject>) = synchronized(lock) {
+        require(snapshot.size <= LocalImportLimits.MAX_DATA_ROWS) { "BOM 预设数量超过限制。" }
+        snapshot.forEach(BomPresetCodec::validateRecord)
+        require(snapshot.map { it.getString("id") }.distinct().size == snapshot.size) { "PACK 中存在重复的 BOM 预设 ID。" }
+        write(snapshot.map { JSONObject(it.toString()) })
+    }
+
     /** Equal server timestamps win unless a local edit happened after the outbound snapshot. */
     fun mergeRemote(remote: JSONArray, outbound: JSONArray) = synchronized(lock) {
         val current = records().associateBy { it.getString("id") }.toMutableMap()

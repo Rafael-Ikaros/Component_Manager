@@ -42,12 +42,12 @@ keytool -genkeypair -v `
 
 建立以下四个 Repository secrets：
 
-| Secret 名称                   | 内容                                  |
-| --------------------------- | ----------------------------------- |
-| `ANDROID_KEYSTORE_BASE64`   | keystore 文件的 Base64 字符串，不含换行        |
-| `ANDROID_KEYSTORE_PASSWORD` | keystore store password             |
-| `ANDROID_KEY_ALIAS`         | 上面创建时的 alias，例如 `component-manager` |
-| `ANDROID_KEY_PASSWORD`      | 对应 alias 的 key password             |
+| Secret 名称 | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | keystore 文件的 Base64 字符串，不含换行 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore store password |
+| `ANDROID_KEY_ALIAS` | 上面创建时的 alias，例如 `component-manager` |
+| `ANDROID_KEY_PASSWORD` | 对应 alias 的 key password |
 
 PowerShell 可用下面命令生成单行 Base64 并复制到剪贴板：
 

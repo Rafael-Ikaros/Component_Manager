@@ -177,6 +177,10 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             // installations without requiring users to clear or re-import their data.
             normalizeWarehouseTree(db, enqueueChanges = true)
         }
+        if (oldVersion < 17 && newVersion >= 17) {
+            // Pre-seed RFID brand/material branches while preserving existing renamed nodes.
+            normalizeWarehouseTree(db, enqueueChanges = false)
+        }
     }
 
     private fun createOrderSourceIndex(db: SQLiteDatabase) {
@@ -332,6 +336,41 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         )
     }
 
+    private fun seedFilamentPresetTree(db: SQLiteDatabase, now: String) {
+        fun stableId(prefix: String, parts: List<String>): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
+            return prefix + digest.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
+        var brandOrder = 0
+        FilamentWarehousePreset.brands.forEach { (brand, materials) ->
+            val brandKey = brand.lowercase(java.util.Locale.ROOT)
+            val brandId = stableId("filament-brand-", listOf(brandKey))
+            db.insertWithOnConflict("inventory_groups", null, android.content.ContentValues().apply {
+                put("id", brandId); put("inventory_type", "misc"); put("parent_id", "filament-warehouse-root")
+                put("name", brand); put("source", "builtin"); put("source_key", "filament-brand:$brandKey")
+                put("sort_order", brandOrder++); put("updated_at", now); put("deleted", 0)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+            materials.forEachIndexed { materialOrder, material ->
+                val materialKey = material.lowercase(java.util.Locale.ROOT)
+                val materialId = stableId("filament-kind-", listOf(brandKey, materialKey))
+                db.insertWithOnConflict("inventory_groups", null, android.content.ContentValues().apply {
+                    put("id", materialId); put("inventory_type", "misc"); put("parent_id", brandId)
+                    put("name", material); put("source", "builtin")
+                    put("source_key", "filament-kind:$brandKey:$materialKey")
+                    put("sort_order", materialOrder); put("updated_at", now); put("deleted", 0)
+                }, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+        }
+    }
+
+    /** Rebuilds required built-in inventory branches after a local PACK restore.
+     * This runs inside the restore transaction and never contacts the sync service.
+     */
+    internal fun normalizeAfterPackRestore(db: SQLiteDatabase) {
+        normalizeComponentCategoryTree(db, enqueueChanges = false)
+        normalizeWarehouseTree(db, enqueueChanges = false)
+    }
+
     private fun normalizeWarehouseTree(db: SQLiteDatabase, enqueueChanges: Boolean) {
         val now = utcNow()
         val filamentColumns = db.rawQuery("PRAGMA table_info(filament_inventory)", null).use { cursor ->
@@ -355,6 +394,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('misc-warehouse-root','misc',NULL,'零件仓库','builtin','misc-warehouse-root',-800,?,0)", arrayOf(now))
         db.execSQL("UPDATE inventory_groups SET name='耗材仓库',parent_id=NULL,source='builtin',source_key='filament-warehouse-root',updated_at=?,deleted=0 WHERE id='filament-warehouse-root'", arrayOf(now))
         db.execSQL("UPDATE inventory_groups SET name='零件仓库',parent_id=NULL,source='builtin',source_key='misc-warehouse-root',updated_at=?,deleted=0 WHERE id='misc-warehouse-root'", arrayOf(now))
+        seedFilamentPresetTree(db, now)
 
         // Legacy miscellaneous roots and default branches are retired. Inventory
         // records that pointed to them are retained with a NULL group until the user
@@ -823,6 +863,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
 
     private companion object {
         const val DATABASE_NAME = "component-vault.db"
-        const val DATABASE_VERSION = 16
+        const val DATABASE_VERSION = 17
     }
 }
