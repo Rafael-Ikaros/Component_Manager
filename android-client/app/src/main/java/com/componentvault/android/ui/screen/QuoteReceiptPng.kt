@@ -39,6 +39,7 @@ internal data class QuoteReceiptVerification(
     val quoteIds: List<String> = emptyList(),
     val projectName: String = "",
     val message: String,
+    val projectId: String = "",
 )
 
 /**
@@ -271,8 +272,9 @@ internal object QuoteReceiptPng {
         val bodyQuotes = document.optJSONArray("quotes").objects()
         val bodyIds = bodyQuotes.map { it.optString("id") }
         val projectName = document.optString("projectName")
+        val projectId = document.optString("projectId")
         if (document.optInt("schema") != 1 || ids.isEmpty() || ids != bodyIds) {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, ids, projectName, "报价单隐写数据的结构或编号列表无效。")
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, ids, projectName, "报价单隐写数据的结构或编号列表无效。", projectId)
         }
         if (!expectedFingerprint.equals(actualFingerprint, ignoreCase = true)) {
             return QuoteReceiptVerification(
@@ -280,6 +282,7 @@ internal object QuoteReceiptPng {
                 ids,
                 projectName,
                 "图像像素校验失败：凭证画面与导出时不一致，文件内容可能已被编辑、裁剪、缩放或转换。",
+                projectId,
             )
         }
         val key = getExistingSigningKey() ?: return QuoteReceiptVerification(
@@ -287,13 +290,14 @@ internal object QuoteReceiptPng {
             ids,
             projectName,
             "图像像素未发生变化，但本机没有对应的签名密钥。凭证可能由其他设备/安装实例生成，或原应用密钥已丢失。",
+            projectId,
         )
         val suppliedSignature = runCatching { Base64.decode(envelope.optString("signature"), Base64.DEFAULT) }.getOrNull()
-            ?: return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, ids, projectName, "签名字段无效。")
+            ?: return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, ids, projectName, "签名字段无效。", projectId)
         val expectedSignature = runCatching {
             hmac(key, signatureInput(bitmap.width, bitmap.height, expectedFingerprint, body))
         }.getOrElse {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.KEY_UNAVAILABLE, ids, projectName, "无法访问本机报价凭证密钥：${it.message ?: "未知错误"}")
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.KEY_UNAVAILABLE, ids, projectName, "无法访问本机报价凭证密钥：${it.message ?: "未知错误"}", projectId)
         }
         val validSignature = MessageDigest.isEqual(expectedSignature, suppliedSignature)
         if (!validSignature) {
@@ -302,13 +306,15 @@ internal object QuoteReceiptPng {
                 ids,
                 projectName,
                 "签名校验失败：内容可能被篡改，也可能由另一台设备或另一安装实例生成。",
+                projectId,
             )
         }
         return QuoteReceiptVerification(
             QuoteReceiptVerificationStatus.VALID,
             ids,
             projectName,
-            "隐写报价单号、完整图像像素摘要和本机签名均验证通过，未发现篡改。",
+            "报价凭证验证通过，未发现篡改。",
+            projectId,
         )
     }
 
@@ -378,9 +384,6 @@ internal object QuoteReceiptPng {
                 }
             }
         }
-        val footerPaint = textPaint(TextStyle.FOOTER)
-        val footer = "本图为带隐写签名的报价凭证 · 请保留原始 PNG 文件进行校验"
-        canvas.drawText(footer, (IMAGE_WIDTH - footerPaint.measureText(footer)) / 2f, height - 42f, footerPaint)
         return bitmap
     }
 
@@ -388,23 +391,25 @@ internal object QuoteReceiptPng {
         val quotes = document.optJSONArray("quotes").objects()
         val ids = document.optJSONArray("quoteIds").toStringList()
         val projectName = document.optString("projectName")
+        val projectId = document.optString("projectId")
         val projectNote = document.optString("projectNote")
         val generatedAt = document.optLong("generatedAt")
         val blocks = mutableListOf<Block>()
         blocks += Block.Paragraph("COMPONENT VAULT", TextStyle.BRAND, centered = true, gapAfter = 8)
         blocks += Block.Paragraph("3D 打印报价凭证", TextStyle.TITLE, centered = true, gapAfter = 4)
-        blocks += Block.Paragraph("正式凭证 / PNG · 数字隐写签名", TextStyle.SUBTITLE, centered = true, gapAfter = 18)
         blocks += Block.Divider
         if (projectName.isNotBlank()) {
             blocks += Block.Row("项目集", projectName, strong = true)
             if (projectNote.isNotBlank()) blocks += Block.Paragraph("项目备注：$projectNote", TextStyle.SMALL, gapAfter = 8)
         }
-        blocks += Block.Paragraph("报价单号", TextStyle.SECTION, gapBefore = 10, gapAfter = 4)
-        blocks += Block.Paragraph(ids.joinToString("  ·  ").ifBlank { "编号缺失" }, TextStyle.IDS, gapAfter = 8)
-        blocks += Block.Row("报价单数量", "${quotes.size} 单")
+        if (projectId.isNotBlank()) {
+            blocks += Block.Paragraph("项目集编号", TextStyle.SECTION, gapBefore = 10, gapAfter = 4)
+            blocks += Block.Paragraph(projectId, TextStyle.IDS, gapAfter = 8)
+        } else {
+            blocks += Block.Paragraph("报价单号", TextStyle.SECTION, gapBefore = 10, gapAfter = 4)
+            blocks += Block.Paragraph(ids.joinToString("  ·  "), TextStyle.IDS, gapAfter = 8)
+        }
         blocks += Block.Row("生成时间", formatTime(generatedAt))
-        val statuses = quotes.map { if (it.optString("status") == "final") "只读" else "草稿" }.distinct()
-        blocks += Block.Row("报价状态", statuses.singleOrNull() ?: "包含草稿与只读报价")
         blocks += Block.Divider
 
         blocks += Block.Paragraph("打印参数", TextStyle.SECTION, gapAfter = 8)
@@ -426,12 +431,6 @@ internal object QuoteReceiptPng {
         blocks += Block.Row("耗材总量", "${formatNumber(totalGrams)} g", strong = true)
         blocks += Block.Row("总打印时间", "${formatNumber(totalHours)} 小时")
         blocks += Block.Row("打印盘数", "$totalPlates 盘")
-        val printerGroups = quotes.groupBy { it.optString("printerModel").ifBlank { "未记录" } }
-        printerGroups.forEach { (printer, rows) -> blocks += Block.Row("打印机型号", "$printer × ${rows.size} 单") }
-        val nozzleFactors = quotes.map { it.optString("nozzleMultiplier").ifBlank { "未记录" } }.distinct()
-        val timeFactors = quotes.map { it.optString("timeMultiplier").ifBlank { "未记录" } }.distinct()
-        blocks += Block.Row("喷嘴倍率", nozzleFactors.joinToString(" / "))
-        blocks += Block.Row("时间倍率", timeFactors.joinToString(" / "))
         blocks += Block.Row("多色打印", when {
             multicolorCount == 0 -> "否"
             multicolorCount == quotes.size -> "全部为多色"
@@ -478,8 +477,6 @@ internal object QuoteReceiptPng {
             val subtotal = sum("markedUpCents") + sum("serviceCents") + shippingTotal + manualExtrasTotal + unallocatedPresetFees
             val adjustment = sum("total") - subtotal
             if (adjustment != 0L) blocks += Block.Row("最低价 / 取整调整", money(adjustment))
-        } else {
-            blocks += Block.Paragraph("部分历史报价没有保存费用拆分数据，无法可靠还原分项；下方合计仍按原报价单金额累计。", TextStyle.SMALL)
         }
         blocks += Block.Divider
         blocks += Block.Row("报价单合计", money(quotes.sumOf { it.optLong("total") }), strong = true, gapBefore = 8, largeValue = true)
@@ -487,10 +484,8 @@ internal object QuoteReceiptPng {
         val notes = quotes.mapNotNull { quote ->
             quote.optString("note").trim().takeIf(String::isNotBlank)?.let { "${quote.optString("id")}: $it" }
         }
-        if (notes.isEmpty()) blocks += Block.Paragraph("无报价备注", TextStyle.SMALL)
-        else notes.forEach { blocks += Block.Paragraph(it, TextStyle.SMALL, gapAfter = 2) }
+        notes.forEach { blocks += Block.Paragraph(it, TextStyle.SMALL, gapAfter = 2) }
         blocks += Block.Divider
-        blocks += Block.Paragraph("凭证校验：隐写报价单号 + 图像像素摘要 + 本机密钥签名", TextStyle.SMALL, centered = true, gapAfter = 6)
         return blocks
     }
 
@@ -542,7 +537,8 @@ internal object QuoteReceiptPng {
 
     private fun drawWatermark(canvas: Canvas, document: JSONObject, height: Int) {
         val ids = document.optJSONArray("quoteIds").toStringList()
-        val watermarkText = "报价单号 ${ids.take(4).joinToString(" · ")}${if (ids.size > 4) " · +${ids.size - 4}" else ""}"
+        val projectId = document.optString("projectId")
+        val watermarkText = if (projectId.isNotBlank()) "项目集编号 $projectId" else "报价单号 ${ids.take(4).joinToString(" · ")}${if (ids.size > 4) " · +${ids.size - 4}" else ""}"
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(42, 80, 80, 80)
             textSize = 48f

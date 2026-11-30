@@ -127,12 +127,14 @@ private data class QuoteProjectSet(
     val name: String,
     val note: String,
     val createdAt: Long,
+    val readOnly: Boolean = false,
 ) {
     fun json() = JSONObject().apply {
         put("id", id)
         put("name", name)
         put("note", note)
         put("createdAt", createdAt)
+        put("readOnly", readOnly)
     }
 
     companion object {
@@ -141,6 +143,7 @@ private data class QuoteProjectSet(
             name = json.optString("name"),
             note = json.optString("note"),
             createdAt = json.optLong("createdAt"),
+            readOnly = json.optBoolean("readOnly", false),
         )
     }
 }
@@ -518,7 +521,6 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("报价单存储箱", style = MaterialTheme.typography.titleLarge)
-                        Text("管理报价单与项目集", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = {
                         detailReturnPage = QuoteWorkspacePage.Storage
@@ -541,37 +543,29 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         enabled = !receiptBusy,
                     ) { Text(if (receiptBusy) "正在校验…" else "导入 PNG 凭证校验") }
                 }
-                Text(
-                    "PNG 凭证包含可见报价单号水印、隐写编号和本机密钥签名。建议在生成凭证的同一设备、同一应用安装环境中校验；截图、裁剪、缩放或有损转换会破坏完整性校验。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("搜索报价单编号、备注或耗材类型") },
+                    label = { Text("搜索报价单或项目集") },
                     singleLine = true,
                 )
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Text("项目集", style = MaterialTheme.typography.titleSmall) }
-                    if (projectSets.isEmpty()) {
-                        item { Text("还没有项目集。可以在这里创建文件夹并填写项目备注。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                    val filteredProjectSets = projectSets.filter { set ->
+                        search.isBlank() || set.name.contains(search, true) || set.id.contains(search, true) || set.note.contains(search, true)
                     }
-                    items(projectSets, key = { it.id }) { set ->
+                    items(filteredProjectSets, key = { it.id }) { set ->
                         QuoteProjectSetCard(
                             projectSet = set,
                             quoteCount = quotes.count { it.groupId == set.id },
                             onClick = { selectedProjectId = set.id; page = QuoteWorkspacePage.Project },
                         )
                     }
-                    item { Spacer(Modifier.height(4.dp)); Text("全部报价单", style = MaterialTheme.typography.titleSmall) }
                     val filteredQuotes = quotes.filter { quote ->
-                        search.isBlank() || quote.id.contains(search, true) || quote.note.contains(search, true) || quote.material.contains(search, true) ||
-                            projectSets.firstOrNull { it.id == quote.groupId }?.name?.contains(search, true) == true
+                        quote.groupId.isBlank() && (search.isBlank() || quote.id.contains(search, true) || quote.note.contains(search, true) || quote.material.contains(search, true))
                     }
-                    if (filteredQuotes.isEmpty()) {
-                        item { Text(if (quotes.isEmpty()) "暂无报价单。完成一次计算后，可以保存草稿或固化报价。" else "没有找到匹配的报价单。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                    if (filteredQuotes.isEmpty() && search.isNotBlank()) {
+                        item { Text("没有找到匹配的报价单。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
                     }
                     items(filteredQuotes, key = { it.id }) { quote ->
                         QuoteRecordCard(
@@ -598,13 +592,15 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         Column(Modifier.weight(1f)) {
                             Text("项目集详情", style = MaterialTheme.typography.titleLarge)
                             Text(currentProject.name, style = MaterialTheme.typography.titleMedium)
+                            Text(currentProject.id, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (currentProject.readOnly) Text("只读", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         }
                         TextButton(onClick = { page = QuoteWorkspacePage.Storage }) { Text("返回") }
                     }
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("项目备注", style = MaterialTheme.typography.labelLarge)
-                            Text(currentProject.note.ifBlank { "暂无项目备注" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (currentProject.note.isNotBlank()) Text(currentProject.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -613,8 +609,16 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             projectNameDraft = currentProject.name
                             projectNoteDraft = currentProject.note
                             showCreateProjectDialog = true
-                        }, modifier = Modifier.weight(1f)) { Text("编辑项目集") }
-                        OutlinedButton(onClick = { showAddQuotesDialog = true }, modifier = Modifier.weight(1f)) { Text("添加报价单") }
+                        }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text("编辑项目集") }
+                        OutlinedButton(onClick = { showAddQuotesDialog = true }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text("添加报价单") }
+                    }
+                    if (!currentProject.readOnly) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                projectSets = projectSets.map { if (it.id == currentProject.id) it.copy(readOnly = true) else it }
+                                persist()
+                            }) { Text("设为只读") }
+                        }
                     }
                     val projectQuotes = quotes.filter { it.groupId == currentProject.id }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -629,10 +633,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             modifier = Modifier.weight(1f),
                             enabled = projectQuotes.isNotEmpty() && !receiptBusy,
                         ) { Text(if (receiptBusy) "正在生成…" else "导出合并报价单 PNG") }
-                        TextButton(onClick = { showDeleteProjectConfirm = true }, modifier = Modifier.weight(1f)) { Text("删除项目集") }
-                    }
-                    if (projectQuotes.isEmpty()) {
-                        Text("项目集内还没有报价单。点击“添加报价单”可将已有报价归档到此项目。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { showDeleteProjectConfirm = true }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text("删除项目集") }
                     }
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(projectQuotes, key = { it.id }) { quote ->
@@ -642,9 +643,9 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                                 projectSets = projectSets,
                                 onClick = { openQuote(quote, QuoteWorkspacePage.Project) },
                                 onMoveToProject = { projectId ->
-                                    quotes = quotes.map { if (it.id == quote.id) it.copy(groupId = projectId) else it }
-                                    persist()
+                                    if (!currentProject.readOnly) { quotes = quotes.map { if (it.id == quote.id) it.copy(groupId = projectId) else it }; persist() }
                                 },
+                                canMove = !currentProject.readOnly,
                             )
                         }
                     }
@@ -674,7 +675,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                                         Text(quoteTimestamp(quote.createdAt), style = MaterialTheme.typography.bodySmall)
                                     }
                                     Text("总报价 ${money(quote.totalCents)}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                    Text(quote.note.ifBlank { "无报价备注" })
+                                    if (quote.note.isNotBlank()) Text(quote.note)
                                 }
                             }
                         }
@@ -683,9 +684,6 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             QuoteDetailRow("耗材用量", "${quote.grams} g")
                             QuoteDetailRow("总打印时间", "${quote.hours} 小时")
                             QuoteDetailRow("打印盘数", quote.plates)
-                            QuoteDetailRow("打印机型号", quote.printerModel.ifBlank { "未记录" })
-                            QuoteDetailRow("喷嘴倍率", quote.nozzleMultiplier.ifBlank { "未记录" })
-                            QuoteDetailRow("时间倍率", quote.timeMultiplier.ifBlank { "未记录" })
                             QuoteDetailRow("多色打印", if (quote.multicolor) "是" else "否")
                         } }
                         item { QuoteDetailSection(title = "费用明细") {
@@ -698,8 +696,6 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                                 QuoteDetailRow("服务费", money(quote.serviceCents))
                                 QuoteDetailRow("运费", money(quote.receiptShippingCents()))
                                 QuoteDetailRow("其他费用", money(quote.receiptOtherCents()))
-                            } else {
-                                Text("该历史报价单仅保存了总报价，原始费用分项未记录。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Divider()
                             QuoteDetailRow("合计", money(quote.totalCents), emphasized = true)
@@ -707,7 +703,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         } }
                         item { QuoteDetailSection(title = "项目归档") {
                             QuoteDetailRow("项目集", quoteProject?.name ?: "未归档")
-                            if (quoteProject != null) QuoteDetailRow("项目备注", quoteProject.note.ifBlank { "暂无项目备注" })
+                            if (quoteProject?.note?.isNotBlank() == true) QuoteDetailRow("项目备注", quoteProject.note)
                         } }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -716,7 +712,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             modifier = Modifier.weight(1f),
                             enabled = !receiptBusy,
                         ) { Text(if (receiptBusy) "正在生成…" else "导出 PNG 凭证") }
-                        if (quote.status != "final") {
+                        if (quote.status != "final" && quoteProject?.readOnly != true) {
                             OutlinedButton(onClick = { editDraft(quote) }, modifier = Modifier.weight(1f)) { Text("编辑草稿") }
                             Button(onClick = {
                                 quotes = quotes.map { if (it.id == quote.id) it.copy(status = "final") else it }
@@ -724,7 +720,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             }, modifier = Modifier.weight(1f)) { Text("固化为只读") }
                         }
                     }
-                    TextButton(onClick = {
+                    if (quoteProject?.readOnly != true) TextButton(onClick = {
                         quotes = quotes.filterNot { it.id == quote.id }
                         persist()
                         page = detailReturnPage
@@ -788,7 +784,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
             title = { Text("添加报价单到项目集") },
             text = {
                 if (movableQuotes.isEmpty()) {
-                    Text("没有可添加的报价单。请先在计算器中保存报价。")
+                    Text("没有可添加的报价单。")
                 } else {
                     LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(movableQuotes, key = { it.id }) { quote ->
@@ -828,8 +824,9 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(result.message)
                     if (result.projectName.isNotBlank()) Text("项目集：${result.projectName}")
+                    if (result.projectId.isNotBlank()) Text("项目集编号：${result.projectId}")
                     if (result.quoteIds.isNotEmpty()) {
-                        Text("隐写报价单号：")
+                        Text("报价单编号")
                         Text(result.quoteIds.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -851,9 +848,13 @@ private fun QuoteProjectSetCard(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(projectSet.name, fontWeight = FontWeight.SemiBold)
-                Text(projectSet.note.ifBlank { "暂无项目备注" }, maxLines = 2, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(projectSet.id, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (projectSet.note.isNotBlank()) Text(projectSet.note, maxLines = 2, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text("$quoteCount 单", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Column(horizontalAlignment = Alignment.End) {
+                if (projectSet.readOnly) Text("只读", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text("$quoteCount 单", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
         }
     }
 }
@@ -865,6 +866,7 @@ private fun QuoteRecordCard(
     projectSets: List<QuoteProjectSet>,
     onClick: () -> Unit,
     onMoveToProject: (String) -> Unit,
+    canMove: Boolean = true,
 ) {
     var menuExpanded by remember(quote.id) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
@@ -873,14 +875,14 @@ private fun QuoteRecordCard(
                 Text(quote.id, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                 Text(if (quote.status == "final") "只读" else "草稿", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
             }
-            Text(quote.note.ifBlank { "无备注" }, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+            if (quote.note.isNotBlank()) Text(quote.note, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("${quote.material} · ${quote.grams}g · ${money(quote.totalCents)}", style = MaterialTheme.typography.bodySmall)
                 Box {
-                    TextButton(onClick = { menuExpanded = true }) { Text("归档：${projectName ?: "未归档"}") }
+                    if (canMove) TextButton(onClick = { menuExpanded = true }) { Text("归档") }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                         DropdownMenuItem(text = { Text("未归档") }, onClick = { onMoveToProject(""); menuExpanded = false })
-                        projectSets.forEach { set ->
+                        projectSets.filterNot { it.readOnly }.forEach { set ->
                             DropdownMenuItem(text = { Text(set.name) }, onClick = { onMoveToProject(set.id); menuExpanded = false })
                         }
                     }
@@ -949,6 +951,7 @@ private fun buildQuoteReceiptDocument(quotes: List<StoredQuote>, projectSet: Quo
         put("kind", if (orderedQuotes.size > 1) "project-merged" else "single")
         put("generatedAt", System.currentTimeMillis())
         put("projectId", projectSet?.id.orEmpty())
+        put("watermarkId", projectSet?.id?.takeIf { it.isNotBlank() } ?: orderedQuotes.singleOrNull()?.id.orEmpty())
         put("projectName", projectSet?.name.orEmpty())
         put("projectNote", projectSet?.note.orEmpty())
         put("quoteIds", quoteIds)
