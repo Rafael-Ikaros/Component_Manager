@@ -66,7 +66,7 @@ class InventoryWorkbookServiceTest {
         val preview = repository.previewInventoryWorkbook(InventoryWorkbookWriter.write(source))
         assertEquals(1, preview.newComponentCount)
         assertEquals(0, preview.newLocationCount)
-        assertTrue(preview.warnings.any { it.contains("旧备份中的库位名称将被忽略") })
+        assertTrue(preview.warnings.any { it.contains("旧备份中的实体货架名称将被忽略") })
         val restored = repository.restoreInventoryWorkbook(preview)
         assertTrue(restored.isSuccess, restored.message)
         val exported = InventoryWorkbookCodec.parse(repository.exportInventoryWorkbook())
@@ -113,9 +113,21 @@ class InventoryWorkbookServiceTest {
         assertEquals(component.location, assignment)
         val helper = InventoryDatabaseHelper(context)
         try {
-            val path = WarehouseTreeRepository.groupPath(helper.readableDatabase, assignment)
-            assertEquals("自定义射频模块", path?.firstLevelName)
-            assertEquals("QFN-48", path?.leafName)
+            // Component package leaves use inventory_type='component'. The shared
+            // groupPath helper is intentionally for typed misc inventory and must not
+            // be used to validate this separate component warehouse tree.
+            val path = helper.readableDatabase.rawQuery(
+                "SELECT kind.name,package.name FROM inventory_groups package " +
+                    "JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 " +
+                    "WHERE package.id=? AND package.deleted=0 AND package.inventory_type='component' " +
+                    "AND kind.inventory_type='component' AND kind.parent_id=?",
+                arrayOf(assignment, WarehouseTreeRepository.COMPONENT_ROOT_ID),
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                cursor.getString(0) to cursor.getString(1)
+            }
+            assertEquals("自定义射频模块", path.first)
+            assertEquals("QFN-48", path.second)
             assertTrue(helper.readableDatabase.rawQuery(
                 "SELECT 1 FROM storage_locations WHERE id=? AND deleted=0",
                 arrayOf(assignment),
