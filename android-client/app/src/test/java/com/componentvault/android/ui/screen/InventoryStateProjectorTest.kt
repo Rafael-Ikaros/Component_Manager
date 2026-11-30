@@ -114,9 +114,17 @@ class InventoryStateProjectorTest {
         )
 
         assertEquals(listOf("0603", "0805"), projector.inventory(InventoryFiltersUiState(), null).availableLocations)
+        assertEquals(listOf("0603"), projector.inventory(InventoryFiltersUiState(category = "电阻"), null).availableLocations)
+        assertEquals(listOf("0603", "0805"), projector.inventory(InventoryFiltersUiState(category = "电容"), null).availableLocations)
         assertEquals(
             listOf("capacitor-0603"),
             projector.inventory(InventoryFiltersUiState(category = "电容", location = "0603"), null).list.items.map { it.id },
+        )
+        // Changing the first-level category does not erase the selected package;
+        // the intersection simply has no results when that package is absent.
+        assertEquals(
+            emptyList(),
+            projector.inventory(InventoryFiltersUiState(category = "电阻", location = "0805"), null).list.items,
         )
     }
 

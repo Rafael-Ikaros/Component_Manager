@@ -395,6 +395,127 @@ def test_typed_inventory_sync_push_pull_roundtrip(tmp_path: Path, monkeypatch) -
 
 
 
+
+def test_renaming_warehouse_nodes_updates_assigned_stock_labels(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        # Component type + package: both legacy component fields and the location
+        # projection must follow the warehouse tree rename without editing the item.
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "rename-component-phone",
+            "components": [_component("rename-component", "R-10K-0603")],
+        })
+        assert pushed.status_code == 200, pushed.text
+        assignment = client.get(
+            "/admin-api/inventory/components/rename-component/assignment", headers=HEADERS,
+        ).json()["assignment"]
+        package_id = assignment["group_id"]
+        groups = client.get("/admin-api/inventory/groups?inventory_type=component", headers=HEADERS).json()["items"]
+        resistor = next(group for group in groups if group["id"] == "lcsc-root-resistor")
+
+        renamed_type = client.put(f"/admin-api/inventory/groups/{resistor['id']}", headers=HEADERS, json={
+            "parent_id": resistor["parent_id"], "name": "电阻器件", "sort_order": resistor["sort_order"],
+            "expected_updated_at": resistor["updated_at"],
+        })
+        assert renamed_type.status_code == 200, renamed_type.text
+        component_after_type = client.get(
+            f"/admin-api/inventory/groups/{package_id}/components", headers=HEADERS,
+        ).json()["items"][0]
+        assert component_after_type["category"] == "电阻器件"
+        component_locations = client.get("/admin-api/storage-locations", headers=HEADERS)
+        assert component_locations.status_code == 200, component_locations.text
+        location_rows = component_locations.json()
+        package_location = next(item for item in location_rows if item["id"] == package_id)
+        assert package_location["name"] == "电阻器件 / 0603"
+
+        current_package = next(group for group in client.get(
+            "/admin-api/inventory/groups?inventory_type=component", headers=HEADERS,
+        ).json()["items"] if group["id"] == package_id)
+        renamed_package = client.put(f"/admin-api/inventory/groups/{package_id}", headers=HEADERS, json={
+            "parent_id": current_package["parent_id"], "name": "0603 封装", "sort_order": current_package["sort_order"],
+            "expected_updated_at": current_package["updated_at"],
+        })
+        assert renamed_package.status_code == 200, renamed_package.text
+        component_after_package = client.get(
+            f"/admin-api/inventory/groups/{package_id}/components", headers=HEADERS,
+        ).json()["items"][0]
+        assert component_after_package["category"] == "电阻器件"
+        assert component_after_package["package_name"] == "0603 封装"
+        location_rows = client.get("/admin-api/storage-locations", headers=HEADERS).json()
+        assert next(item for item in location_rows if item["id"] == package_id)["name"] == "电阻器件 / 0603 封装"
+
+        # A material node is shared by name across brands; renaming a brand changes
+        # only records below that brand, and renaming a material changes its leaf's
+        # records without touching another brand's same-named material.
+        for brand_id, brand_name in (("rename-brand-a", "Brand A"), ("rename-brand-b", "Brand B")):
+            created_brand = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+                "id": brand_id, "inventory_type": "misc", "parent_id": "filament-warehouse-root",
+                "name": brand_name, "source": "custom",
+            })
+            assert created_brand.status_code == 201, created_brand.text
+            created_material = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+                "id": f"{brand_id}-petg", "inventory_type": "misc", "parent_id": brand_id,
+                "name": "PETG Basic", "source": "custom",
+            })
+            assert created_material.status_code == 201, created_material.text
+            created_filament = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
+                "id": f"{brand_id}-spool", "group_id": f"{brand_id}-petg", "material": "PETG Basic",
+                "brand": brand_name, "color_name": "Black", "color_hex": "#222222",
+                "initial_weight_g": "1000", "remaining_weight_g": "800", "min_stock_g": "100",
+            })
+            assert created_filament.status_code == 201, created_filament.text
+
+        brand = next(group for group in client.get(
+            "/admin-api/inventory/groups?inventory_type=misc", headers=HEADERS,
+        ).json()["items"] if group["id"] == "rename-brand-a")
+        renamed_brand = client.put("/admin-api/inventory/groups/rename-brand-a", headers=HEADERS, json={
+            "parent_id": brand["parent_id"], "name": "Brand A Updated", "sort_order": brand["sort_order"],
+            "expected_updated_at": brand["updated_at"],
+        })
+        assert renamed_brand.status_code == 200, renamed_brand.text
+        filaments = {item["id"]: item for item in client.get("/admin-api/inventory/filaments", headers=HEADERS).json()["items"]}
+        assert filaments["rename-brand-a-spool"]["brand"] == "Brand A Updated"
+        assert filaments["rename-brand-b-spool"]["brand"] == "Brand B"
+
+        material = next(group for group in client.get(
+            "/admin-api/inventory/groups?inventory_type=misc", headers=HEADERS,
+        ).json()["items"] if group["id"] == "rename-brand-a-petg")
+        renamed_material = client.put("/admin-api/inventory/groups/rename-brand-a-petg", headers=HEADERS, json={
+            "parent_id": material["parent_id"], "name": "PETG Pro", "sort_order": material["sort_order"],
+            "expected_updated_at": material["updated_at"],
+        })
+        assert renamed_material.status_code == 200, renamed_material.text
+        filaments = {item["id"]: item for item in client.get("/admin-api/inventory/filaments", headers=HEADERS).json()["items"]}
+        assert filaments["rename-brand-a-spool"]["material"] == "PETG Pro"
+        assert filaments["rename-brand-b-spool"]["material"] == "PETG Basic"
+
+        # Parts keep their stable group ID. The API's joined group_name and the
+        # Android tree-derived full path therefore reflect the renamed storage slot.
+        shelf = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "rename-parts-shelf", "inventory_type": "misc", "parent_id": "misc-warehouse-root",
+            "name": "A 架", "source": "custom",
+        })
+        assert shelf.status_code == 201, shelf.text
+        slot = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "rename-parts-slot", "inventory_type": "misc", "parent_id": "rename-parts-shelf",
+            "name": "1 层", "source": "custom",
+        })
+        assert slot.status_code == 201, slot.text
+        part = client.post("/admin-api/inventory/misc", headers=HEADERS, json={
+            "id": "rename-parts-item", "name": "M3 螺丝", "group_id": "rename-parts-slot", "unit": "个", "quantity": 24,
+        })
+        assert part.status_code == 201, part.text
+        current_slot = slot.json()
+        renamed_slot = client.put("/admin-api/inventory/groups/rename-parts-slot", headers=HEADERS, json={
+            "parent_id": current_slot["parent_id"], "name": "紧固件盒 1", "sort_order": current_slot["sort_order"],
+            "expected_updated_at": current_slot["updated_at"],
+        })
+        assert renamed_slot.status_code == 200, renamed_slot.text
+        parts = client.get("/admin-api/inventory/misc", headers=HEADERS).json()["items"]
+        renamed_part = next(item for item in parts if item["id"] == "rename-parts-item")
+        assert renamed_part["group_id"] == "rename-parts-slot"
+        assert renamed_part["group_name"] == "紧固件盒 1"
+
+
 def test_older_sync_client_does_not_clear_filament_gradient_or_minimum(tmp_path: Path, monkeypatch) -> None:
     with _client(tmp_path, monkeypatch) as client:
         client.post("/admin-api/inventory/groups", headers=HEADERS, json={

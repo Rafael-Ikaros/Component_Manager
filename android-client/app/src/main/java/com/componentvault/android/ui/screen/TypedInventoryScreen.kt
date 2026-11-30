@@ -132,6 +132,43 @@ private data class TypedInventorySnapshot(
     val filamentParents: List<Pair<String, String>>,
 )
 
+/**
+ * Filament materials are shared values across brands, while parts storage slots
+ * are unique tree nodes. Keep those two child-filter semantics explicit.
+ */
+internal fun typedInventoryChildFilterOptions(
+    isFilament: Boolean,
+    groups: List<WarehouseTreeRepository.GroupOption>,
+): List<WarehouseTreeRepository.GroupOption> = if (isFilament) {
+    groups.distinctBy { it.leafName.trim().lowercase(Locale.ROOT) }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.leafName })
+} else {
+    groups
+}
+
+internal fun typedInventoryChildFilterKey(
+    isFilament: Boolean,
+    group: WarehouseTreeRepository.GroupOption,
+): String = if (isFilament) group.leafName else group.id
+
+internal fun typedInventoryChildFilterLabel(
+    isFilament: Boolean,
+    group: WarehouseTreeRepository.GroupOption,
+): String = if (isFilament) group.leafName else group.path
+
+internal fun typedInventoryGroupMatchesFilters(
+    isFilament: Boolean,
+    group: WarehouseTreeRepository.GroupOption?,
+    selectedParentId: String,
+    selectedChildKey: String,
+): Boolean {
+    val matchesParent = selectedParentId.isBlank() || group?.parentId == selectedParentId
+    val matchesChild = selectedChildKey.isBlank() || group?.let {
+        typedInventoryChildFilterKey(isFilament, it).equals(selectedChildKey, ignoreCase = true)
+    } == true
+    return matchesParent && matchesChild
+}
+
 /** Compose's linear-gradient brush requires at least two stops. A one-color spool
  * remains a solid-color tile by duplicating that stop instead of crashing the UI. */
 internal fun filamentTileGradientColors(colors: List<Color>): List<Color> = when {
@@ -297,14 +334,21 @@ internal fun TypedInventoryScreen(
 
     val activeGroupOptions = if (showFilament) filamentGroupOptions else partGroupOptions
     val activeParentOptions = if (showFilament) filamentParentOptions else partParentOptions
-    val activeChildOptions = activeGroupOptions.filter { selectedParentFilter.isBlank() || it.parentId == selectedParentFilter }
+    // Keep the child selector independent from the parent selector. For filament,
+    // the child value is a material name shared by every brand; for parts it is
+    // the unique storage-slot group ID.
+    val activeChildOptions = typedInventoryChildFilterOptions(showFilament, activeGroupOptions)
     val selectedParentName = activeParentOptions.firstOrNull { it.first == selectedParentFilter }?.second
+    val selectedChildName = activeChildOptions.firstOrNull {
+        typedInventoryChildFilterKey(showFilament, it).equals(selectedChildFilter, ignoreCase = true)
+    }?.let { typedInventoryChildFilterLabel(showFilament, it) }
     val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
-    fun matchesWarehouse(groupId: String?): Boolean {
-        val group = activeGroupOptions.firstOrNull { it.id == groupId }
-        return (selectedParentFilter.isBlank() || group?.parentId == selectedParentFilter) &&
-            (selectedChildFilter.isBlank() || groupId == selectedChildFilter)
-    }
+    fun matchesWarehouse(groupId: String?): Boolean = typedInventoryGroupMatchesFilters(
+        isFilament = showFilament,
+        group = activeGroupOptions.firstOrNull { it.id == groupId },
+        selectedParentId = selectedParentFilter,
+        selectedChildKey = selectedChildFilter,
+    )
     val filteredFilaments = filaments.filter { item ->
         matchesWarehouse(item.groupId) &&
             (normalizedQuery.isBlank() || listOf(item.brand, item.material, item.color, item.sku.orEmpty(), groupPaths[item.groupId].orEmpty()).any { it.lowercase(Locale.ROOT).contains(normalizedQuery) })
@@ -339,15 +383,18 @@ internal fun TypedInventoryScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = activeParentOptions.isNotEmpty(),
                     ) {
-                        Text(selectedParentName ?: "全部一级分类", maxLines = 1)
+                        Text(
+                            "${if (showFilament) "品牌筛选" else "货架筛选"}：${selectedParentName ?: "全部"}",
+                            maxLines = 1,
+                        )
                     }
                     DropdownMenu(expanded = parentFilterMenu, onDismissRequest = { parentFilterMenu = false }) {
-                        DropdownMenuItem(text = { Text("全部一级分类") }, onClick = {
-                            selectedParentFilter = ""; selectedChildFilter = ""; parentFilterMenu = false
+                        DropdownMenuItem(text = { Text(if (showFilament) "全部品牌" else "全部货架") }, onClick = {
+                            selectedParentFilter = ""; parentFilterMenu = false
                         })
                         activeParentOptions.forEach { (id, name) ->
                             DropdownMenuItem(text = { Text(name) }, onClick = {
-                                selectedParentFilter = id; selectedChildFilter = ""; parentFilterMenu = false
+                                selectedParentFilter = id; parentFilterMenu = false
                             })
                         }
                     }
@@ -358,15 +405,18 @@ internal fun TypedInventoryScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = activeChildOptions.isNotEmpty(),
                     ) {
-                        Text(activeChildOptions.firstOrNull { it.id == selectedChildFilter }?.leafName ?: "全部二级分类", maxLines = 1)
+                        Text(
+                            "${if (showFilament) "材料类型筛选" else "收纳位筛选"}：${selectedChildName ?: "全部"}",
+                            maxLines = 1,
+                        )
                     }
                     DropdownMenu(expanded = childFilterMenu, onDismissRequest = { childFilterMenu = false }) {
-                        DropdownMenuItem(text = { Text("全部二级分类") }, onClick = {
+                        DropdownMenuItem(text = { Text(if (showFilament) "全部材料类型" else "全部收纳位") }, onClick = {
                             selectedChildFilter = ""; childFilterMenu = false
                         })
                         activeChildOptions.forEach { option ->
-                            DropdownMenuItem(text = { Text(option.path) }, onClick = {
-                                selectedChildFilter = option.id; childFilterMenu = false
+                            DropdownMenuItem(text = { Text(typedInventoryChildFilterLabel(showFilament, option)) }, onClick = {
+                                selectedChildFilter = typedInventoryChildFilterKey(showFilament, option); childFilterMenu = false
                             })
                         }
                     }
@@ -1067,7 +1117,7 @@ private fun FilamentTile(
         }
         val labelColor = if (tileColors.map { it.luminance() }.average() > 0.52) Color(0xFF202124) else Color.White
         Card(
-            modifier = Modifier.fillMaxWidth().height(108.dp).combinedClickable(
+            modifier = Modifier.fillMaxWidth().height(124.dp).combinedClickable(
                 onClick = onOpenDetail,
                 onLongClick = { menu = true },
             ),
@@ -1079,13 +1129,14 @@ private fun FilamentTile(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(item.color, color = labelColor, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(item.material, color = labelColor, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(item.color, color = labelColor, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 val remainingPercent = runCatching {
                     item.remaining.toBigDecimal().multiply(BigDecimal("100"))
                         .divide(item.initial.toBigDecimal(), 1, java.math.RoundingMode.HALF_UP)
                         .toPlainString() + "%"
                 }.getOrDefault("--")
-                Text(remainingPercent, color = labelColor, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text("余量 ${item.remaining} g · $remainingPercent", color = labelColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 val low = runCatching { item.minimum.toBigDecimal() > BigDecimal.ZERO && item.remaining.toBigDecimal() <= item.minimum.toBigDecimal() }.getOrDefault(false)
                 if (low) Text("低库存", color = labelColor, style = MaterialTheme.typography.labelSmall)
             }

@@ -173,8 +173,9 @@ class InventoryViewModel(
     }
 
     fun updateCategoryFilter(category: String?) {
-        // Package filters are second-level nodes scoped to the selected component kind.
-        updateInventoryFilters(uiState.inventory.filters.copy(category = category, location = null))
+        // Category and package are independent filters. Keep the selected package
+        // when the category changes so the two conditions can be combined freely.
+        updateInventoryFilters(uiState.inventory.filters.copy(category = category))
     }
 
     fun updateLocationFilter(location: String?) {

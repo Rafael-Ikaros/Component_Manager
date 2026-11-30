@@ -469,6 +469,7 @@ fun ComponentVaultApp(
             storageLocationsVisible -> {
                 WarehouseTreeScreen(
                     onDismiss = { storageLocationsVisible = false },
+                    onInventoryChanged = viewModel::refresh,
                     onPrintLabel = { groupId, path ->
                         inventoryGroupLabelTitle = path
                         inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"

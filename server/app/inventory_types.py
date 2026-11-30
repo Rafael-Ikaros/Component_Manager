@@ -348,8 +348,37 @@ def put_group(group_id: str, draft: GroupUpdate, settings: Settings = Depends(ge
             (draft.parent_id,draft.name.strip(),draft.sort_order,now,rev,group_id))
         if current["inventory_type"] == "component":
             depth = _component_group_depth(db, group_id)
-            if depth == 2:
+            if depth == 1:
+                # A first-level component type rename must update both the legacy
+                # component.category field and every child package's location label.
+                db.execute(
+                    "UPDATE components SET category=?,updated_at=?,sync_revision=? WHERE deleted=0 AND "
+                    "(id IN (SELECT a.component_id FROM component_group_assignments a "
+                    "JOIN inventory_groups leaf ON leaf.id=a.group_id AND leaf.deleted=0 "
+                    "WHERE a.deleted=0 AND leaf.parent_id=?) OR (category=? AND NOT EXISTS "
+                    "(SELECT 1 FROM component_group_assignments active WHERE active.component_id=components.id AND active.deleted=0)))",
+                    (draft.name.strip(), now, rev, group_id, current["name"]),
+                )
+                package_locations = db.execute(
+                    "SELECT package.id,kind.name || ' / ' || package.name FROM inventory_groups package "
+                    "JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 "
+                    "WHERE package.parent_id=? AND package.deleted=0", (group_id,),
+                ).fetchall()
+                for package in package_locations:
+                    db.execute(
+                        "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
+                        "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
+                        (package["id"], package[1], now),
+                    )
+            elif depth == 2:
                 parent_name = db.execute("SELECT name FROM inventory_groups WHERE id=?", (draft.parent_id,)).fetchone()[0]
+                db.execute(
+                    "UPDATE components SET package_name=?,updated_at=?,sync_revision=? WHERE deleted=0 AND "
+                    "(id IN (SELECT component_id FROM component_group_assignments WHERE group_id=? AND deleted=0) "
+                    "OR (category=? AND package_name=? AND NOT EXISTS "
+                    "(SELECT 1 FROM component_group_assignments active WHERE active.component_id=components.id AND active.deleted=0)))",
+                    (draft.name.strip(), now, rev, group_id, parent_name, current["name"]),
+                )
                 db.execute(
                     "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
                     "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
@@ -357,6 +386,21 @@ def put_group(group_id: str, draft: GroupUpdate, settings: Settings = Depends(ge
                 )
             else:
                 db.execute("UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=?", (now, group_id))
+        else:
+            root_id, depth = _warehouse_root(db, group_id)
+            if root_id == FILAMENT_WAREHOUSE_ROOT_ID and depth == 1:
+                # Brand is the first-level grouping key; stock rows mirror its name.
+                db.execute(
+                    "UPDATE filament_inventory SET brand=?,updated_at=?,sync_revision=? WHERE deleted=0 AND group_id IN "
+                    "(SELECT id FROM inventory_groups WHERE parent_id=? AND deleted=0)",
+                    (draft.name.strip(), now, rev, group_id),
+                )
+            elif root_id == FILAMENT_WAREHOUSE_ROOT_ID and depth == 2:
+                # Material is a shared second-level value, independent of brand.
+                db.execute(
+                    "UPDATE filament_inventory SET material=?,updated_at=?,sync_revision=? WHERE deleted=0 AND group_id=?",
+                    (draft.name.strip(), now, rev, group_id),
+                )
     return _row(db.execute("SELECT * FROM inventory_groups WHERE id=?", (group_id,)).fetchone())
 
 

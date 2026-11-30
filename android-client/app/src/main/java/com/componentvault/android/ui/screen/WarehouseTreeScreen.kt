@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.componentvault.android.data.InventoryDatabaseHelper
+import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.data.enqueueEntity
 import com.componentvault.android.data.randomId
 import com.componentvault.android.data.utcNow
@@ -57,6 +58,7 @@ private data class WarehouseNode(
 internal fun WarehouseTreeScreen(
     onDismiss: () -> Unit,
     onPrintLabel: (String, String) -> Unit = { _, _ -> },
+    onInventoryChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val helper = remember { InventoryDatabaseHelper(context.applicationContext) }
@@ -111,6 +113,7 @@ internal fun WarehouseTreeScreen(
                 operationMessage = "仓库树已更新。"
                 failed = false
                 refresh++
+                onInventoryChanged()
             } catch (error: Exception) {
                 operationMessage = error.message ?: "仓库树操作失败。"
                 failed = true
@@ -219,20 +222,109 @@ internal fun WarehouseTreeScreen(
                     val existing = editing
                     if (existing != null) {
                         mutate { db ->
+                            // Rename the tree node first so the SQL below resolves the
+                            // new hierarchy labels. Inventory rows keep stable group IDs.
                             db.execSQL("UPDATE inventory_groups SET name=?,updated_at=? WHERE id=? AND deleted=0", arrayOf(newName, now, existing.id))
-                            // Keep the old component editor's package selector labels in sync.
                             val parent = groups.firstOrNull { it.id == existing.parentId }
-                            if (existing.type == "component") {
-                                if (parent?.parentId == "lcsc-component-library") {
+                            val rootId = groups.rootOf(existing)
+
+                            fun changedIds(sql: String, args: Array<String>): List<String> =
+                                db.rawQuery(sql, args).use { cursor ->
+                                    buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+                                }
+
+                            when {
+                                // Component type (level 1): update all assigned component
+                                // categories and all child package location display names.
+                                existing.type == "component" && parent?.id == WarehouseTreeRepository.COMPONENT_ROOT_ID -> {
+                                    val ids = changedIds(
+                                        "SELECT DISTINCT c.id FROM components c LEFT JOIN component_group_assignments a " +
+                                            "ON a.component_id=c.id AND a.deleted=0 LEFT JOIN inventory_groups leaf " +
+                                            "ON leaf.id=a.group_id AND leaf.deleted=0 " +
+                                            "WHERE c.deleted=0 AND (leaf.parent_id=? OR (c.category=? AND NOT EXISTS " +
+                                            "(SELECT 1 FROM component_group_assignments active WHERE active.component_id=c.id AND active.deleted=0)))",
+                                        arrayOf(existing.id, existing.name),
+                                    )
                                     db.execSQL(
-                                        "UPDATE storage_locations SET name=(SELECT kind.name || ' / ' || package.name " +
-                                            "FROM inventory_groups package JOIN inventory_groups kind ON kind.id=package.parent_id " +
-                                            "WHERE package.id=storage_locations.id) " +
-                                            "WHERE id IN (SELECT id FROM inventory_groups WHERE parent_id=? AND deleted=0)",
+                                        "UPDATE components SET category=?,updated_at=? WHERE deleted=0 AND (id IN (" +
+                                            "SELECT a.component_id FROM component_group_assignments a JOIN inventory_groups leaf " +
+                                            "ON leaf.id=a.group_id AND leaf.deleted=0 WHERE a.deleted=0 AND leaf.parent_id=?) " +
+                                            "OR (category=? AND NOT EXISTS (SELECT 1 FROM component_group_assignments active " +
+                                            "WHERE active.component_id=components.id AND active.deleted=0)))",
+                                        arrayOf(newName, now, existing.id, existing.name),
+                                    )
+                                    ids.forEach { enqueueEntity(db, "component", it, now) }
+                                    val packageLocations = db.rawQuery(
+                                        "SELECT package.id,kind.name || ' / ' || package.name FROM inventory_groups package " +
+                                            "JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 " +
+                                            "WHERE package.parent_id=? AND package.deleted=0",
+                                        arrayOf(existing.id),
+                                    ).use { cursor -> buildList {
+                                        while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1))
+                                    } }
+                                    packageLocations.forEach { (locationId, locationName) ->
+                                        db.insertWithOnConflict("storage_locations", null, ContentValues().apply {
+                                            put("id", locationId); put("name", locationName)
+                                            put("updated_at", now); put("deleted", 0)
+                                        }, SQLiteDatabase.CONFLICT_REPLACE)
+                                    }
+                                }
+
+                                // Component package (level 2): update package_name on all
+                                // assigned components and keep the legacy location name.
+                                existing.type == "component" && parent?.parentId == WarehouseTreeRepository.COMPONENT_ROOT_ID -> {
+                                    val ids = changedIds(
+                                        "SELECT DISTINCT c.id FROM components c LEFT JOIN component_group_assignments a " +
+                                            "ON a.component_id=c.id AND a.deleted=0 WHERE c.deleted=0 AND " +
+                                            "(a.group_id=? OR (c.category=? AND c.package_name=? AND NOT EXISTS " +
+                                            "(SELECT 1 FROM component_group_assignments active WHERE active.component_id=c.id AND active.deleted=0)))",
+                                        arrayOf(existing.id, parent.name, existing.name),
+                                    )
+                                    db.execSQL(
+                                        "UPDATE components SET package_name=?,updated_at=? WHERE deleted=0 AND " +
+                                            "(id IN (SELECT component_id FROM component_group_assignments WHERE group_id=? AND deleted=0) " +
+                                            "OR (category=? AND package_name=? AND NOT EXISTS (SELECT 1 FROM component_group_assignments active " +
+                                            "WHERE active.component_id=components.id AND active.deleted=0)))",
+                                        arrayOf(newName, now, existing.id, parent.name, existing.name),
+                                    )
+                                    ids.forEach { enqueueEntity(db, "component", it, now) }
+                                    db.insertWithOnConflict("storage_locations", null, ContentValues().apply {
+                                        put("id", existing.id); put("name", "${parent.name} / $newName")
+                                        put("updated_at", now); put("deleted", 0)
+                                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                                }
+
+                                // Filament brand (level 1): a material leaf can be shared
+                                // by several brands, but every record under this brand
+                                // carries the brand label as denormalized inventory data.
+                                existing.type == "misc" && rootId == WarehouseTreeRepository.FILAMENT_ROOT_ID &&
+                                    parent?.id == WarehouseTreeRepository.FILAMENT_ROOT_ID -> {
+                                    val ids = changedIds(
+                                        "SELECT id FROM filament_inventory WHERE deleted=0 AND group_id IN " +
+                                            "(SELECT id FROM inventory_groups WHERE parent_id=? AND deleted=0)",
                                         arrayOf(existing.id),
                                     )
-                                } else if (parent?.parentId != null) {
-                                    db.execSQL("UPDATE storage_locations SET name=? WHERE id=?", arrayOf("${parent.name} / $newName", existing.id))
+                                    db.execSQL(
+                                        "UPDATE filament_inventory SET brand=?,updated_at=? WHERE deleted=0 AND group_id IN " +
+                                            "(SELECT id FROM inventory_groups WHERE parent_id=? AND deleted=0)",
+                                        arrayOf(newName, now, existing.id),
+                                    )
+                                    ids.forEach { enqueueEntity(db, "filament", it, now) }
+                                }
+
+                                // Filament material (level 2): update all stock records
+                                // assigned to this leaf, while preserving their brand.
+                                existing.type == "misc" && rootId == WarehouseTreeRepository.FILAMENT_ROOT_ID &&
+                                    parent?.parentId == WarehouseTreeRepository.FILAMENT_ROOT_ID -> {
+                                    val ids = changedIds(
+                                        "SELECT id FROM filament_inventory WHERE deleted=0 AND group_id=?",
+                                        arrayOf(existing.id),
+                                    )
+                                    db.execSQL(
+                                        "UPDATE filament_inventory SET material=?,updated_at=? WHERE deleted=0 AND group_id=?",
+                                        arrayOf(newName, now, existing.id),
+                                    )
+                                    ids.forEach { enqueueEntity(db, "filament", it, now) }
                                 }
                             }
                             enqueueEntity(db, "inventory_group", existing.id, now)

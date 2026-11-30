@@ -26,6 +26,9 @@ internal class InventoryStateProjector(
     private val warehouseFilter: WarehouseTreeRepository.ComponentFilterSnapshot =
         WarehouseTreeRepository.ComponentFilterSnapshot(emptyList(), emptyMap(), emptySet()),
 ) {
+    // Match the upstream projector's indexed allocation lookup without dropping
+    // this branch's warehouse-tree-aware category/package filtering.
+    private val allocationsByComponent by lazy { allocations.groupBy { it.componentId } }
     fun overview(snapshot: DashboardSnapshot): OverviewUiState = OverviewUiState(
         componentCount = snapshot.componentCount,
         totalUnits = snapshot.totalUnits,
@@ -54,10 +57,14 @@ internal class InventoryStateProjector(
                     .distinct().sortedBy { it.lowercase() }
             } else CategoryFilterSemantics.options(components.map { it.category }),
             availableLocations = if (warehouseFilter.hasTree) {
-                // Package choices are global and unique: 0603 appears once even when
-                // multiple component types use it. Category + package are combined by
-                // the two independent filter controls.
-                components.filterNot { it.deleted }.map { it.packageName.trim() }
+                // Show only packages present in the selected first-level category.
+                // The selected package value itself is kept by the view model when
+                // the category changes, so the filters remain independent.
+                components.filterNot { it.deleted }.filter { component ->
+                    filters.category.isNullOrBlank() ||
+                        (warehouseFilter.categoryByComponentId[component.id] ?: "待分配分类")
+                            .equals(filters.category, ignoreCase = true)
+                }.map { it.packageName.trim() }
                     .filter(String::isNotBlank).distinctBy { it.lowercase() }
                     .sortedBy { it.lowercase() }
             } else (locations.filterNot { it.deleted }.map { it.id } +
@@ -82,7 +89,7 @@ internal class InventoryStateProjector(
         }.orEmpty(),
         issuedQuantity = component?.let { issuedQuantities[it.id] } ?: 0,
         allocations = component?.let { selected ->
-            allocations.filter { it.componentId == selected.id && it.quantity > 0 }
+            allocationsByComponent[selected.id].orEmpty().filter { it.quantity > 0 }
         }.orEmpty(),
     )
 
@@ -95,7 +102,6 @@ internal class InventoryStateProjector(
         )
 
     private fun filter(filters: InventoryFiltersUiState): List<ComponentRecord> {
-        val allocationsByComponent = allocations.groupBy { it.componentId }
         val filtered = components.filter { component ->
             val matchesLowStock = filters.stockFilter != InventoryStockFilter.LowStock || component.isLowStock
             val matchesQuery = InventorySearch.matches(component, filters.query)

@@ -200,6 +200,7 @@ jobs:
           --tests 'com.componentvault.android.ui.screen.MovementScanEntryUiTest'
           --tests 'com.componentvault.android.ui.screen.InventoryDraftRecoveryTest'
           --tests 'com.componentvault.android.ui.screen.InventoryStateProjectorTest'
+          --tests 'com.componentvault.android.ui.screen.TypedInventoryFilterSemanticsTest'
           --tests 'com.componentvault.android.ui.screen.MovementBatchCoordinatorTest'
           --tests 'com.componentvault.android.ui.screen.ComponentSaveCoordinatorTest'
           --tests 'com.componentvault.android.ui.screen.BomImportSessionTest'
