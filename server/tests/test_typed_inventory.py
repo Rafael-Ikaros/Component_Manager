@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -418,7 +419,10 @@ def test_older_sync_client_does_not_clear_filament_gradient_or_minimum(tmp_path:
                 "id": "legacy-compatible-filament", "material": "PLA", "brand": "Compatible",
                 "color_name": "Gradient", "color_hex": "#3366FF", "diameter_mm": "1.75",
                 "initial_weight_g": "1000", "remaining_weight_g": "450", "group_id": "legacy-compatible-filament-leaf",
-                "updated_at": "2026-11-30T00:00:00Z", "deleted": False,
+                # Ensure this sync payload is newer than the just-created server row.
+                # A fixed timestamp becomes stale as the CI runner's clock advances.
+                "updated_at": (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(),
+                "deleted": False,
             }],
         })
         assert pushed.status_code == 200, pushed.text
