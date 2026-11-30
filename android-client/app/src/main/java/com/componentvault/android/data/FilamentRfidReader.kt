@@ -56,7 +56,7 @@ object FilamentRfidReader {
         val keyA = deriveBambu(uid, bambuInfoA)
         // The reference implementation authenticates normal Bambu reads with Key A only.
         // Key B is reserved for tag maintenance and must not be used as a read fallback.
-        Thread.sleep(15) // Default reference compatibility delay after Bambu key derivation.
+        pauseQuietly(40L) // Let the tag settle before the first derived-key authentication.
         val blocks = readDataBlocks(mifare, keyA, sectors = 2) ?: return null
         val baseType = blocks[2]?.ascii()?.takeIf { it.isNotBlank() } ?: return null
         val rawDetailType = blocks[4]?.ascii()?.takeIf { it.isNotBlank() }
@@ -98,7 +98,7 @@ object FilamentRfidReader {
         val derived = cipher.doFinal(paddedUid).copyOfRange(0, 6)
         val ff = ByteArray(6) { 0xFF.toByte() }
         // Match the reference reader's initial settling delay and tolerate transient auth misses.
-        Thread.sleep(300)
+        pauseQuietly(300L)
         val authenticated = (0 until 3).any { attempt ->
             val ok = runCatching {
                 mifare.authenticateSectorWithKeyA(1, derived) ||
@@ -106,13 +106,14 @@ object FilamentRfidReader {
                     mifare.authenticateSectorWithKeyA(1, ff) ||
                     mifare.authenticateSectorWithKeyB(1, ff)
             }.getOrDefault(false)
-            if (!ok && attempt < 2) Thread.sleep(100)
+            if (!ok && attempt < 2) pauseQuietly(100L)
             ok
         }
         if (!authenticated) return null
-        val raw = try {
-            mifare.readBlock(4) + mifare.readBlock(5) + mifare.readBlock(6)
-        } catch (_: Exception) { return null }
+        val block4 = readBlockWithRetry(mifare, 4) ?: return null
+        val block5 = readBlockWithRetry(mifare, 5) ?: return null
+        val block6 = readBlockWithRetry(mifare, 6) ?: return null
+        val raw = block4 + block5 + block6
         val decrypt = Cipher.getInstance("AES/ECB/NoPadding")
         decrypt.init(Cipher.DECRYPT_MODE, SecretKeySpec(crealityDataKey, "AES"))
         val text = runCatching { String(decrypt.doFinal(raw), Charsets.UTF_8) }.getOrNull() ?: return null
@@ -168,12 +169,29 @@ object FilamentRfidReader {
     ): Map<Int, ByteArray>? {
         val blocks = mutableMapOf<Int, ByteArray>()
         for (sector in 0 until minOf(sectors, mifare.sectorCount)) {
-            val authenticated = runCatching {
-                mifare.authenticateSectorWithKeyA(sector, keysA[sector])
-            }.getOrDefault(false)
+            var authenticated = false
+            // Android's MIFARE authentication can intermittently miss while the phone
+            // and spool are moving. Retry the same derived key before rejecting a tag.
+            repeat(3) { attempt ->
+                if (!authenticated) {
+                    authenticated = runCatching {
+                        mifare.authenticateSectorWithKeyA(sector, keysA[sector])
+                    }.getOrDefault(false)
+                    if (!authenticated && attempt < 2) pauseQuietly(75L)
+                }
+            }
             if (!authenticated) continue
             val firstBlock = mifare.sectorToBlock(sector)
-            for (i in 0..2) runCatching { mifare.readBlock(firstBlock + i) }.getOrNull()?.let { blocks[firstBlock + i] = it }
+            for (offset in 0..2) {
+                var content: ByteArray? = null
+                repeat(2) { attempt ->
+                    if (content == null) {
+                        content = runCatching { mifare.readBlock(firstBlock + offset) }.getOrNull()
+                        if (content == null && attempt == 0) pauseQuietly(35L)
+                    }
+                }
+                content?.let { blocks[firstBlock + offset] = it }
+            }
         }
         return if (blocks.isNotEmpty()) blocks else null
     }
@@ -183,14 +201,48 @@ object FilamentRfidReader {
         for (sector in 0 until minOf(3, mifare.sectorCount)) {
             val keyA = hkdf(uid, snapSaltA, "key_a_$sector".toByteArray(Charsets.US_ASCII), 6)
             val keyB = hkdf(uid, snapSaltB, "key_b_$sector".toByteArray(Charsets.US_ASCII), 6)
-            val auth = runCatching {
-                mifare.authenticateSectorWithKeyA(sector, keyA) || mifare.authenticateSectorWithKeyB(sector, keyB)
-            }.getOrDefault(false)
+            var auth = false
+            repeat(3) { attempt ->
+                if (!auth) {
+                    auth = runCatching {
+                        mifare.authenticateSectorWithKeyA(sector, keyA) || mifare.authenticateSectorWithKeyB(sector, keyB)
+                    }.getOrDefault(false)
+                    if (!auth && attempt < 2) pauseQuietly(75L)
+                }
+            }
             if (!auth) continue
             val start = mifare.sectorToBlock(sector)
-            for (offset in 0..2) runCatching { mifare.readBlock(start + offset) }.getOrNull()?.let { blocks[start + offset] = it }
+            for (offset in 0..2) {
+                var content: ByteArray? = null
+                repeat(2) { attempt ->
+                    if (content == null) {
+                        content = runCatching { mifare.readBlock(start + offset) }.getOrNull()
+                        if (content == null && attempt == 0) pauseQuietly(35L)
+                    }
+                }
+                content?.let { blocks[start + offset] = it }
+            }
         }
         return if (blocks.size >= 6) blocks else null
+    }
+
+    private fun readBlockWithRetry(mifare: MifareClassic, block: Int): ByteArray? {
+        var value: ByteArray? = null
+        repeat(3) { attempt ->
+            if (value == null) {
+                value = runCatching { mifare.readBlock(block) }.getOrNull()
+                if (value == null && attempt < 2) pauseQuietly(45L)
+            }
+        }
+        return value
+    }
+
+    private fun pauseQuietly(millis: Long) {
+        try {
+            Thread.sleep(millis)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     private fun deriveBambu(uid: ByteArray, info: ByteArray): List<ByteArray> {

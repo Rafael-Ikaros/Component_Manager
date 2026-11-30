@@ -1,12 +1,6 @@
 package com.componentvault.android.ui.screen
 
-import android.app.Activity
 import android.content.ContentValues
-import android.content.Context
-import android.content.ContextWrapper
-import android.nfc.NfcAdapter
-import android.os.Handler
-import android.os.Looper
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -97,8 +91,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.componentvault.android.data.InventoryDatabaseHelper
-import com.componentvault.android.data.FilamentRfidData
-import com.componentvault.android.data.FilamentRfidReader
 import com.componentvault.android.data.InventoryImageStore
 import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.data.enqueueEntity
@@ -282,9 +274,7 @@ internal fun TypedInventoryScreen(
     var parts by remember { mutableStateOf(emptyList<LocalMiscItem>()) }
     var editorVisible by remember { mutableStateOf(false) }
     var importChooserVisible by remember { mutableStateOf(false) }
-    var rfidScanVisible by remember { mutableStateOf(false) }
-    var rfidStatus by remember { mutableStateOf("") }
-    var rfidPrefill by remember { mutableStateOf<FilamentRfidData?>(null) }
+    var rfidBatchVisible by remember { mutableStateOf(false) }
     var editingFilament by remember { mutableStateOf<LocalFilament?>(null) }
     var editingPart by remember { mutableStateOf<LocalMiscItem?>(null) }
     var movementFilament by remember { mutableStateOf<LocalFilament?>(null) }
@@ -294,52 +284,6 @@ internal fun TypedInventoryScreen(
     var recentTypedMovements by remember { mutableStateOf(emptyList<LocalTypedMovement>()) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    val nfcAdapter = remember(context) { NfcAdapter.getDefaultAdapter(context) }
-    val hostActivity = remember(context) { context.findActivity() }
-    DisposableEffect(rfidScanVisible, nfcAdapter, hostActivity) {
-        if (rfidScanVisible && nfcAdapter != null && hostActivity != null && nfcAdapter.isEnabled) {
-            val handled = java.util.concurrent.atomic.AtomicBoolean(false)
-            val callback = NfcAdapter.ReaderCallback { tag ->
-                if (handled.compareAndSet(false, true)) {
-                    val result = runCatching {
-                        val catalog = context.assets.open("creality_rfid_materials.json").bufferedReader().use { it.readText() }
-                        FilamentRfidReader.read(tag, catalog)
-                    }
-                    Handler(Looper.getMainLooper()).post {
-                        result.onSuccess { data ->
-                            rfidPrefill = data
-                            rfidStatus = "识别成功：${data.brand} · ${data.material} · ${data.initialWeightGrams}g"
-                            rfidScanVisible = false
-                            editingFilament = null
-                            editingPart = null
-                            editorVisible = true
-                        }.onFailure { failure ->
-                            rfidStatus = (failure.message ?: "RFID 识别失败。") + " 可重新贴近标签尝试，或取消后改用手动导入。"
-                            handled.set(false)
-                        }
-                    }
-                }
-            }
-            runCatching {
-                nfcAdapter.enableReaderMode(
-                    hostActivity,
-                    callback,
-                    NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
-                    null,
-                )
-            }.onFailure { rfidStatus = it.message ?: "无法启动 NFC 读取。" }
-        } else if (rfidScanVisible) {
-            rfidStatus = when {
-                nfcAdapter == null -> "当前设备没有 NFC 硬件。"
-                !nfcAdapter.isEnabled -> "请先在系统设置中开启 NFC。"
-                hostActivity == null -> "无法启动 NFC 读取界面。"
-                else -> "当前设备不支持 NFC 读取。"
-            }
-        }
-        onDispose {
-            if (hostActivity != null && nfcAdapter != null) runCatching { nfcAdapter.disableReaderMode(hostActivity) }
-        }
-    }
 
     LaunchedEffect(inventoryType) {
         selectedParentFilter = ""
@@ -437,7 +381,11 @@ internal fun TypedInventoryScreen(
         }
     }
 
-    fun mutate(action: (SQLiteDatabase) -> Unit, onDone: (() -> Unit)? = null) {
+    fun mutate(
+        action: (SQLiteDatabase) -> Unit,
+        onDone: (() -> Unit)? = null,
+        onError: ((String) -> Unit)? = null,
+    ) {
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -456,7 +404,9 @@ internal fun TypedInventoryScreen(
                 onInventoryChanged()
                 onDone?.invoke()
             } catch (error: Exception) {
-                message = error.message ?: "库存操作失败。"
+                val details = error.message ?: "库存操作失败。"
+                message = details
+                onError?.invoke(details)
             }
         }
     }
@@ -485,6 +435,12 @@ internal fun TypedInventoryScreen(
     val filteredParts = parts.filter { item ->
         matchesWarehouse(item.groupId) &&
             (normalizedQuery.isBlank() || listOf(item.name, item.sku.orEmpty(), item.description.orEmpty(), groupPaths[item.groupId].orEmpty()).any { it.lowercase(Locale.ROOT).contains(normalizedQuery) })
+    }
+    val existingRfidTagUids = remember(filaments) {
+        filaments.mapNotNull { item ->
+            item.sku?.takeIf { it.startsWith("RFID:", ignoreCase = true) }?.substringAfter(':')
+                ?: Regex("RFID UID:\\s*([0-9A-Fa-f]+)").find(item.note.orEmpty())?.groupValues?.getOrNull(1)
+        }.map { it.uppercase(Locale.ROOT) }.toSet()
     }
 
     Box(Modifier.fillMaxSize().padding(contentPadding)) {
@@ -710,38 +666,126 @@ internal fun TypedInventoryScreen(
 
     if (importChooserVisible) {
         AlertDialog(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            shape = RoundedCornerShape(18.dp),
             onDismissRequest = { importChooserVisible = false },
-            title = { Text("导入耗材") },
-            text = { Text("选择耗材信息的录入方式。RFID 识别仅支持已知的 Bambu Lab、Creality 兼容和 Snapmaker MIFARE Classic 标签。") },
-            confirmButton = {
-                Column {
-                    TextButton(onClick = {
-                        importChooserVisible = false
-                        rfidPrefill = null
-                        editingFilament = null; editingPart = null; editorVisible = true
-                    }) { Text("手动导入") }
-                    TextButton(onClick = {
-                        importChooserVisible = false
-                        rfidPrefill = null
-                        rfidStatus = "请将耗材卷芯上的 RFID 标签贴近手机背部 NFC 感应区。"
-                        rfidScanVisible = true
-                    }) { Text("RFID 识别导入") }
+            title = { Text("选择导入方式") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            importChooserVisible = false
+                            editingFilament = null
+                            editingPart = null
+                            editorVisible = true
+                        },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("手动导入", style = MaterialTheme.typography.titleMedium)
+                            Text("手动填写品牌、材料类型、颜色和每卷重量信息。", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            importChooserVisible = false
+                            rfidBatchVisible = true
+                        },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("RFID 批量识别导入", style = MaterialTheme.typography.titleMedium)
+                            Text("连续扫描多卷耗材，自动去重，支持逐卷编辑后统一入库。", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Text(
+                        "RFID 识别支持已实现协议的 Bambu Lab、Creality 兼容及 Snapmaker MIFARE Classic 标签；需要手机具备 MIFARE Classic 读取能力。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             },
+            confirmButton = {},
             dismissButton = { TextButton(onClick = { importChooserVisible = false }) { Text("取消") } },
         )
     }
-    if (rfidScanVisible) {
-        AlertDialog(
-            onDismissRequest = { rfidScanVisible = false },
-            title = { Text("RFID 耗材识别") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(rfidStatus.ifBlank { "正在等待 NFC 标签……" })
-                    Text("设备需要支持 NFC-A / MIFARE Classic。读取过程为只读，不会写入或修改 RFID 标签。", style = MaterialTheme.typography.bodySmall)
-                }
+
+    if (rfidBatchVisible) {
+        FilamentRfidBatchImportScreen(
+            existingTagUids = existingRfidTagUids,
+            onDismiss = { rfidBatchVisible = false },
+            onImport = { scannedDrafts, complete ->
+                val now = utcNow()
+                mutate(action = { db ->
+                    val batchUids = mutableSetOf<String>()
+                    scannedDrafts.forEach { scanned ->
+                        val uid = scanned.tagUid.trim().uppercase(Locale.ROOT)
+                        check(uid.isNotBlank() && batchUids.add(uid)) { "扫描清单中存在重复的 RFID UID：$uid" }
+                        val duplicate = db.rawQuery(
+                            "SELECT 1 FROM filament_inventory WHERE deleted=0 AND (UPPER(COALESCE(sku,''))=? OR UPPER(COALESCE(note,'')) LIKE ?) LIMIT 1",
+                            arrayOf("RFID:$uid", "%RFID UID: $uid%"),
+                        ).use { it.moveToFirst() }
+                        check(!duplicate) { "该 RFID 标签已存在于耗材库存：$uid" }
+
+                        val initial = scanned.initialWeight.toBigDecimalOrNull()
+                            ?: error("${scanned.brand} ${scanned.material} 的初始净重无效。")
+                        val remaining = scanned.remainingWeight.toBigDecimalOrNull()
+                            ?: error("${scanned.brand} ${scanned.material} 的当前余量无效。")
+                        check(initial > BigDecimal.ZERO && remaining >= BigDecimal.ZERO && remaining <= initial) {
+                            "${scanned.brand} ${scanned.material} 的当前余量必须在 0 到初始净重之间。"
+                        }
+                        check(scanned.colorHex.matches(Regex("^#[0-9A-Fa-f]{6}$"))) { "${scanned.colorName} 的颜色 HEX 格式无效。" }
+                        check(scanned.diameter.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true) { "${scanned.brand} ${scanned.material} 的线径无效。" }
+                        check(scanned.minStock.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true) { "最低余量必须为非负数。" }
+                        check(scanned.spoolWeight.isBlank() || scanned.spoolWeight.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO } == true) {
+                            "空卷重量必须为非负数。"
+                        }
+
+                        val parentId = WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+                            .firstOrNull { it.second.equals(scanned.brand.trim(), ignoreCase = true) }?.first
+                            ?: WarehouseTreeRepository.createMiscGroup(
+                                db, WarehouseTreeRepository.FILAMENT_ROOT_ID, WarehouseTreeRepository.FILAMENT_ROOT_ID, scanned.brand.trim(),
+                            )
+                        val materialId = WarehouseTreeRepository.options(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+                            .firstOrNull { it.parentId == parentId && it.leafName.equals(scanned.material.trim(), ignoreCase = true) }?.id
+                            ?: WarehouseTreeRepository.createMiscGroup(
+                                db, WarehouseTreeRepository.FILAMENT_ROOT_ID, parentId, scanned.material.trim(),
+                            )
+                        val itemId = "filament-${randomId()}"
+                        val colorStops = scanned.colorStops.ifEmpty { listOf(scanned.colorHex) }
+                        val uidMarker = "RFID UID: $uid (${scanned.tagFamily})"
+                        val userNote = scanned.note.trim().takeUnless { it.contains("RFID UID: $uid", ignoreCase = true) }
+                        val note = listOf(uidMarker, userNote).filterNotNull().joinToString("\n")
+                        db.insertOrThrow("filament_inventory", null, ContentValues().apply {
+                            put("id", itemId); put("material", scanned.material.trim()); put("brand", scanned.brand.trim())
+                            put("color_name", scanned.colorName.trim()); put("color_hex", scanned.colorHex.uppercase(Locale.ROOT))
+                            put("color_stops_json", if (colorStops.size > 1) JSONArray(colorStops).toString() else null)
+                            put("diameter_mm", scanned.diameter); put("initial_weight_g", initial.stripTrailingZeros().toPlainString())
+                            put("remaining_weight_g", remaining.stripTrailingZeros().toPlainString()); put("min_stock_g", scanned.minStock)
+                            put("spool_weight_g", scanned.spoolWeight.takeIf(String::isNotBlank)); put("sku", scanned.sku.ifBlank { "RFID:$uid" })
+                            put("note", note); put("group_id", materialId); put("updated_at", now); put("deleted", 0)
+                        })
+                        enqueueEntity(db, "filament", itemId, now)
+                        if (remaining > BigDecimal.ZERO) {
+                            val movementId = "move-${randomId()}"
+                            db.insertOrThrow("typed_inventory_movements", null, ContentValues().apply {
+                                put("id", movementId); put("inventory_type", "filament"); put("item_id", itemId)
+                                put("movement_type", "inbound"); put("quantity", remaining.stripTrailingZeros().toPlainString())
+                                put("unit", "g"); put("reason", "RFID 批量导入初始入库")
+                                put("destination_group_id", materialId); put("happened_at", now)
+                                put("updated_at", now); put("deleted", 0)
+                            })
+                            enqueueEntity(db, "typed_inventory_movement", movementId, now)
+                        }
+                    }
+                }, onDone = {
+                    message = "已批量导入 ${scannedDrafts.size} 卷耗材，每卷均建立独立库存记录。"
+                    complete(null)
+                }, onError = { error -> complete(error) })
             },
-            confirmButton = { TextButton(onClick = { rfidScanVisible = false }) { Text("取消扫描") } },
         )
     }
 
@@ -750,8 +794,7 @@ internal fun TypedInventoryScreen(
             type = inventoryType,
             filament = editingFilament,
             part = editingPart,
-            rfidPrefill = rfidPrefill,
-            onDismiss = { editorVisible = false; editingFilament = null; editingPart = null; rfidPrefill = null },
+            onDismiss = { editorVisible = false; editingFilament = null; editingPart = null },
             onSubmit = { rows ->
                 val now = utcNow()
                 mutate({ db ->
@@ -821,7 +864,7 @@ internal fun TypedInventoryScreen(
                             }
                         }
                     }
-                }, onDone = { editorVisible = false; editingFilament = null; editingPart = null; rfidPrefill = null })
+                }, onDone = { editorVisible = false; editingFilament = null; editingPart = null })
             },
         )
     }
@@ -942,7 +985,6 @@ private fun TypedInventoryEditorDialog(
     type: String,
     filament: LocalFilament?,
     part: LocalMiscItem?,
-    rfidPrefill: FilamentRfidData? = null,
     onDismiss: () -> Unit,
     onSubmit: (List<TypedInventoryImportRow>) -> Unit,
 ) {
@@ -959,17 +1001,17 @@ private fun TypedInventoryEditorDialog(
     var groupMenu by remember { mutableStateOf(false) }
     var creatingLevel by remember { mutableStateOf<String?>(null) }
     var newGroupName by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf(filament?.color ?: part?.name ?: rfidPrefill?.displayName?.ifBlank { rfidPrefill.colorHex } ?: "") }
-    var colorHex by remember { mutableStateOf(filament?.colorHex ?: rfidPrefill?.colorHex ?: "#FFFFFF") }
-    var colorStops by remember { mutableStateOf(filament?.colorStops?.takeIf { it.size > 1 } ?: rfidPrefill?.colorStops?.takeIf { it.size > 1 } ?: listOf(filament?.colorHex ?: rfidPrefill?.colorHex ?: "#FFFFFF", "#000000")) }
-    var gradientEnabled by remember { mutableStateOf((filament?.colorStops?.size ?: rfidPrefill?.colorStops?.size ?: 0) > 1) }
+    var name by remember { mutableStateOf(filament?.color ?: part?.name ?: "") }
+    var colorHex by remember { mutableStateOf(filament?.colorHex ?: "#FFFFFF") }
+    var colorStops by remember { mutableStateOf(filament?.colorStops?.takeIf { it.size > 1 } ?: listOf(filament?.colorHex ?: "#FFFFFF", "#000000")) }
+    var gradientEnabled by remember { mutableStateOf((filament?.colorStops?.size ?: 0) > 1) }
     var colorPickerIndex by remember { mutableIntStateOf(0) }
-    var initialWeight by remember { mutableStateOf(filament?.initial ?: rfidPrefill?.initialWeightGrams?.toString() ?: "1000") }
-    var remainingWeight by remember { mutableStateOf(filament?.remaining ?: rfidPrefill?.initialWeightGrams?.toString() ?: "1000") }
-    var diameter by remember { mutableStateOf(filament?.diameter ?: rfidPrefill?.diameterMm ?: "1.75") }
-    var sku by remember { mutableStateOf(filament?.sku ?: part?.sku ?: rfidPrefill?.let { "RFID:${it.tagUid}" }.orEmpty()) }
+    var initialWeight by remember { mutableStateOf(filament?.initial ?: "1000") }
+    var remainingWeight by remember { mutableStateOf(filament?.remaining ?: "1000") }
+    var diameter by remember { mutableStateOf(filament?.diameter ?: "1.75") }
+    var sku by remember { mutableStateOf(filament?.sku ?: part?.sku ?: "") }
     var extra by remember { mutableStateOf(filament?.spoolWeight.orEmpty()) }
-    var description by remember { mutableStateOf(filament?.note ?: part?.description ?: rfidPrefill?.let { "RFID UID: ${it.tagUid}（${it.tagFamily}）" }.orEmpty()) }
+    var description by remember { mutableStateOf(filament?.note ?: part?.description ?: "") }
     var quantity by remember { mutableStateOf(part?.quantity?.toString() ?: "0") }
     var unit by remember { mutableStateOf(part?.unit ?: "件") }
     var minStock by remember { mutableStateOf(part?.minStock?.toString() ?: filament?.minimum ?: "0") }
@@ -994,39 +1036,13 @@ private fun TypedInventoryEditorDialog(
         return loaded.second
     }
 
-    LaunchedEffect(type, filament?.groupId, part?.groupId, rfidPrefill?.brand, rfidPrefill?.material) {
+    LaunchedEffect(type, filament?.groupId, part?.groupId) {
         var loadedOptions = reloadOptions()
         val savedGroupId = filament?.groupId ?: part?.groupId
         if (!savedGroupId.isNullOrBlank()) {
             val current = loadedOptions.firstOrNull { it.id == savedGroupId }
             selectedParentId = current?.parentId.orEmpty()
             selectedGroup = current?.id.orEmpty()
-        } else if (rfidPrefill != null && isFilament) {
-            // If an RFID catalogue introduces a new manufacturer/material, create
-            // that path on demand instead of leaving the imported spool unselectable.
-            val ids = withContext(Dispatchers.IO) {
-                val db = helper.writableDatabase
-                try {
-                    db.beginTransaction()
-                    try {
-                        val existingParent = WarehouseTreeRepository.parentOptions(db, rootId)
-                            .firstOrNull { it.second.equals(rfidPrefill.brand, ignoreCase = true) }?.first
-                        val parentId = existingParent ?: WarehouseTreeRepository.createMiscGroup(
-                            db, rootId, rootId, rfidPrefill.brand,
-                        )
-                        val existingLeaf = WarehouseTreeRepository.options(db, rootId)
-                            .firstOrNull { it.parentId == parentId && it.leafName.equals(rfidPrefill.material, ignoreCase = true) }?.id
-                        val leafId = existingLeaf ?: WarehouseTreeRepository.createMiscGroup(
-                            db, rootId, parentId, rfidPrefill.material,
-                        )
-                        db.setTransactionSuccessful()
-                        parentId to leafId
-                    } finally { db.endTransaction() }
-                } finally { db.close() }
-            }
-            loadedOptions = reloadOptions(selectGroupId = ids.second, selectParent = ids.first)
-            selectedParentId = ids.first
-            selectedGroup = loadedOptions.firstOrNull { it.id == ids.second }?.id.orEmpty()
         }
     }
 
@@ -1070,6 +1086,9 @@ private fun TypedInventoryEditorDialog(
     }
 
     AlertDialog(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 18.dp),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        shape = RoundedCornerShape(18.dp),
         onDismissRequest = { photoSession.finish(imageUrl, false); onDismiss() },
         title = { Text(when {
             filament != null -> "耗材详情"
@@ -1868,8 +1887,3 @@ private fun TypedInventoryDetailDialog(
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
