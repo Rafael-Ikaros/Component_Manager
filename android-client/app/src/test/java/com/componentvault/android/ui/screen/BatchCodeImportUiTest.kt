@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -40,6 +41,7 @@ import kotlin.test.assertTrue
 class BatchCodeImportUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val context: Application get() = RuntimeEnvironment.getApplication()
+    private lateinit var uiContext: android.content.Context
     private lateinit var repository: InventoryRepository
     private val sot23LocationId = "batch-test-package-sot23"
     private val smdLocationId = "batch-test-package-smd"
@@ -81,6 +83,7 @@ class BatchCodeImportUiTest {
     private fun open() {
         compose.setContent {
             MaterialTheme {
+                uiContext = androidx.compose.ui.platform.LocalContext.current
                 BatchJlcInboundScreen(
                     appPreferences = AppPreferences(),
                     syncConfiguration = SyncConfiguration("test", "", "", false, "", ""),
@@ -152,6 +155,25 @@ class BatchCodeImportUiTest {
         assertEquals(10, runBlocking { repository.loadComponents().single().quantity })
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h480dp")
+    fun longPasteKeepsBothImportActionsVisibleAndParsesEveryLine() {
+        open()
+        val text = (1..20).joinToString("\n") { "C70565 1" }
+        compose.onNodeWithTag("batch_codes_input").performScrollTo().performTextReplacement(text)
+
+        compose.onNodeWithTag("batch_codes_xlsx").assertIsDisplayed()
+        compose.onNodeWithTag("batch_codes_parse").assertIsDisplayed()
+        parse()
+        waitForReviewedImport()
+
+        val quantity = context.getString(R.string.batch_selected_quantity, 20L)
+        compose.onNodeWithTag("batch_inbound_list").performScrollToNode(hasText(quantity))
+        compose.onNodeWithText(quantity).assertIsDisplayed()
+        assertEquals("20", BatchJlcDraftStore(context).load().rows.single().quantityText)
+        assertEquals(10, runBlocking { repository.loadComponents().single().quantity })
+    }
+
     private fun openCorrectedImport() : BatchJlcDraft {
         runBlocking {
             for (sku in listOf("C123", "C456")) assertTrue(repository.saveComponent(ComponentDraft(
@@ -169,8 +191,8 @@ class BatchCodeImportUiTest {
         compose.onNodeWithTag("batch_codes_input").performScrollTo().performTextReplacement("C123 2\nC456 4")
         parse()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(context.getString(R.string.batch_codes_replace))).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("C123：原有 2，导入 2。库位将根据分类和封装重新匹配。", substring = true).assertExists()
-        compose.onNodeWithText("C456：原有 3，导入 4。库位将根据分类和封装重新匹配。", substring = true).assertExists()
+        compose.onNodeWithText(uiContext.getString(R.string.batch_codes_overlap_row, "C123", "2", "2"), substring = true).assertExists()
+        compose.onNodeWithText(uiContext.getString(R.string.batch_codes_overlap_row, "C456", "3", "4"), substring = true).assertExists()
         compose.onNodeWithText(context.getString(R.string.batch_codes_overlap_amount_review, "23.45")).assertExists()
         val normalized = BatchJlcDraftStore(context).load()
         assertEquals(original.sessionId, normalized.sessionId)

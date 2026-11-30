@@ -954,7 +954,9 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             database.execSQL("BEGIN EXCLUSIVE")
             try {
                 // EXCLUSIVE prevents writers and checkpoints while the coherent DB/WAL set is copied.
-                listOf("", "-wal", "-shm").forEach { suffix ->
+                // SHM is a transient WAL index rebuilt on open; copying its locked pages
+                // fails on Windows and is unnecessary for recovery.
+                listOf("", "-wal").forEach { suffix ->
                     val source = File(databaseFile.path + suffix)
                     if (source.isFile) source.copyTo(
                         File(backupDirectory, prefix + ".db" + suffix),

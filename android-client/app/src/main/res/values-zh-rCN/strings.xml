@@ -2,8 +2,8 @@
     <string name="app_name">元件仓库</string>
     <string name="label_supvan_test_hint">T50 Pro 试验打印。请装入尺寸一致的模切标签纸，每张发送后核对实物。</string>
     <string name="label_supvan_print_area">请将标签内容放在居中的 48 mm 打印区域内，并留出上下边距。</string>
-    <string name="importer_create_location">封装</string>
-    <string name="importer_select_location">封装</string>
+    <string name="importer_create_location">新建存放库位</string>
+    <string name="importer_select_location">选择存放库位</string>
     <string name="importer_location_name">仓位名称</string>
     <string name="importer_location_duplicate">仓位名称已存在，请从列表中选择已有仓位。</string>
     <string name="top_bar_title">元件仓库</string>
@@ -11,8 +11,13 @@
     <string name="destination_filament">耗材库存</string>
     <string name="destination_parts">零件库存</string>
     <string name="destination_movements">记录</string>
-    <string name="destination_overview">首页</string>
+    <string name="destination_overview">概览</string>
     <string name="destination_settings">设置</string>
+    <string name="shell_settings_local_first">本地优先，按需连接</string>
+    <string name="shell_add_import">添加 / 导入</string>
+    <plurals name="shell_local_inventory_count">
+        <item quantity="other">本地仓库 · %d 种元件</item>
+    </plurals>
     <string name="action_add">新增</string>
     <string name="action_back">返回</string>
     <string name="action_cancel">取消</string>
@@ -49,13 +54,15 @@
     <string name="empty_no_components_match_filter">当前筛选条件下没有匹配的元器件。</string>
     <string name="empty_no_movements">暂未记录库存变动。</string>
     <string name="search_components_label">搜索元件</string>
-    <string name="search_components_placeholder">SKU、名称、分类、封装、仓位</string>
+    <string name="search_components_placeholder">搜索型号、SKU、规格</string>
     <string name="filter_all">全部</string>
     <string name="filter_low_stock">低库存</string>
     <string name="filter_category_label">分类</string>
+    <string name="filter_category_compact_all">全部分类</string>
     <string name="filter_category_all">全部分类</string>
     <string name="filter_location_label">封装</string>
     <string name="filter_location_all">全部封装</string>
+    <string name="filter_location_compact_all">全部封装</string>
     <string name="filter_sort_label">排序</string>
     <string name="sort_updated_newest">最近更新</string>
     <string name="sort_name">名称 A-Z</string>
@@ -198,7 +205,7 @@
     <string name="sync_identity_missing_fields">API 的账户身份响应缺少 server_id 或 account_id。请核对 API 地址并更新 API 容器；本地库存和同步进度已保留。</string>
     <string name="sync_identity_invalid_response">账户身份接口没有返回 JSON。请核对 API 地址和反向代理；本地库存和同步进度已保留。</string>
     <string name="sync_identity_save_failed">无法在本地保存服务器与账户绑定。请检查设备存储后重试；本地库存和同步进度已保留。</string>
-    <string name="batch_transfer_select">批量转移</string>
+    <string name="batch_transfer_select">转移</string>
     <string name="batch_transfer_title">批量转移库存</string>
     <string name="batch_transfer_count">已选 %1$d 个元器件</string>
     <string name="batch_transfer_source">来源库位</string>
@@ -250,7 +257,7 @@
     <string name="settings_connection_title">服务器连接</string>
     <string name="settings_connection_subtitle">配置当前设备使用的同步服务端地址。</string>
     <string name="settings_auth_title">认证信息</string>
-    <string name="settings_auth_subtitle">在本机保存共享 API 令牌，用于同步和连接检测。</string>
+    <string name="settings_auth_subtitle">仅在本机保存当前账户访问密钥，用于连接检测和同步。</string>
     <string name="settings_sync_behavior_title">同步行为</string>
     <string name="settings_sync_behavior_subtitle">分别控制启动同步与本地写入后的自动同步。</string>
     <string name="settings_import_preferences_title">导入与标签</string>
@@ -337,7 +344,6 @@
     <string name="update_retry_action">重新下载</string>
     <string name="update_cancel_action">取消下载</string>
     <string name="update_clear_action">删除安装包</string>
-    <string name="update_error_title">更新暂时无法继续</string>
     <string name="update_download_unavailable">无法使用系统下载服务。请检查“下载管理器”是否启用、存储空间是否充足，再重试。</string>
     <string name="update_install_failed">无法打开安装界面。如果安装包已被清理，请删除本次下载后重新下载；也可以使用发布页面备用入口。</string>
     <string name="update_install_permission_needed">尚未允许安装应用。请再次点击“安装更新”，允许元件仓库安装更新。</string>
@@ -692,5 +698,7 @@
     <string name="label_media_gap">间隙标签</string>
     <string name="label_media_continuous">连续纸</string>
     <string name="label_hm_printable_width">可打印宽度 25–72 mm（纸卷 25–80 mm）；高度 10–300 mm 是应用首版限制。暂不支持黑标纸。</string>
+    <string name="settings_remember_last_import_location">记住上次导入仓位</string>
+    <string name="settings_remember_last_import_location_description">将最近一次导入仓位作为下次默认值。</string>
 </resources>
 

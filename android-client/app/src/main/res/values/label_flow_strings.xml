@@ -13,4 +13,9 @@
     <string name="label_flow_printer_incompatible">Different print protocol</string>
     <string name="label_flow_choose_protocol">Choose a print protocol</string>
     <string name="label_flow_forget_printer">Forget</string>
+    <string name="label_flow_queue_entry_hint">View and resume saved jobs</string>
+    <string name="label_flow_queue_loading">Loading print queue…</string>
+    <string name="label_flow_queue_recovery">The saved print queue could not be opened.</string>
+    <string name="label_flow_queue_blocks_template">A saved queue must be resolved before you can print this label.</string>
+    <string name="label_flow_queue_empty">No saved print jobs</string>
 </resources>

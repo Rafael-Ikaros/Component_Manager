@@ -229,13 +229,13 @@ class InventoryInteractionUiTest {
         val card = compose.onNodeWithTag("inventory_reveal_card")
         card.performTouchInput { swipeLeft() }
         compose.onNodeWithTag("inventory_quick_inbound").performClick()
-        compose.onNodeWithText(context.getString(R.string.inventory_quick_inbound) + " · " + item.sku)
+        compose.onNodeWithText(item.name + " · " + item.sku)
             .assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.action_cancel)).performClick()
 
         card.performTouchInput { swipeLeft() }
         compose.onNodeWithTag("inventory_quick_outbound").performClick()
-        compose.onNodeWithText(context.getString(R.string.inventory_quick_outbound) + " · " + item.sku)
+        compose.onNodeWithText(item.name + " · " + item.sku)
             .assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.action_cancel)).performClick()
 
@@ -268,6 +268,8 @@ class InventoryInteractionUiTest {
         compose.onNodeWithTag("quick_quantity").performTextReplacement("3")
         compose.onNodeWithText("购买总金额（CNY）").performScrollTo().performTextReplacement("1.25")
         compose.onNodeWithTag("quick_submit").performClick()
+        compose.runOnIdle { assertEquals(0, submits) }
+        compose.onNodeWithTag("quick_confirm").performClick()
         compose.runOnIdle {
             assertEquals("inbound", draft?.movementType)
             assertEquals(item.id, draft?.componentId)
@@ -277,14 +279,15 @@ class InventoryInteractionUiTest {
             assertEquals(1, submits)
             assertEquals(0, dismissals)
         }
-        compose.onNodeWithTag("quick_submit").assertIsNotEnabled()
-        compose.onNodeWithText(context.getString(R.string.action_cancel)).assertIsNotEnabled()
+        compose.onNodeWithTag("quick_confirm").assertIsNotEnabled()
+        compose.onNodeWithText(context.getString(R.string.prototype_movement_modify)).assertIsNotEnabled()
         compose.runOnIdle { completion?.invoke(OperationResult(false, "temporary failure")) }
         compose.onNodeWithText("temporary failure").assertIsDisplayed()
         compose.onNodeWithText("购买总金额（CNY）").performScrollTo().assertTextContains("1.25")
         assertEquals("3", compose.onNodeWithTag("quick_quantity")
             .fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         compose.onNodeWithTag("quick_submit").performClick()
+        compose.onNodeWithTag("quick_confirm").performClick()
         compose.runOnIdle { completion?.invoke(OperationResult(true, "saved")) }
         compose.runOnIdle { assertEquals(1, dismissals) }
     }
@@ -350,7 +353,7 @@ class InventoryInteractionUiTest {
                 )
             }
         }
-        val save = context.getString(R.string.action_save)
+        val save = context.getString(R.string.prototype_movement_review)
         val outbound = context.getString(R.string.movement_type_outbound)
         compose.onNodeWithText(save).assertIsEnabled()
         compose.onNodeWithTag("component_editor_fields").performScrollToNode(hasText("Shelf A"))
@@ -363,6 +366,8 @@ class InventoryInteractionUiTest {
         compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.field_quantity)))
             .performScrollTo().performTextReplacement("2")
         compose.onNodeWithText(save).performClick()
+        compose.runOnIdle { assertEquals(null, submitted) }
+        compose.onNodeWithText(context.getString(R.string.prototype_movement_confirm_action, outbound)).performClick()
         compose.runOnIdle {
             assertEquals("B", submitted?.locationId)
             assertEquals(2, submitted?.quantity)
@@ -375,6 +380,45 @@ class InventoryInteractionUiTest {
         compose.onNodeWithText(context.getString(R.string.movement_source_stock_insufficient, 0, 2))
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(save).assertIsNotEnabled()
+    }
+
+    @Test
+    fun manualTransferReviewsBothLocationBalancesBeforeSaving() {
+        val part = ComponentRecord(item.id, item.sku, item.name, item.category, item.packageName,
+            "B", "", 23, 0, item.updatedAt, false)
+        setInventoryContent {
+            MaterialTheme {
+                MovementEditorSurface(
+                    components = listOf(part),
+                    selectedComponentId = part.id,
+                    layoutMode = compactMode,
+                    initialMovementType = "transfer",
+                    storageLocations = listOf(StorageLocationRecord("A", "Shelf A", ""),
+                        StorageLocationRecord("B", "Shelf B", "")),
+                    allocations = listOf(ComponentAllocationRecord(part.id, "A", "Shelf A", 4),
+                        ComponentAllocationRecord(part.id, "B", "Shelf B", 19)),
+                    onDismiss = {},
+                    onSave = { _, _ -> error("Review must not save a movement") },
+                )
+            }
+        }
+        val fields = compose.onNodeWithTag("component_editor_fields")
+        val choose = context.getString(R.string.importer_select_location)
+        fields.performScrollToNode(hasText(choose))
+        compose.onNodeWithText(choose).performClick()
+        compose.onNodeWithText("Shelf A").performClick()
+        compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.field_quantity)))
+            .performScrollTo().performTextReplacement("2")
+        compose.onNodeWithText(context.getString(R.string.prototype_movement_review)).performClick()
+        listOf("Shelf B\n19 → 17", "Shelf A\n4 → 6", "23 → 23").forEach { line ->
+            fields.performScrollToNode(hasText(line))
+            compose.onNodeWithText(line).assertIsDisplayed()
+        }
+        val confirm = context.getString(R.string.prototype_movement_confirm_action,
+            context.getString(R.string.movement_type_transfer))
+        compose.onNodeWithText(confirm).assertIsEnabled()
+        compose.onNodeWithText(context.getString(R.string.prototype_movement_modify)).performClick()
+        compose.onNodeWithText("Shelf A").assertExists()
     }
 
     @Test
@@ -496,7 +540,7 @@ class InventoryInteractionUiTest {
             }
         }
         compose.onNodeWithText(context.getString(R.string.batch_transfer_review)).performClick()
-        compose.onNodeWithText(context.getString(R.string.batch_transfer_submit)).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("transfer_confirm").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, submitted) }
     }
 

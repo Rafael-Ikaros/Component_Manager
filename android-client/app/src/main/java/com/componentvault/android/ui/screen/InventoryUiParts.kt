@@ -3,6 +3,7 @@ package com.componentvault.android.ui.screen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -11,11 +12,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,8 +62,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +73,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.componentvault.android.R
 import com.componentvault.android.data.PublicProductImageStore
@@ -66,8 +83,7 @@ import com.componentvault.android.model.InventoryListItemUiState
 import com.componentvault.android.model.InventorySortOption
 import com.componentvault.android.model.StockMovementRecord
 import com.componentvault.android.model.StorageLocationRecord
-import com.componentvault.android.ui.theme.VaultWarning
-import com.componentvault.android.ui.theme.VaultWarningContainer
+import com.componentvault.android.ui.theme.LocalVaultWarning
 import androidx.compose.animation.core.animate
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -220,7 +236,8 @@ internal fun ValueBlock(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private val InventoryCardShape = RoundedCornerShape(15.dp)
+
 @Composable
 internal fun InventoryListRow(
     item: InventoryListItemUiState,
@@ -234,8 +251,18 @@ internal fun InventoryListRow(
     onDelete: (() -> Unit)? = null,
     storageLocations: List<StorageLocationRecord> = emptyList(),
     compact: Boolean = false,
+    onEdit: (() -> Unit)? = null,
+    onLabel: (() -> Unit)? = null,
 ) {
-    if (!selectionMode && listOf(onInbound, onOutbound, onTransfer, onDelete).any { it != null }) {
+    val actions = if (selectionMode) emptyList() else listOfNotNull(
+        onInbound?.let { VaultMenuAction(R.string.inventory_quick_inbound, R.string.v2_inbound_hint, R.drawable.v2_plus, it) },
+        onOutbound?.let { VaultMenuAction(R.string.inventory_quick_outbound, R.string.v2_outbound_hint, R.drawable.v2_minus, it) },
+        onTransfer?.let { VaultMenuAction(R.string.inventory_quick_transfer, R.string.v2_transfer_hint, R.drawable.v2_arrow_left_right, it) },
+        onEdit?.let { VaultMenuAction(R.string.v2_edit_action, R.string.inventory_edit_supporting, R.drawable.v2_pencil, it) },
+        onLabel?.let { VaultMenuAction(R.string.v2_label_action, R.string.inventory_label_supporting, R.drawable.v2_tag, it) },
+        onDelete?.let { VaultMenuAction(R.string.action_delete, R.string.v2_delete_hint, R.drawable.v2_trash2, it) },
+    )
+    if (actions.isNotEmpty()) {
         BoxWithConstraints(modifier.fillMaxWidth()) {
             val buttonWidth = ((maxWidth - 96.dp) / 4).coerceIn(48.dp, 56.dp)
             val revealWidth = buttonWidth * 4
@@ -250,8 +277,8 @@ internal fun InventoryListRow(
                 settleJob?.cancel()
                 offsetPx = 0f
             }
-            val shape = RoundedCornerShape(16.dp)
-            Box(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surface)) {
+            val shape = if (compact) RectangleShape else InventoryCardShape
+            Box(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.background)) {
                 if (offsetPx < 0f) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
                     Row(
                     modifier = Modifier.width(revealWidth).fillMaxHeight()
@@ -272,7 +299,7 @@ internal fun InventoryListRow(
                         Box(
                             modifier = Modifier.width(buttonWidth).fillMaxHeight()
                                 .background(palette.first)
-                                .clickable(enabled = callback != null) {
+                                .clickable(enabled = callback != null, role = Role.Button) {
                                     close()
                                     callback?.invoke()
                                 }
@@ -283,7 +310,7 @@ internal fun InventoryListRow(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(icon, contentDescription = null, tint = palette.second)
                                 Text(stringResource(label), color = palette.second,
-                                    style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -307,14 +334,13 @@ internal fun InventoryListRow(
                             settleJob?.cancel()
                             settleJob = scope.launch { animate(offsetPx, 0f) { value, _ -> offsetPx = value } }
                         } else onClick()
-                    }, selectionMode, storageLocations, compact)
+                    }, selectionMode, storageLocations, compact, actions, showOverflow = offsetPx >= 0f)
             }
         }
     } else {
-        InventoryListRowContent(item, selected, modifier, onClick, selectionMode, storageLocations, compact)
+        InventoryListRowContent(item, selected, modifier, onClick, selectionMode, storageLocations, compact, actions)
     }
 }
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InventoryListRowContent(
     item: InventoryListItemUiState,
@@ -324,137 +350,161 @@ private fun InventoryListRowContent(
     selectionMode: Boolean,
     storageLocations: List<StorageLocationRecord>,
     compact: Boolean,
+    actions: List<VaultMenuAction>,
+    showOverflow: Boolean = true,
 ) {
     if (compact) {
-        InventoryTabletListRowContent(item, selected, modifier, onClick, selectionMode, storageLocations)
-        return
+        InventoryTabletListRowContent(item, selected, modifier, onClick, selectionMode, storageLocations, actions, showOverflow)
+    } else {
+        InventoryFlatListRowContent(item, selected, modifier, onClick, selectionMode, storageLocations, actions, showOverflow = showOverflow)
     }
-    val strings = vaultStrings()
-    val localizedCategory = localizedCategoryLabel(item.category)
+}
 
+/** Shares inventory identity, stock and actions between cards and the compact list. */
+@Composable
+internal fun InventoryFlatListRowContent(
+    item: InventoryListItemUiState,
+    selected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    selectionMode: Boolean,
+    storageLocations: List<StorageLocationRecord>,
+    actions: List<VaultMenuAction> = emptyList(),
+    compact: Boolean = false,
+    showOverflow: Boolean = true,
+) {
+    val strings = vaultStrings()
+    val warning = LocalVaultWarning.current
+    val colors = MaterialTheme.colorScheme
+    val cardSelected = !compact && selected && selectionMode
+    val narrow = !compact && LocalConfiguration.current.screenWidthDp <= 340
+    val rowCaption = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
+    val thumbWidth = if (narrow) 34.dp else 42.dp
+    var menuExpanded by remember(item.id) { mutableStateOf(false) }
+    val quantityDescription = stringResource(R.string.inventory_usage_remaining) + ": " + item.quantity
+    val locationName = displayLocationName(item.inStockLocationIds.firstOrNull() ?: item.location,
+        storageLocations, strings.common.labelNotConfigured)
+    val extraLocations = (item.inStockLocationIds.size - 1).coerceAtLeast(0)
+    val locationSuffix = if (extraLocations > 0) " +$extraLocations" else ""
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surface
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .testTag("inventory_row_${item.id}")
+            .selectable(selected = selected, role = if (selectionMode) Role.Checkbox else Role.Button, onClick = onClick),
+        shape = if (compact) RectangleShape else InventoryCardShape,
+        border = if (compact) null else BorderStroke(
+            width = 1.dp,
+            color = if (cardSelected) lerp(colors.outlineVariant, colors.primary, 0.55f) else colors.outlineVariant,
+        ),
+        color = when {
+            cardSelected -> lerp(colors.surface, colors.primaryContainer, 0.6f)
+            !compact -> colors.surface
+            selected && selectionMode -> colors.surfaceContainer
+            selected -> colors.primaryContainer
+            else -> colors.background
         },
-        tonalElevation = if (selected) 2.dp else 0.dp,
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-                if (selectionMode) Checkbox(checked = selected, onCheckedChange = null)
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = item.sku,
-                        style = MaterialTheme.typography.bodySmall,
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 80.dp else 92.dp)
+                    .padding(start = if (compact) 0.dp else if (narrow) 7.dp else 9.dp)
+                    .padding(vertical = 8.dp)
+                    .then(if (compact) Modifier.testTag("inventory_tablet_row") else Modifier),
+                horizontalArrangement = Arrangement.spacedBy(if (compact || narrow) 8.dp else 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ProductThumbnail(sku = item.sku, imageUrl = item.productImageUrl,
+                    description = item.description, imageSize = thumbWidth,
+                    imageHeight = if (narrow) 44.dp else 49.dp, compactPlaceholder = true,
+                    cornerRadius = if (narrow) 9.dp else 11.dp, crop = true)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(item.name, style = MaterialTheme.typography.titleSmall.copy(fontSize = if (narrow) 14.sp else 15.sp, lineHeight = 19.sp),
+                        fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(item.sku, style = rowCaption,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    item.specificationSummary?.let { summary ->
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val specification = listOfNotNull(
+                        localizedCategoryLabel(item.category).takeIf { it.isNotBlank() },
+                        item.packageName.takeIf { it.isNotBlank() },
+                        item.specificationSummary?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    if (specification.isNotEmpty()) {
+                        Text(specification, style = rowCaption, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(
-                        text = "$localizedCategory / ${item.packageName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InventoryTag(text = displayLocationName(item.location, storageLocations, strings.common.labelNotConfigured))
-                    InventoryTag(
-                        text = if (item.isLowStock) {
-                            strings.common.statusLowStock
-                        } else {
-                            strings.common.statusHealthy
-                        },
-                        containerColor = if (item.isLowStock) {
-                            VaultWarningContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        contentColor = if (item.isLowStock) {
-                            VaultWarning
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                Text(
-                    text = formatShortLocalTimestamp(item.updatedAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                }
-                Column(
-                    modifier = Modifier.widthIn(max = 144.dp),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Top,
+                        Modifier.fillMaxWidth().testTag("inventory_row_location_${item.id}")
+                            .semantics(mergeDescendants = true) { contentDescription = locationName + locationSuffix },
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = stringResource(R.string.inventory_usage_remaining),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = item.quantity.toString(),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = strings.inventory.componentMinStock(item.minStock),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Text(locationName, modifier = Modifier.weight(1f, fill = false),
+                            style = rowCaption, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (locationSuffix.isNotEmpty()) Text(locationSuffix, style = rowCaption,
+                            color = colors.onSurfaceVariant)
+                    }
+                }
+                Column(Modifier.widthIn(min = if (narrow) 53.dp else 60.dp, max = if (narrow) 64.dp else 78.dp), horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(R.string.inventory_usage_remaining), style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    Text(item.quantity.toString(), style = MaterialTheme.typography.headlineSmall.copy(fontSize = if (narrow) 21.sp else 23.sp, lineHeight = 27.sp),
+                        color = if (!compact && !item.isLowStock) colors.primary else colors.onSurface,
+                        fontWeight = if (compact) FontWeight.Medium else FontWeight.SemiBold,
+                        modifier = Modifier.testTag("inventory_row_quantity_${item.id}")
+                            .semantics { contentDescription = quantityDescription })
+                    Text(strings.inventory.componentMinStock(item.minStock),
+                        style = rowCaption,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (item.isLowStock) Surface(color = warning.container, shape = RoundedCornerShape(6.dp)) {
+                        Text(if (item.quantity == 0) stringResource(R.string.inventory_zero_stock) else strings.common.statusLowStock,
+                            color = warning.foreground, style = rowCaption.copy(lineHeight = 16.sp),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+                    }
+                    if (item.issuedQuantity > 0) {
+                        Text(stringResource(R.string.inventory_usage_issued_value, item.issuedQuantity),
+                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    }
+                }
+                // Overflow owns its own touch target, never a second row under the quantity.
+                if (selectionMode) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Checkbox(checked = selected, onCheckedChange = null)
+                    }
+                } else if (actions.isNotEmpty() && !showOverflow) {
+                    Box(Modifier.size(48.dp))
+                } else if (actions.isNotEmpty()) Box {
+                    IconButton(onClick = { menuExpanded = true },
+                        modifier = Modifier.size(48.dp).testTag("inventory_row_more_${item.id}")) {
+                        Icon(painterResource(R.drawable.v2_ellipsis_vertical),
+                            contentDescription = stringResource(R.string.inventory_ui_more_actions) + " · " + item.sku,
+                            modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (menuExpanded) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { menuExpanded = false },
+                            properties = androidx.compose.ui.window.DialogProperties(
+                                usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+                            ),
+                        ) {
+                            VaultMenuPage(
+                                title = stringResource(R.string.v2_component_actions),
+                                intro = "${item.name} · ${item.sku}",
+                                actions = actions.map { action ->
+                                    action.copy(invoke = { menuExpanded = false; action.invoke() })
+                                },
+                                onBack = { menuExpanded = false },
                             )
                         }
-                        ProductThumbnail(
-                            sku = item.sku,
-                            imageUrl = item.productImageUrl,
-                            description = item.description,
-                            imageSize = 52.dp,
-                        )
                     }
-                StockUsageDonut(
-                    summary = com.componentvault.android.model.StockUsageSummary(
-                        remaining = item.quantity,
-                        issued = item.issuedQuantity,
-                    ),
-                )
+                }
             }
+            if (compact) HorizontalDivider(color = colors.outlineVariant)
         }
     }
 }
+
+internal enum class ProductThumbnailStatus { Loading, Available, Pending, Missing }
 
 @Composable
 internal fun ProductThumbnail(
@@ -463,6 +513,13 @@ internal fun ProductThumbnail(
     description: String = "",
     modifier: Modifier = Modifier,
     imageSize: Dp = 60.dp,
+    compactPlaceholder: Boolean = false,
+    cornerRadius: Dp = 10.dp,
+    imageHeight: Dp = imageSize,
+    crop: Boolean = false,
+    placeholderIconSize: Dp = 19.dp,
+    placeholderGap: Dp = 2.dp,
+    onStatusChanged: ((ProductThumbnailStatus) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val imageStore = remember(context) { PublicProductImageStore.get(context) }
@@ -489,9 +546,17 @@ internal fun ProductThumbnail(
         loading = false
     }
 
+    val status = when {
+        loading -> ProductThumbnailStatus.Loading
+        bitmap != null -> ProductThumbnailStatus.Available
+        localStore.key(description) != null -> ProductThumbnailStatus.Pending
+        else -> ProductThumbnailStatus.Missing
+    }
+    androidx.compose.runtime.SideEffect { onStatusChanged?.invoke(status) }
+
     Surface(
-        modifier = modifier.size(imageSize),
-        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.size(width = imageSize, height = imageHeight),
+        shape = RoundedCornerShape(cornerRadius),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         val loadedBitmap = bitmap
@@ -502,9 +567,27 @@ internal fun ProductThumbnail(
                     com.componentvault.android.R.string.product_image_description,
                     sku,
                 ),
-                modifier = Modifier.padding(4.dp),
-                contentScale = ContentScale.Fit,
+                modifier = if (crop) Modifier.fillMaxSize() else Modifier.padding(4.dp),
+                contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
             )
+        } else if (compactPlaceholder) {
+            val descriptionText = when {
+                loading -> stringResource(R.string.product_image_loading)
+                localStore.key(description) != null -> stringResource(R.string.inventory_photo_pending_sync)
+                else -> stringResource(R.string.product_image_unavailable)
+            }
+            Column(
+                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = descriptionText },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(placeholderGap, Alignment.CenterVertically),
+            ) {
+                Icon(painterResource(R.drawable.v2_image_off), contentDescription = null,
+                    modifier = Modifier.size(placeholderIconSize), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (loading) "…" else stringResource(R.string.inventory_no_image_short),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         } else {
             Box(contentAlignment = Alignment.Center) {
                 Text(
@@ -641,8 +724,8 @@ internal fun MovementTypePill(movementType: String) {
             labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
         )
         "outbound" -> androidx.compose.material3.AssistChipDefaults.assistChipColors(
-            containerColor = VaultWarningContainer,
-            labelColor = VaultWarning,
+            containerColor = LocalVaultWarning.current.container,
+            labelColor = LocalVaultWarning.current.foreground,
         )
         else -> androidx.compose.material3.AssistChipDefaults.assistChipColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,

@@ -3,7 +3,7 @@
     <string name="component_photo_choose">Choose photo</string>
     <string name="component_photo_camera">Take photo</string>
     <string name="component_photo_use">Use photo</string>
-    <string name="component_photo_local_only">照片先保存在本机，随后随同步上传或下载；可包含在 Excel 备份中。</string>
+    <string name="component_photo_local_only">Photos are saved on this device first, then uploaded or downloaded during sync. Excel backups can include them.</string>
 <string name="component_photo_camera_permission">Allow camera access to take a photo, or choose an image from the gallery.</string>
 <string name="component_photo_camera_unavailable">Unable to open the camera. Try choosing an image from the gallery.</string>
 </resources>

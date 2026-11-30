@@ -26,9 +26,8 @@ internal class InventoryStateProjector(
     private val warehouseFilter: WarehouseTreeRepository.ComponentFilterSnapshot =
         WarehouseTreeRepository.ComponentFilterSnapshot(emptyList(), emptyMap(), emptySet()),
 ) {
-    // Match the upstream projector's indexed allocation lookup without dropping
-    // this branch's warehouse-tree-aware category/package filtering.
     private val allocationsByComponent by lazy { allocations.groupBy { it.componentId } }
+
     fun overview(snapshot: DashboardSnapshot): OverviewUiState = OverviewUiState(
         componentCount = snapshot.componentCount,
         totalUnits = snapshot.totalUnits,
@@ -158,5 +157,10 @@ internal class InventoryStateProjector(
         description = component.description,
         specificationSummary = component.officialRclSpecificationSummary(),
         issuedQuantity = issuedQuantities[component.id] ?: 0,
+        inStockLocationIds = allocationsByComponent[component.id].orEmpty()
+            .filter { it.quantity > 0 }
+            .map { it.locationId }
+            .distinct()
+            .sortedBy { it != component.location },
     )
 }

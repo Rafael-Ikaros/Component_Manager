@@ -1,43 +1,47 @@
-# 上游变更检查与迁移报告
+# 上游回归合并报告（2026-12-01）
 
-本次以用户提供的 `Component_Manager-master.zip` 作为修改基线，以 `Component_Manager-master-upstream.zip` 作为上游参考。检查为逐文件比较，不将任一压缩包整体覆盖到另一方。
+## 合并基线
 
-## 版本与差异概况
+- 当前分支：`master`；合并前提交：`449e5d5c36fe72867658922602a68a39ed6e85a1`。
+- 上游：`https://github.com/Rafael-Ikaros/Component_Manager.git` 的 `master`。
+- 本次抓取的上游提交：`9ddc18b6613e05413b28bc9f6fbea32440fe0328`（0.8.0-dev.7）。
+- 共同祖先：`87e58e0a573eed4a3ed1460864857bfd280ee2f5`；合并前本地独有 53 个提交，上游独有 29 个提交。
+- 备份分支：`backup/pre-upstream-merge-20261201-449e5d5`。
+- 使用普通双亲 merge，保留双方提交历史；本次没有重写既有提交，也没有推送远程。
 
-- 当前源码包：852 个文件（不含本次生成的 2 个交付文档/测试文件）。
-- 上游源码包：881 个文件。
-- 两边共有路径：817 个，其中内容不同的文件 182 个。
-- 当前包独有文件：35 个；上游包独有文件：64 个。
-- 共有文件差异主要分布在 Android（107 个）、服务端（20 个）、Web 管理台（17 个）、文档（12 个）、部署工具（7 个）、Windows 客户端（6 个）、CI（3 个）和更新器（3 个）。
+## 合并结果
 
-## 已迁移
+- 纳入上游外观主题／强调色偏好、设置分层路由、库存列表和详情、批量入库、BOM 复核、标签打印、反馈、更新与备份恢复页面，以及相关资源和测试。
+- 保留本地元件／耗材／零件三类库存、仓库分类树、分类和封装组合筛选、独立耗材卷及余量、RFID 批量导入与去重、报价项目与 PNG 收据、本机 PACK、账户登录及类型化同步。
+- 上游变更范围主要为 Android 和文档；服务端、Web、单容器部署与 Windows 历史实现保持本地功能。
+- 设置的仓库树管理新增“存放库位”入口，接入上游可搜索的物理库位管理、标签和删除确认流程。
+- 默认／上次导入库位与分类树分开保留：未选库位时按种类和封装自动分配；单项和批量导入明确选择库位时保留所选存放位置，并继续维护种类／封装分类。旧草稿的缓存库位不会自动成为显式选择。
+- 恢复仓库树筛选缓存刷新，避免新版刷新路径导致种类／封装筛选失效。保留耗材和零件流水，不将它们按已删除元件过滤。
+- 新流水布局保留耗材的小数数量和单位；修复重复导入提示的格式参数与多语言说明。未选库位的重复料号追加使用当前自动匹配位置／已有主库位，仍需用户确认。
+- 升级前快照保留数据库和 WAL，在独占事务内复制；不复制可重建的 SHM 索引，避免 Windows 锁定共享内存页导致快照失败。
 
-1. Android 库存状态投影器采用上游对库存分配按 `componentId` 预分组缓存的实现，避免筛选/详情反复对全部分配记录执行 `groupBy`。保留当前分支额外的仓库树类别映射、封装筛选及类型化库存状态。
-2. CI 增加本次新增的 `TypedInventoryFilterSemanticsTest`，确保耗材跨品牌材料合并、品牌与材料组合筛选、零件货架与收纳位交集筛选进入 Android 回归任务。
-3. 本次新增的服务端分类重命名回归用例继续由现有 pytest 全量任务执行。
+## 包名和安装迁移
 
-## 已检查但未直接覆盖的冲突
+- Android `applicationId` 恢复为上游的 `com.componentvault.android`；源码 namespace 相同。
+- 发布工作流的包名断言同步修改；T50 隔离测试包仍为 `com.componentvault.android.supvantest`。
+- 下载附件名称和更新地址保留本分支 `BH2VSQ/Component_Manager`，避免丢失本分支功能的更新渠道。附件文件名不等同于 Android 包名。
+- 覆盖已有上游应用还需相同签名和兼容的 versionCode。旧 `com.bh2vsq.componentmanager` 私有数据不会由 Android 自动迁移；先导出 PACK，保留原应用，导入并核对成功后再决定是否卸载。
+- 具体步骤见 [应用更新](app-updates.md) 与 [Android 发布](android-release-github-actions.md)。
 
-### Android 设置与库存页面
+## 验证
 
-上游新增外观偏好、设置路由脚手架、Vault 菜单页面等实现，并将默认导入库位偏好重新带回 `AppPreferences` 和设置界面。当前分支在多类型库存重构中已明确移除统一默认导入库位，并以“元件种类 / 封装叶节点”和独立耗材、零件仓库树作为数据来源。直接复制上游 `AppPreferences.kt`、`SettingsScreen.kt`、`ComponentVaultApp.kt` 或导入设置组件会重新引入已退役的库位语义，且可能覆盖当前账户入口、仓库树、PACK 备份和类型化库存路由，因此保留当前业务实现。
+- 服务端：`server/.venv/Scripts/python.exe -m pytest -q`，221 项通过。
+- Web：`npm test`，33 项通过；`npm run build`，TypeScript 和 Vite 生产构建通过。
+- 版本工具：17 项 unittest 通过；`sync_version.py --validate` 通过。
+- 更新器：16 项执行，15 项通过、1 项按环境跳过。
+- 容器监督器：2 项通过。
+- Android APK：Debug 构建通过；使用 SDK `aapt dump badging` 核实包名为 `com.componentvault.android`。最终全量回归执行 612 项，611 项通过、0 失败、1 项因未提供 `LCSC_ORDER_SAMPLE` 私有订单样本跳过；122 个测试类全部完成。定向 40 项回归也全部通过。
+- Android Release：`assembleRelease` 与 `lintVitalRelease` 通过，生成未签名 Release APK；未使用发布密钥。
+- Android 日志：最终全量 `.tmp/android-accepted-regression.log`；测试 XML 与 HTML 位于 `android-client/app/build/test-results/testDebugUnitTest/` 和 `android-client/app/build/reports/tests/testDebugUnitTest/`。
+- Android 截图：已检查设置、六入口导航和窄屏库存截图；完整截图在 `android-client/app/build/reports/ui-screenshots/`。
 
-上游 `InventoryStateProjector` 删除了当前分支的 `WarehouseTreeRepository.ComponentFilterSnapshot` 映射和封装筛选。本次只迁移无冲突的分配索引优化，没有采用会丢失仓库树类别/封装语义的整段投影器代码。
+## 验证边界
 
-### 服务端与 Web
-
-当前分支独有的 `inventory_types`、`typed_inventory_sync`、`pack_backup`、`bom_management` 及对应数据库结构承载类型化库存、分类关系、同步和 `.pack` 备份。上游 `main.py`、`database.py` 没有这些本地功能的等价实现，整文件覆盖会丢失 API 路由和数据库表；因此保留当前服务端骨架，并在当前分类更新接口中补齐重命名联动。
-
-Web 管理台的通用账户、设置及库存页面改动与当前分支多类型库存入口有较多重叠，但上游没有等价的完整分类树/耗材材料共享筛选实现。未以旧版单库存页面替换当前类型化库存页面。
-
-### Docker / Compose 部署
-
-当前包使用单一 `app` 容器同时提供 API 与 Web，并保留旧 `api`、`web` 命令兼容；上游 Compose、Dockerfile、entrypoint、healthcheck 和渠道切换脚本改成 API 与 Web 分离的服务布局。两套服务拓扑、镜像标签和升级器服务发现方式不兼容。未部分覆盖部署文件，避免出现 Compose 端口、容器标签、Updater 探测目标不一致。
-
-### 上游独有文件
-
-上游独有的外观主题、V2 图标资源和相关测试依赖一套配套设置页/导航实现；仅复制资源文件不会产生完整功能，复制页面则会覆盖当前路由与设置状态。此次不纳入，以免引入未完整迁移的 UI 依赖。
-
-## 结论
-
-本次以当前源码中的类型化库存功能为基础，对重叠代码做了可兼容的小范围上游迁移；对于上游整段实现会删除或改变当前仓库树、PACK、账户或部署语义的部分，明确保留当前分支。上游检查结果和未迁移原因均记录在本文件中，后续若要迁移外观主题或 Docker 服务拆分，应作为独立的大版本改造并配套迁移其所有依赖与部署文档。
+- Docker 引擎未运行（找不到 docker_engine 命名管道），容器镜像启动／兼容入口测试无法执行；没有更改本机 Docker 服务状态。
+- 相机、NFC 实体标签、蓝牙打印、签名覆盖安装和真实设备数据迁移仍需设备验收。自动化测试和构建不能证明所有硬件与生产部署场景均正常。
+- 未使用发布私钥、未发布 APK、未推送远程。

@@ -24,12 +24,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,8 +40,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -357,29 +358,17 @@ internal fun JlcQrScannerContent(
     val resolvedFailedDescription = failedDescription ?: strings.importer.scannerFailedDescription
     val resolvedReturnActionLabel = returnActionLabel ?: strings.common.actionBack
 
+    val cameraBackground = state == JlcQrScannerUiState.StartingCamera || state == JlcQrScannerUiState.Scanning
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(resolvedTitle) },
-                navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text(strings.common.actionBack)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Black,
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White,
-                ),
-            )
-        },
-        containerColor = Color.Black,
+        topBar = { VaultScreenHeader(title = resolvedTitle, onBack = onBack) },
+        containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(Color.Black),
+                .consumeWindowInsets(padding)
+                .background(if (cameraBackground) Color.Black else MaterialTheme.colorScheme.background),
         ) {
             if (showCameraPreview) {
                 cameraPreview()
@@ -446,22 +435,25 @@ internal fun ScannerMessagePane(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        SectionPane(
-            title = title,
-            supporting = message,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            androidx.compose.material3.Button(
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            SettingsFormNote(message)
+            Button(
                 onClick = primaryAction.second,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(15.dp),
             ) {
                 Text(primaryAction.first)
             }
             OutlinedButton(
                 onClick = secondaryAction.second,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(15.dp),
             ) {
                 Text(secondaryAction.first)
             }

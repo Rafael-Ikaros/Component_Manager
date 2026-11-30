@@ -1,22 +1,50 @@
 package com.componentvault.android.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import com.componentvault.android.data.AppearanceAccent
 
 val VaultPrimary = Color(0xFF0F766E)
-val VaultOnPrimary = Color(0xFFFFFFFF)
+val VaultOnPrimary = Color.White
 val VaultPrimaryContainer = Color(0xFFD5F3EE)
 val VaultOnPrimaryContainer = Color(0xFF003733)
-val VaultSecondary = Color(0xFF46635F)
-val VaultOnSecondary = Color(0xFFFFFFFF)
-val VaultSecondaryContainer = Color(0xFFCDE8E2)
-val VaultOnSecondaryContainer = Color(0xFF001F1C)
-val VaultTertiary = Color(0xFF375C8A)
-val VaultTertiaryContainer = Color(0xFFD4E3FF)
-val VaultBackground = Color(0xFFF3F7F6)
-val VaultSurface = Color(0xFFFFFFFF)
-val VaultSurfaceVariant = Color(0xFFE5EFEC)
-val VaultOutline = Color(0xFF6E7C79)
-val VaultError = Color(0xFFB3261E)
-val VaultErrorContainer = Color(0xFFF9DEDC)
-val VaultWarning = Color(0xFF9B5C00)
-val VaultWarningContainer = Color(0xFFFFE0B3)
+val VaultSecondary = Color(0xFF56634F)
+val VaultOnSecondary = Color.White
+val VaultSecondaryContainer = Color(0xFFE0E8D8)
+val VaultOnSecondaryContainer = Color(0xFF303C2A)
+val VaultTertiary = Color(0xFF77613B)
+val VaultTertiaryContainer = Color(0xFFEEE4D0)
+val VaultBackground = Color(0xFFF3F3ED)
+val VaultSurface = Color(0xFFFDFDF8)
+val VaultSurfaceVariant = Color(0xFFE7E9E0)
+val VaultOutline = Color(0xFF747D6D)
+val VaultError = Color(0xFFA8382E)
+val VaultErrorContainer = Color(0xFFFFDAD4)
+// Light-theme compatibility tokens. UI should use LocalVaultWarning for both themes.
+val VaultWarning = Color(0xFF885019)
+val VaultWarningContainer = Color(0xFFF5E5CF)
+
+internal data class VaultAccentColors(
+    val primary: Color,
+    val onPrimary: Color,
+    val container: Color,
+    val onContainer: Color,
+)
+
+internal fun vaultAccentColors(accent: AppearanceAccent, darkTheme: Boolean): VaultAccentColors =
+    when (accent) {
+        AppearanceAccent.Teal -> if (darkTheme) {
+            VaultAccentColors(Color(0xFF83D5C9), Color(0xFF073B35), Color(0xFF204A44), Color(0xFFCBF3EB))
+        } else {
+            VaultAccentColors(VaultPrimary, VaultOnPrimary, VaultPrimaryContainer, VaultOnPrimaryContainer)
+        }
+        AppearanceAccent.Blue -> if (darkTheme) {
+            VaultAccentColors(Color(0xFFB2C8D9), Color(0xFF223746), Color(0xFF344651), Color(0xFFDDE8EF))
+        } else {
+            VaultAccentColors(Color(0xFF4C687E), Color.White, Color(0xFFDDE8EF), Color(0xFF253E52))
+        }
+        AppearanceAccent.Sand -> if (darkTheme) {
+            VaultAccentColors(Color(0xFFD8C5A0), Color(0xFF3B311F), Color(0xFF494132), Color(0xFFEEE4D0))
+        } else {
+            VaultAccentColors(Color(0xFF77613B), Color.White, Color(0xFFEEE4D0), Color(0xFF4A391D))
+        }
+    }

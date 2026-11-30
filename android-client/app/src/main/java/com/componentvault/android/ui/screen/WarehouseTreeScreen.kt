@@ -59,6 +59,7 @@ internal fun WarehouseTreeScreen(
     onDismiss: () -> Unit,
     onPrintLabel: (String, String) -> Unit = { _, _ -> },
     onInventoryChanged: () -> Unit = {},
+    onManageStorageLocations: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val helper = remember { InventoryDatabaseHelper(context.applicationContext) }
@@ -139,6 +140,9 @@ internal fun WarehouseTreeScreen(
                     parentId = "lcsc-component-library"
                     editorVisible = true
                 }, enabled = !busy) { Text("添加分类") }
+                onManageStorageLocations?.let { action ->
+                    OutlinedButton(onClick = action, enabled = !busy) { Text("存放库位") }
+                }
             }
             operationMessage?.let {
                 Text(it, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,

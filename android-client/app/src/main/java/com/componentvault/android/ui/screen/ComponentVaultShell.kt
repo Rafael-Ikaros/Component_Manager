@@ -8,33 +8,61 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import com.componentvault.android.R
+import com.componentvault.android.ui.theme.VaultPageTitle
 import com.componentvault.android.model.InventorySortOption
 import com.componentvault.android.model.InventoryStockFilter
 import com.componentvault.android.model.InventoryUiState
@@ -91,6 +119,8 @@ internal fun ComponentVaultAppShell(
     onBackFromSettingsSection: () -> Unit,
     settingsContent: @Composable (PaddingValues) -> Unit,
     snackbarHostState: SnackbarHostState,
+    settingsTwoPane: Boolean = layoutMode.showsListDetail,
+    onDetailAction: ((String, InventoryDetailAction) -> Unit)? = null,
 ) {
     ComponentVaultAppShellContent(
         uiState = uiState,
@@ -142,6 +172,8 @@ internal fun ComponentVaultAppShell(
         onBackFromSettingsSection = onBackFromSettingsSection,
         settingsContent = settingsContent,
         snackbarHostState = snackbarHostState,
+        settingsTwoPane = settingsTwoPane,
+        onDetailAction = onDetailAction,
     )
 }
 
@@ -197,68 +229,48 @@ internal fun ComponentVaultAppShellContent(
     onBackFromSettingsSection: () -> Unit = {},
     settingsContent: @Composable (PaddingValues) -> Unit = {},
     snackbarHostState: SnackbarHostState? = null,
+    settingsTwoPane: Boolean = layoutMode.showsListDetail,
+    onDetailAction: ((String, InventoryDetailAction) -> Unit)? = null,
 ) {
     val strings = vaultStrings()
-    val title = if (
-        destination == InventoryDestination.Settings &&
-        selectedSettingsSection != null &&
-        !layoutMode.showsListDetail
-    ) {
-        selectedSettingsSection.title(strings)
-    } else {
-        strings.shell.destinationLabel(destination)
+    val settingsDetail = selectedSettingsSection.takeIf {
+        destination == InventoryDestination.Settings && !settingsTwoPane
+    }
+    val title = settingsDetail?.title(strings) ?: strings.shell.destinationLabel(destination)
+    val colors = MaterialTheme.colorScheme
+    val caption = when {
+        settingsDetail != null -> settingsDetail.caption()
+        destination == InventoryDestination.Inventory && uiState.inventory.isLoaded -> {
+            val count = uiState.inventory.totalComponentCount
+            pluralStringResource(R.plurals.shell_local_inventory_count, count, count)
+        }
+        destination == InventoryDestination.Settings ->
+            stringResource(R.string.shell_settings_local_first)
+        destination == InventoryDestination.Overview ->
+            stringResource(if (uiState.syncConfiguration.serverBaseUrl.isBlank() ||
+                uiState.syncConfiguration.apiToken.isBlank()) R.string.v2_overview_offline
+                else R.string.appearance_sync_configured)
+        destination == InventoryDestination.Movements -> stringResource(R.string.v2_records_caption)
+        else -> null
     }
     val effectiveSnackbarHostState = snackbarHostState ?: remember { SnackbarHostState() }
     val destinationStateHolder = rememberSaveableStateHolder()
-    val quotePageVisible = remember { mutableStateOf(false) }
+    val quotePageVisible = rememberSaveable(destination) { mutableStateOf(false) }
     BackHandler(enabled = quotePageVisible.value) { quotePageVisible.value = false }
+    val inventorySelectionMode = rememberSaveable { mutableStateOf(false) }
 
     val topBar: @Composable () -> Unit = {
-        TopAppBar(
-            title = { Text(if (quotePageVisible.value) "3D 打印报价计算器" else title,
-                style = if (quotePageVisible.value) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge) },
-            navigationIcon = {
-                if (quotePageVisible.value) {
-                    androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = false }) { Text(strings.common.actionBack) }
-                } else if (destination == InventoryDestination.Settings && selectedSettingsSection != null && !layoutMode.showsListDetail) {
-                    androidx.compose.material3.TextButton(onClick = onBackFromSettingsSection) {
-                        Text(strings.common.actionBack)
-                    }
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-            ),
+        VaultScreenHeader(
+            title = if (quotePageVisible.value) "3D 打印报价计算器" else title,
+            caption = caption.takeUnless { quotePageVisible.value },
+            onBack = if (quotePageVisible.value) ({ quotePageVisible.value = false }) else onBackFromSettingsSection.takeIf { settingsDetail != null },
             actions = {
                 if (destination == InventoryDestination.FilamentInventory && !quotePageVisible.value) {
-                    androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = true }) {
-                        Text("报价计算器", style = MaterialTheme.typography.labelLarge)
-                    }
+                    androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = true }) { Text("报价计算器") }
                 }
-                if (uiState.isBusy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .size(20.dp),
-                        strokeWidth = 2.dp,
-                    )
-                }
+                if (uiState.isBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             },
         )
-    }
-
-    val floatingActionButton: @Composable () -> Unit = {
-        when (destination) {
-            InventoryDestination.Inventory -> {
-                ExtendedFloatingActionButton(
-                    onClick = onAddComponent,
-                    text = { Text(strings.common.actionImport) },
-                    icon = { Icon(destination.icon, contentDescription = null) },
-                )
-            }
-
-            else -> Unit
-        }
     }
 
     val adaptiveNavigationType = NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo())
@@ -267,11 +279,18 @@ internal fun ComponentVaultAppShellContent(
     val density = LocalDensity.current
     val imeOccludesBottom = WindowInsets.isImeVisible &&
         WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
-    val navigationType = if (adaptiveNavigationType == NavigationSuiteType.NavigationBar && imeOccludesBottom) {
-        NavigationSuiteType.None
-    } else {
-        adaptiveNavigationType
-    }
+    val usesBottomNavigation = adaptiveNavigationType == NavigationSuiteType.NavigationBar
+    val showPhoneNavigation = usesBottomNavigation && !imeOccludesBottom && settingsDetail == null
+    val navigationType = if (usesBottomNavigation) NavigationSuiteType.None else adaptiveNavigationType
+    val dockInventoryAction = usesBottomNavigation && layoutMode.widthClass == InventoryWidthClass.Compact
+    val showInventoryAction = destination == InventoryDestination.Inventory && !inventorySelectionMode.value
+    val navigationItemColors = NavigationSuiteDefaults.itemColors(
+        navigationRailItemColors = NavigationRailItemDefaults.colors(
+            indicatorColor = colors.primaryContainer,
+            selectedIconColor = colors.onPrimaryContainer,
+            selectedTextColor = colors.primary,
+        ),
+    )
     NavigationSuiteScaffold(
         layoutType = navigationType,
         navigationSuiteItems = {
@@ -282,6 +301,7 @@ internal fun ComponentVaultAppShellContent(
                     onClick = { quotePageVisible.value = false; onDestinationChange(item) },
                     icon = { Icon(item.icon, contentDescription = label) },
                     label = { Text(label) },
+                    colors = navigationItemColors,
                 )
             }
         },
@@ -290,7 +310,36 @@ internal fun ComponentVaultAppShellContent(
     ) {
         Scaffold(
             topBar = topBar,
-            floatingActionButton = floatingActionButton,
+            bottomBar = {
+                if (showPhoneNavigation) {
+                    Column(Modifier.fillMaxWidth().background(colors.background)
+                        .windowInsetsPadding(WindowInsets.navigationBars)) {
+                        if (dockInventoryAction && showInventoryAction) {
+                            Button(
+                                onClick = onAddComponent,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 8.dp)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(15.dp),
+                            ) {
+                                Icon(painterResource(R.drawable.v2_plus), contentDescription = null, modifier = Modifier.size(17.dp))
+                                Text(stringResource(R.string.shell_add_import), Modifier.padding(start = 6.dp))
+                            }
+                        }
+                        VaultBottomNavigation(destination, onDestinationChange)
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (!dockInventoryAction && showInventoryAction) {
+                    ExtendedFloatingActionButton(
+                        onClick = onAddComponent,
+                        text = { Text(stringResource(R.string.shell_add_import)) },
+                        icon = { Icon(painterResource(R.drawable.v2_plus), contentDescription = null) },
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    )
+                }
+            },
             snackbarHost = { SnackbarHost(effectiveSnackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
         ) { padding ->
@@ -302,6 +351,7 @@ internal fun ComponentVaultAppShellContent(
                         contentPadding = padding,
                         uiState = uiState,
                         destination = destination,
+                        inventorySelectionMode = inventorySelectionMode,
                         layoutMode = layoutMode,
                         onQueryChange = onQueryChange,
                         onStockFilterChange = onStockFilterChange,
@@ -322,6 +372,7 @@ internal fun ComponentVaultAppShellContent(
                         onRequestDeleteComponent = onRequestDeleteComponent,
                         onBatchTransfer = onBatchTransfer,
                         onQuickMovement = onQuickMovement,
+                        onDetailAction = onDetailAction,
                         onScanMovementLabel = onScanMovementLabel,
                         onRetryMovementScan = onRetryMovementScan,
                         onDismissMovementScanResult = onDismissMovementScanResult,
@@ -338,6 +389,7 @@ internal fun ComponentVaultAppShellContent(
                         onOpenLowStockInventory = onOpenLowStockInventory,
                         onSelectOverviewComponent = onSelectOverviewComponent,
                         onOpenMovements = onOpenMovements,
+                        onOpenInventory = { onDestinationChange(InventoryDestination.Inventory) },
                         onSelectMovement = onSelectMovement,
                         onOpenMovementDetail = onOpenMovementDetail,
                         onOpenSettings = onOpenSettingsHome,
@@ -350,11 +402,95 @@ internal fun ComponentVaultAppShellContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun VaultScreenHeader(
+    title: String,
+    caption: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable () -> Unit = {},
+) {
+    val colors = MaterialTheme.colorScheme
+    val narrow = LocalConfiguration.current.screenWidthDp <= 340
+    val edge = if (narrow) 15.dp else 21.dp
+    Row(
+        Modifier.fillMaxWidth().background(colors.background)
+            .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+            .padding(start = if (onBack == null) edge else edge - 11.dp, end = edge,
+                top = if (narrow) 15.dp else 16.dp, bottom = if (narrow) 17.dp else 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Icon(painterResource(R.drawable.v2_arrow_left), contentDescription = stringResource(R.string.action_back),
+                    modifier = Modifier.size(16.dp), tint = colors.primary)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, style = if (narrow) VaultPageTitle.copy(fontSize = 24.sp, lineHeight = 30.sp)
+                else VaultPageTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (caption != null) {
+                Text(caption, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        actions()
+    }
+}
+
+@Composable
+private fun VaultBottomNavigation(
+    destination: InventoryDestination,
+    onDestinationChange: (InventoryDestination) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val strings = vaultStrings()
+    HorizontalDivider(color = colors.outlineVariant)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 4.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        InventoryDestination.entries.forEach { item ->
+            val selected = destination == item
+            val label = strings.shell.destinationLabel(item)
+            val tint = if (selected) colors.primary else colors.onSurfaceVariant
+            Column(
+                Modifier.weight(1f).heightIn(min = 55.dp)
+                    .selectable(selected, role = Role.Tab, onClick = { onDestinationChange(item) })
+                    .semantics { contentDescription = label },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Box(
+                    Modifier.widthIn(max = 62.dp).fillMaxWidth().heightIn(min = 31.dp)
+                        .background(if (selected) colors.primaryContainer else colors.background,
+                            RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val icon = when (item) {
+                        InventoryDestination.Overview -> R.drawable.v2_home
+                        InventoryDestination.Inventory -> R.drawable.v2_boxes
+                        InventoryDestination.Movements -> R.drawable.v2_arrow_left_right
+                        InventoryDestination.Settings -> R.drawable.v2_sliders_horizontal
+                        InventoryDestination.FilamentInventory -> R.drawable.v2_database
+                        InventoryDestination.PartsInventory -> R.drawable.v2_warehouse
+                    }
+                    Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
+                }
+                Text(label, color = tint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 @Composable
 private fun ShellContent(
     contentPadding: PaddingValues,
     uiState: InventoryUiState,
     destination: InventoryDestination,
+    inventorySelectionMode: MutableState<Boolean>,
     layoutMode: InventoryLayoutMode,
     onQueryChange: (String) -> Unit,
     onStockFilterChange: (InventoryStockFilter) -> Unit,
@@ -396,6 +532,8 @@ private fun ShellContent(
     onOpenSettings: () -> Unit,
     onOpenSyncSettings: () -> Unit,
     settingsContent: @Composable (PaddingValues) -> Unit,
+    onDetailAction: ((String, InventoryDetailAction) -> Unit)?,
+    onOpenInventory: () -> Unit,
 ) {
     when (destination) {
         InventoryDestination.FilamentInventory -> TypedInventoryScreen(
@@ -435,7 +573,10 @@ private fun ShellContent(
             onRequestDeleteComponent = onRequestDeleteComponent,
             onBatchTransfer = onBatchTransfer,
             onQuickMovement = onQuickMovement,
+            onDetailAction = onDetailAction,
             onRecordMovement = { componentId -> onRecordMovement(componentId) },
+            lowStockCount = uiState.overview.lowStockCount,
+            selectionModeState = inventorySelectionMode,
         )
 
         InventoryDestination.Movements -> MovementsContent(
@@ -459,6 +600,8 @@ private fun ShellContent(
             onSearchInventoryBySku = onSearchInventoryBySku,
             onImportComponent = onImportComponent,
             onRecordMovement = { onRecordMovement(uiState.inventory.list.selectedComponentId) },
+            onOpenInventory = onOpenInventory,
+            storageLocations = uiState.inventory.storageLocations,
         )
 
         InventoryDestination.Overview -> OverviewContent(
@@ -473,6 +616,7 @@ private fun ShellContent(
             onSelectMovement = { movementId -> onOpenMovements(movementId) },
             onOpenSettings = onOpenSettings,
             onOpenSyncSettings = onOpenSyncSettings,
+            onOpenInventory = onOpenInventory,
         )
 
         InventoryDestination.Settings -> settingsContent(contentPadding)

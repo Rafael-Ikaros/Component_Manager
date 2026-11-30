@@ -59,6 +59,38 @@ class BatchJlcDatabaseTest {
         }
     }
 
+    @Test
+    fun explicitImportLocationKeepsAutomaticPackageClassificationAndRememberedDefault() = runBlocking {
+        val locationId = "import-shelf"
+        assertTrue(repository.saveStorageLocation(locationId, "Import shelf",
+            com.componentvault.android.model.StorageLocationSaveIntent.Create).isSuccess)
+        val result = repository.saveImportedComponent(ComponentDraft(
+            sku = "IMPORT-SHELF", name = "Imported part", category = "集成电路",
+            packageName = "SOT-23", location = locationId, description = "", quantity = 3, minStock = 0,
+        ), null, repository.loadAppPreferences())
+        assertTrue(result.isSuccess, result.message)
+        val saved = repository.loadComponents().single { it.sku == "IMPORT-SHELF" }
+        assertEquals(locationId, saved.location)
+        assertEquals(packageLocationId, scalarText("SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}' AND deleted=0"))
+        assertEquals(3, number("SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='$locationId'"))
+        assertEquals(locationId, repository.loadAppPreferences().lastImportLocation)
+        assertEquals(locationId, repository.loadAppPreferences().suggestedImportLocation)
+    }
+
+    @Test fun explicitBatchLocationKeepsPackageClassificationAndRemembersSelection() = runBlocking {
+        val location = "batch-import-shelf"
+        assertTrue(repository.saveStorageLocation(location, "Batch shelf",
+            com.componentvault.android.model.StorageLocationSaveIntent.Create).isSuccess)
+        val result = repository.commitBatchJlc("explicit-location-session",
+            listOf(row("explicit-batch-row", "C99887", "3", "stale-draft-location")), location)
+        assertTrue(result.isSuccess, result.message)
+        val saved = repository.loadComponents().single { it.sku == "C99887" }
+        assertEquals(location, saved.location)
+        assertEquals(packageLocationId, scalarText("SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}'"))
+        assertEquals(3, number("SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='$location'"))
+        assertEquals(location, repository.loadAppPreferences().lastImportLocation)
+    }
+
     @Test fun initialPurchaseKeepsActualAmountAndZeroStockClearsAverage() = runBlocking {
         assertTrue(repository.saveComponent(ComponentDraft(sku="NEW", name="Paid", category="集成电路", packageName="SOT-23", location=packageLocationId, description="", quantity=3,minStock=0,purchaseAmount="1")).isSuccess)
         val paid=repository.loadComponents().first { it.sku=="NEW" }

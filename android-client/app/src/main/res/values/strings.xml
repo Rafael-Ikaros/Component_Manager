@@ -2,8 +2,8 @@
     <string name="app_name">元件仓库</string>
     <string name="label_supvan_test_hint">Experimental T50 Pro printing. Load matching die-cut labels and verify each printed label before continuing.</string>
     <string name="label_supvan_print_area">Keep the label contents within the centered 48 mm print area and clear of the top and bottom edges.</string>
-    <string name="importer_create_location">Manage packages in warehouse settings</string>
-    <string name="importer_select_location">Select an existing location</string>
+    <string name="importer_create_location">Create storage location</string>
+    <string name="importer_select_location">Select a storage location</string>
     <string name="importer_location_name">Location name</string>
     <string name="importer_location_duplicate">A location with this name already exists. Select it from the list.</string>
     <string name="top_bar_title">元件仓库</string>
@@ -14,6 +14,12 @@
     <string name="destination_movements">Records</string>
     <string name="destination_overview">Home</string>
     <string name="destination_settings">Settings</string>
+    <string name="shell_settings_local_first">Local first, connect when needed</string>
+    <string name="shell_add_import">Add / Import</string>
+    <plurals name="shell_local_inventory_count">
+        <item quantity="one">Local warehouse · %d component</item>
+        <item quantity="other">Local warehouse · %d components</item>
+    </plurals>
 
     <string name="action_add">Add</string>
     <string name="action_back">Back</string>
@@ -56,13 +62,15 @@
     <string name="empty_no_movements">No stock movements recorded yet.</string>
 
     <string name="search_components_label">Search components</string>
-    <string name="search_components_placeholder">SKU, name, category, package, location</string>
+    <string name="search_components_placeholder">Search model, SKU, specifications</string>
     <string name="filter_all">All</string>
     <string name="filter_low_stock">Low stock</string>
     <string name="filter_category_label">Category</string>
+    <string name="filter_category_compact_all">Category</string>
     <string name="filter_category_all">All categories</string>
     <string name="filter_location_label">Package</string>
     <string name="filter_location_all">All packages</string>
+    <string name="filter_location_compact_all">Package</string>
     <string name="filter_sort_label">Sort</string>
     <string name="sort_updated_newest">Recently updated</string>
     <string name="sort_name">Name A-Z</string>
@@ -214,7 +222,7 @@
     <string name="sync_identity_missing_fields">The API account identity response is missing server_id or account_id. Check the API address and update the API container; local inventory and sync progress were kept.</string>
     <string name="sync_identity_invalid_response">The account identity endpoint did not return JSON. Check the API address and reverse proxy; local inventory and sync progress were kept.</string>
     <string name="sync_identity_save_failed">Could not save the server and account binding locally. Check device storage and retry; local inventory and sync progress were kept.</string>
-    <string name="batch_transfer_select">Batch transfer</string>
+    <string name="batch_transfer_select">Transfer</string>
     <string name="batch_transfer_title">Transfer inventory in batch</string>
     <string name="batch_transfer_count">%1$d components selected</string>
     <string name="batch_transfer_source">Source location</string>
@@ -267,7 +275,7 @@
     <string name="settings_connection_title">Server connection</string>
     <string name="settings_connection_subtitle">Configure the sync endpoint used by this device.</string>
     <string name="settings_auth_title">Authentication</string>
-    <string name="settings_auth_subtitle">Store the shared API token locally for sync and health checks.</string>
+    <string name="settings_auth_subtitle">Store the current account access key on this device only for connection checks and sync.</string>
     <string name="settings_sync_behavior_title">Sync behavior</string>
     <string name="settings_sync_behavior_subtitle">Control launch sync and post-write sync independently.</string>
     <string name="settings_import_preferences_title">Import and labels</string>
@@ -354,7 +362,6 @@
     <string name="update_retry_action">Retry download</string>
     <string name="update_cancel_action">Cancel download</string>
     <string name="update_clear_action">Delete package</string>
-    <string name="update_error_title">Update could not continue</string>
     <string name="update_download_unavailable">Cannot access the system download service. Check that Download Manager is enabled and storage is available, then try again.</string>
     <string name="update_install_failed">Cannot open the installer. If the package was removed, delete this download and download it again. You can also use the release page.</string>
     <string name="update_install_permission_needed">Installation permission was not granted. Tap Install update again and allow this app to install updates.</string>
@@ -710,4 +717,6 @@
     <string name="label_media_gap">Gap labels</string>
     <string name="label_media_continuous">Continuous paper</string>
     <string name="label_hm_printable_width">Printable width: 25–72 mm (paper roll: 25–80 mm). Height: 10–300 mm, an initial app limit. Black mark media is not supported yet.</string>
+    <string name="settings_remember_last_import_location">Remember last import location</string>
+    <string name="settings_remember_last_import_location_description">Reuse the most recent import location as the next default.</string>
 </resources>

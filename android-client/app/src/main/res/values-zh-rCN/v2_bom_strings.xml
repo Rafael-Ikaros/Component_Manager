@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="v2_bom_results_caption">核对物料匹配、缺料与估算成本</string>
+    <string name="v2_bom_import_hint">核对表头后匹配库存</string>
+    <string name="v2_bom_saved_hint">打开已保存的用料清单</string>
+    <string name="v2_bom_manual_hint">从现有库存添加用料</string>
+    <string name="v2_bom_cost_unmatched_line">%1$s：未匹配</string>
+    <string name="v2_bom_cost_unknown_line">%1$s：库存成本未知</string>
+    <string name="v2_bom_cost_estimate_hint">材料成本按全部需求估算，缺料仍按需求计算。跳过的物料、运费、PCB 及加工不计价。</string>
+    <string name="v2_bom_release_title">确认批量出库</string>
+    <string name="v2_bom_release_confirm_hint">核对数量和库位后，再确认扣减库存。</string>
+    <string name="v2_bom_release_missing_sku">未匹配</string>
+    <string name="v2_bom_confirm">确认</string>
+    <string name="v2_bom_ready_shortage">可出库 %1$d · 缺料 %2$d</string>
+    <string name="v2_bom_unmatched_skipped">未匹配 %1$d · 已跳过 %2$d</string>
+    <string name="v2_bom_back_to_results">返回匹配结果</string>
+    <string name="v2_bom_add_material">从库存添加用料</string>
+    <string name="v2_bom_hide_material_search">收起库存搜索</string>
+    <string name="v2_bom_cost_compact">单套 %1$s · 整批 %2$s（CNY）· 缺成本 %3$d 项</string>
+    <string name="v2_bom_cost_compact_known">已知成本（CNY）单套 %1$s · 整批 %2$s · 缺成本 %3$d 项</string>
+    <string name="v2_bom_show_cost_details">成本详情</string>
+    <string name="v2_bom_hide_cost_details">收起成本详情</string>
+    <string name="v2_bom_resolve_first">先处理 %1$d 项物料</string>
+    <string name="v2_bom_release_completed">本批已出库</string>
+</resources>

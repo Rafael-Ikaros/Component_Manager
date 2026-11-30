@@ -1,0 +1,28 @@
+<resources>
+    <string name="migration_preview_counts">Migration preview: %1$d ready to import, %2$d conflicts.</string>
+    <string name="migration_parse_failed">Could not parse the Component Hub file.</string>
+    <string name="bom_project_and_sets_required">Enter a project name and a positive whole number of production sets.</string>
+    <string name="bom_parse_failed">Could not parse the BOM.</string>
+    <string name="bom_read_headers_failed">Could not read the BOM headers.</string>
+    <string name="bom_export_no_shortages">CSV exported. The current preview has no shortages.</string>
+    <string name="bom_export_summary">CSV exported with %1$d shortage or unmatched entries.</string>
+    <string name="bom_export_failed">Could not export the CSV.</string>
+    <string name="bom_missing_file_name">Could not determine the file name.</string>
+    <string name="bom_unsupported_file_type">Only CSV and XLSX BOM files are supported.</string>
+    <string name="bom_file_size_limit">The file exceeds the 10 MiB limit.</string>
+    <string name="bom_read_file_failed">Could not read the file.</string>
+    <string name="bom_read_sheet_failed">Could not read the worksheet.</string>
+    <string name="bom_unrecognized_material">Unrecognized material</string>
+    <string name="bom_export_csv_no_shortages">Export CSV (no shortages)</string>
+    <string name="bom_export_shortages">Export shortages CSV</string>
+    <string name="bom_new_batch_created">New production batch created. Generate a new preview.</string>
+    <string name="bom_new_batch">New production batch</string>
+    <string name="migration_stock_summary">Stock %1$d · %2$s</string>
+    <string name="migration_conflicts_skipped">Skipped %1$d conflicts.</string>
+    <string name="migration_skip_conflicts_failed">Could not apply the skip policy.</string>
+    <string name="migration_skip_duplicates">Skip duplicates</string>
+    <string name="migration_confirm">Confirm migration</string>
+    <string name="migration_confirm_title">Confirm Component Hub migration</string>
+    <string name="migration_confirm_counts">Import %1$d entries and skip %2$d entries?</string>
+    <string name="bom_export_filename">%1$s-shortages.csv</string>
+</resources>

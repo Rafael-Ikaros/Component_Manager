@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="batch_layout_summary_count">%1$d 个包装 · %2$d 个料号</string>
+    <string name="batch_selected_quantity">已选数量：%1$d</string>
+    <string name="batch_row_location">本条库位</string>
     <string name="batch_layout_summary_expand">展开入库汇总</string>
     <string name="batch_layout_summary_collapse">收起入库汇总</string>
 </resources>

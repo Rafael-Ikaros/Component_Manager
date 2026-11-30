@@ -9,6 +9,7 @@
     <string name="bom_clear_match_confirm">Clear match</string>
     <string name="bom_clear_match_cancel">Keep match</string>
     <string name="bom_exit_title">Leave import?</string>
+    <string name="bom_exit_project_title">Leave project materials?</string>
     <string name="bom_exit_message">Keep this progress and continue from the same entry later, or discard it.</string>
     <string name="bom_exit_keep">Yes, keep progress</string>
     <string name="bom_exit_discard">Discard progress</string>

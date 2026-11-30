@@ -1,0 +1,28 @@
+<resources>
+    <string name="migration_preview_counts">迁移预览：可导入 %1$d 项，冲突 %2$d 项。</string>
+    <string name="migration_parse_failed">Component Hub 解析失败。</string>
+    <string name="bom_project_and_sets_required">请输入项目名和正整数生产套数。</string>
+    <string name="bom_parse_failed">BOM 解析失败。</string>
+    <string name="bom_read_headers_failed">无法读取 BOM 表头。</string>
+    <string name="bom_export_no_shortages">已导出 CSV；当前预览无缺料。</string>
+    <string name="bom_export_summary">已导出 CSV，含 %1$d 项缺料或未匹配记录。</string>
+    <string name="bom_export_failed">CSV 导出失败。</string>
+    <string name="bom_missing_file_name">无法识别文件名。</string>
+    <string name="bom_unsupported_file_type">仅支持 CSV 或 XLSX BOM。</string>
+    <string name="bom_file_size_limit">文件超过 10 MiB 限制。</string>
+    <string name="bom_read_file_failed">无法读取文件。</string>
+    <string name="bom_read_sheet_failed">无法读取工作表。</string>
+    <string name="bom_unrecognized_material">未识别物料</string>
+    <string name="bom_export_csv_no_shortages">导出 CSV（无缺料）</string>
+    <string name="bom_export_shortages">导出缺料 CSV</string>
+    <string name="bom_new_batch_created">已创建新生产批次，请重新生成预览。</string>
+    <string name="bom_new_batch">新建生产批次</string>
+    <string name="migration_stock_summary">库存 %1$d · %2$s</string>
+    <string name="migration_conflicts_skipped">已明确跳过 %1$d 个冲突。</string>
+    <string name="migration_skip_conflicts_failed">无法应用跳过策略。</string>
+    <string name="migration_skip_duplicates">明确跳过重复项</string>
+    <string name="migration_confirm">确认迁移</string>
+    <string name="migration_confirm_title">确认 Component Hub 迁移</string>
+    <string name="migration_confirm_counts">将导入 %1$d 项，跳过 %2$d 项。</string>
+    <string name="bom_export_filename">%1$s-缺料.csv</string>
+</resources>

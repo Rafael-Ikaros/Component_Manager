@@ -22,18 +22,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -161,20 +159,18 @@ internal fun ImportTextScannerSurface(
 
     BackHandler(onBack = onDismiss)
 
+    val cameraBackground = scannerState == ImportTextScannerUiState.StartingCamera ||
+        scannerState == ImportTextScannerUiState.Aligning || scannerState == ImportTextScannerUiState.Recognizing
     Scaffold(
-        topBar = {
-            ImportScannerTopBar(
-                title = strings.importer.actionScanSupplierText,
-                onBack = onDismiss,
-            )
-        },
-        containerColor = Color.Black,
+        topBar = { VaultScreenHeader(title = strings.importer.actionScanSupplierText, onBack = onDismiss) },
+        containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(Color.Black),
+                .consumeWindowInsets(padding)
+                .background(if (cameraBackground) Color.Black else MaterialTheme.colorScheme.background),
         ) {
             if (
                 cameraPermissionGranted.value &&
@@ -261,28 +257,6 @@ internal fun ImportTextScannerSurface(
             }
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ImportScannerTopBar(
-    title: String,
-    onBack: () -> Unit,
-) {
-    val strings = vaultStrings()
-    TopAppBar(
-        title = { Text(title) },
-        navigationIcon = {
-            TextButton(onClick = onBack) {
-                Text(strings.common.actionBack)
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = Color.Black,
-            titleContentColor = Color.White,
-            navigationIconContentColor = Color.White,
-        ),
-    )
 }
 
 @Composable

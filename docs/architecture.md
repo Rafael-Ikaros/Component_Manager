@@ -103,7 +103,10 @@ BOM 成本来自本次只读预览的库存均价，不从参考报价或预设�
 - Android 拉取按元件 ID 写入。相同 SKU 仍被另一条本地记录占用时回滚拉取，保留本地数据、待同步记录和游标。编辑器保存时核对打开表单时的版本，避免覆盖表单打开后发生的库存变动。
 - Android 收到库存版本冲突后，在设置的同步页提供复核入口。预览读取服务端库存和库位，确认时再次核对服务端版本、本地待同步流水和库位。复核按元件处理，沿用库存事务和成本规则。原本地快照归档后，已核对的流水基于服务端库存重新计算，按原流水 ID 单独上传。正常同步继续使用原游标和服务端版本校验。
 - 流水的来源/目标库位区分 JSON 空值与文本。同步事务仅修正不存在对应真实库位的历史 `null` 字符串引用，保留流水、库存和原时间；不新增 schema 迁移。
-- Android 设置和库存内容消费外层安全区域后处理 IME inset；主导航切换清除输入焦点。库存的全部、低库存、分类、库位、排序共用单行横向滚动栏，直接下拉立即生效；不再提供重复的综合筛选按钮与面板。底部 NavigationBar 在 IME 实际遮住底部时使用 NavigationSuiteType.None 释放占高，库存外部底边距同时归零，页面继续负责 imePadding；不改变 MainActivity 的全局窗口策略，侧边 rail 不受影响。
+- Android 设置和库存内容消费外层安全区域后处理 IME inset；主导航切换清除输入焦点。库存的全部、低库存、分类、库位、排序共用单行横向滚动栏，直接下拉立即生效；不再提供重复的综合筛选按钮与面板。手机由主 Scaffold 管理紧凑底部导航和库存添加按钮，IME 实际遮住底部时隐藏两者，库存外部底边距同时归零，页面继续负责 imePadding；不改变 MainActivity 的全局窗口策略，侧边 rail 不受影响。
+- Android 的「添加 / 导入」以半屏选择器覆盖库存列表，关闭后保留原列表状态。扫码或查询、批量入库和手工录入各有独立入口，项目用料和备份恢复也可从此进入。详情在首段显示总量、最低库存和各库位实存。出入库复核显示库位数量和总量变化，调拨同时列出来源和目标库位；入库复核区分零金额和未知成本。确认后由库存事务重新校验并写入。
+- Android 的 BOM 批量出库和 Excel 恢复使用独立复核页。BOM 结果先显示待处理物料与成本摘要，返回设置保留文件和匹配草稿，出库回执显示在结果页顶部。概览和记录列表共用流水详情，调拨数量取实际移动量，净变化单独说明。标签工具提供模板、库位码、打印机和打印队列入口。发现未完成的队列时，模板入口提示先核对现有任务。
+- Android 界面使用本地 VectorDrawable 呈现原型使用的 Lucide 线性图标。许可保存在 `android-client/app/src/main/res/raw/lucide_icon_license.txt`。
 - 主 Tab 与设置分组内容使用 180ms 原生 Animatable 淡入，只组合当前页面；独立 SecondaryPageScaffold 额外上移 8dp，不在普通重组或 IME 变化时重播。原生时长缩放响应系统设置，不改系统配置。SaveableStateHolder 保留草稿和滚动状态。
 - Android 添加菜单共用“添加元件”入口，扫码/商城查询表单提供手动填写操作，复用完整元件编辑器；不再暴露独立手动录入与 Component Hub 迁移菜单。旧迁移解析、已有文件和 Windows 路径未改动。
 - 库存筛选、结果操作、多选区与元件行共用一个LazyColumn；键盘展开或短窗口时可把头部滚出以完整查看元件，不固定占满列表高度。搜索值仍来自原ViewModel，滚回顶部可继续调整筛选，不增加库存提交入口。
@@ -285,7 +288,10 @@ and final submission. Long bodies use an explicit copy/paste path rather than
 silent truncation. No GitHub token, OAuth secret or feedback server is required.
 See [feedback and scan diagnostics](feedback-and-scan-diagnostics.md).
 
-- Built with Jetpack Compose and Material 3.
+- Built with Jetpack Compose and Material 3. Appearance follows the system by
+  default; light/dark overrides and Teal/Mist blue/Sand accents persist in
+  appearance-only SharedPreferences. Changes update the theme and system bars
+  without submitting sync or import drafts. Printed labels retain their own palette.
 - Current implementation is a stable-mode local-first client backed by
   on-device SQLite and shared preferences.
 - User-facing copy is routed through Android string resources, with a
@@ -295,9 +301,14 @@ See [feedback and scan diagnostics](feedback-and-scan-diagnostics.md).
   sample bundles plus content-level preview composables so Preview rendering
   does not depend on Android Studio resolving the runtime `R.string` graph.
 - Navigation centers on four adaptive top-level destinations: `Home`,
-  `Inventory`, `Records`, and `Settings`. Home presents the summary; settings
-  has one main entry with section drill-down and direct sync-section routing.
-  Inventory's Import and scan bottom sheet has Add component, Batch inbound
+  `Inventory`, `Records`, and `Settings`. Home presents the summary. Settings
+  groups its Appearance, import, language, sync, warehouse/data, feedback and
+  updates entries around a read-only summary of the loaded local inventory.
+  The printing shortcut opens the existing label tools. Compact settings sections
+  hide the bottom tabs and return to the saved settings list; wider layouts keep
+  the adaptive panes and rail. The sync section remains directly addressable.
+  The compact inventory's docked Add / Import action opens the existing sheet
+  with Add component, Batch inbound
   and Project materials. Batch inbound uses one local draft for package scans,
   C-code text or XLSX lists, and LCSC order XLS files. Add component includes lookup, scanning and manual entry;
   Project materials unifies BOM and manual picking. Data migration is not a
@@ -323,8 +334,17 @@ See [feedback and scan diagnostics](feedback-and-scan-diagnostics.md).
   window size classes for width handling, and
   `NavigableListDetailPaneScaffold` for Inventory list-detail behavior. The
   Inventory header treats search as the primary action through
-  an inline `OutlinedTextField`, with results visible while typing, fixed horizontal filters and denser inventory rows instead
-  of the older stacked filter-card layout. It also includes quantity-first
+  a filled text field, with results visible while typing and all five filters
+  on a single horizontally scrollable row. Compact rows emphasize quantity,
+  with a separate overflow target alongside swipe actions. Issued quantity and
+  last update remain visible in detail. The detail uses a flat hierarchy and
+  a two-column field grid where width and font scaling permit. Its actions call
+  the existing movement editor; current inventory cost and catalog reference
+  price are displayed separately. `SavedStateHandle` stores only filter values and
+  selection ID, and the first loaded projection validates restored selection.
+  Loading uses a separate list state so it cannot reset the saved scroll position.
+  Compact detail and delete confirmation each use their own target ID.
+  Inventory also includes quantity-first
   import flows for JLC copied mobile product text, package QR payloads,
   supplier packaging and reel label OCR, and generated warehouse labels.
   The same import screen accepts a camera photo or an image from the device.

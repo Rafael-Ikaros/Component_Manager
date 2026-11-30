@@ -2,8 +2,15 @@ package com.componentvault.android.ui.screen
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,37 +19,36 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.componentvault.android.R
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,6 +75,7 @@ internal fun ComponentEditorSurface(
     onSaveAndGenerateLabel: ((ComponentDraft, (OperationResult) -> Unit) -> Unit)? = null,
     editingId: String? = existing?.id,
     expectedUpdatedAt: String? = existing?.updatedAt,
+    photoFirst: Boolean = false,
 ) {
     val strings = vaultStrings()
     val isEditing = editingId != null
@@ -130,6 +137,7 @@ internal fun ComponentEditorSurface(
         } else {
             strings.common.actionSaveAndGenerateLabel
         },
+        footerSaveLabel = strings.common.actionSave,
         onSave = {
             sku = LocalComponentSku.ensure(sku)
             validateComponentDraft(
@@ -183,19 +191,16 @@ internal fun ComponentEditorSurface(
             }
         },
     ) {
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !valuationIsTotal, onClick = { valuationIsTotal = false }, label = { Text(if (!isEditing) "购买单价" else "补录单价") })
-                FilterChip(selected = valuationIsTotal, onClick = { valuationIsTotal = true }, label = { Text(if (!isEditing) "购买总金额" else "补录当前总额") })
-            }
-            OutlinedTextField(value = valuationText, onValueChange = { valuationText = it }, label = { Text(if (!isEditing) "实际采购金额（CNY）" else if (valuationIsTotal) "补录当前库存总额（CNY）" else "补录当前库存单价（CNY）") }, supportingText = { Text(if (!isEditing) "留空表示成本未知；0 表示赠品。" else "留空保留现有成本；填写将按当前库存估值并记录调整，不修改历史采购。") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        if (photoFirst) item(key = "photo_first") {
+            ComponentPhotoEditor(description, { description = it }, session = photoSession)
         }
+        val compactEdit = isEditing && !layoutMode.prefersDialogForms
         item {
-            SectionPane(
-                title = strings.forms.componentBasicTitle,
-                supporting = strings.forms.componentBasicSubtitle,
+            SettingsFormSection(
+                title = strings.forms.componentBasicTitle.takeUnless { compactEdit },
+                supporting = strings.forms.componentBasicSubtitle.takeUnless { compactEdit },
             ) {
-                OutlinedTextField(
+                SettingsTextField(
                     value = sku,
                     onValueChange = { sku = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -203,7 +208,7 @@ internal fun ComponentEditorSurface(
                     supportingText = { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.component_internal_sku_help)) },
                     singleLine = true,
                 )
-                OutlinedTextField(
+                SettingsTextField(
                     value = name,
                     onValueChange = { name = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -232,10 +237,27 @@ internal fun ComponentEditorSurface(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (compactEdit) {
+                    SettingsTextField(
+                        value = minStockText,
+                        onValueChange = { minStockText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.common.fieldMinimumStock) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    SettingsTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.common.fieldDescription) },
+                        minLines = 3,
+                    )
+                }
             }
         }
         item {
-            SectionPane(title = strings.forms.componentStockTitle) {
+            SettingsFormSection(title = strings.forms.componentStockTitle) {
                 QuantityInputField(
                     value = quantityText,
                     onValueChange = { quantityText = it },
@@ -243,33 +265,44 @@ internal fun ComponentEditorSurface(
                     label = strings.common.fieldQuantity,
                     minimum = 0,
                 )
-                OutlinedTextField(
-                    value = minStockText,
-                    onValueChange = { minStockText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(strings.common.fieldMinimumStock) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
+                if (!compactEdit) {
+                    SettingsTextField(
+                        value = minStockText,
+                        onValueChange = { minStockText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.common.fieldMinimumStock) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                }
             }
         }
         item {
-            SectionPane(title = strings.forms.componentStorageTitle) {
+            SettingsFormSection(title = strings.forms.componentStorageTitle) {
                 Text(
                     resolvedLocation?.let { selectedId ->
                         "自动入库位置：${storageLocations.firstOrNull { it.id == selectedId }?.name.orEmpty()}"
                     } ?: "入库位置根据上方元件种类和封装自动匹配。",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                ComponentPhotoEditor(description, { description = it }, session = photoSession)
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(strings.common.fieldDescription) },
-                    minLines = 3,
-                )
+                if (!photoFirst) ComponentPhotoEditor(description, { description = it }, session = photoSession)
+                if (!compactEdit) {
+                    SettingsTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.common.fieldDescription) },
+                        minLines = 3,
+                    )
+                }
             }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !valuationIsTotal, onClick = { valuationIsTotal = false }, label = { Text(if (!isEditing) stringResource(R.string.inventory_purchase_unit) else stringResource(R.string.inventory_valuation_unit)) })
+                FilterChip(selected = valuationIsTotal, onClick = { valuationIsTotal = true }, label = { Text(if (!isEditing) stringResource(R.string.inventory_purchase_total) else stringResource(R.string.inventory_valuation_total)) })
+            }
+            SettingsTextField(value = valuationText, onValueChange = { valuationText = it }, label = { Text(if (!isEditing) stringResource(R.string.movement_detail_paid) else if (valuationIsTotal) stringResource(R.string.inventory_valuation_total_cny) else stringResource(R.string.inventory_valuation_unit_cny)) }, supportingText = { Text(if (!isEditing) stringResource(R.string.inventory_purchase_unknown_hint) else stringResource(R.string.inventory_valuation_hint)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
         if (!errorMessage.isNullOrBlank()) {
             item {
@@ -291,7 +324,7 @@ private fun PackageLeafPicker(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        SettingsTextField(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier.fillMaxWidth().testTag("component_package_picker"),
@@ -303,7 +336,7 @@ private fun PackageLeafPicker(
                     enabled = options.isNotEmpty(),
                     modifier = Modifier.testTag("component_package_choices"),
                 ) {
-                    Icon(Icons.Outlined.ArrowDropDown, contentDescription = "选择已有封装")
+                    Icon(painterResource(R.drawable.v2_chevron_down), contentDescription = "选择已有封装", modifier = Modifier.size(16.dp))
                 }
             },
         )
@@ -335,7 +368,7 @@ private fun EditableChoiceField(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        SettingsTextField(
             value = if (value in options) optionLabel(value) else value,
             onValueChange = if (readOnly) ({}) else onValueChange,
             readOnly = readOnly,
@@ -345,11 +378,13 @@ private fun EditableChoiceField(
             trailingIcon = {
                 IconButton(onClick = { expanded = true }, enabled = options.isNotEmpty(),
                     modifier = Modifier.testTag("${tag}_choices")) {
-                    Icon(Icons.Outlined.ArrowDropDown, contentDescription = label)
+                    Icon(painterResource(R.drawable.v2_chevron_down), contentDescription = label,
+                        modifier = Modifier.size(16.dp))
                 }
             },
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp).widthIn(max = 320.dp)) {
             options.forEach { option ->
                 DropdownMenuItem(text = { Text(optionLabel(option)) }, onClick = {
                     onValueChange(option)
@@ -414,6 +449,25 @@ internal data class MovementEditorState(
     val errorMessage: String? = null,
 )
 
+private val MovementEditorStateSaver = listSaver<MovementEditorState, Any>(
+    save = {
+        listOf(it.purchaseText, it.purchaseIsUnit, it.movementType, it.quantityText,
+            it.reason, it.note, it.locationId, it.destinationLocationId)
+    },
+    restore = {
+        MovementEditorState(
+            purchaseText = it[0] as String,
+            purchaseIsUnit = it[1] as Boolean,
+            movementType = it[2] as String,
+            quantityText = it[3] as String,
+            reason = it[4] as String,
+            note = it[5] as String,
+            locationId = it[6] as String,
+            destinationLocationId = it[7] as String,
+        )
+    },
+)
+
 internal fun validateMovementEditorState(
     strings: ComponentVaultStrings,
     selectedComponentId: String?,
@@ -447,12 +501,13 @@ internal fun validateMovementEditorState(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MovementTypeSelector(
     movementType: String,
     onMovementTypeChange: (String) -> Unit,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         listOf("inbound", "outbound", "adjustment", "transfer").forEach { type ->
             FilterChip(
                 selected = movementType == type,
@@ -474,7 +529,7 @@ internal fun MovementEntryFields(
     sourceMessage: String? = null,
 ) {
     val strings = vaultStrings()
-    SectionPane(title = strings.forms.movementEntryTitle) {
+    SettingsFormSection(title = strings.forms.movementEntryTitle) {
         MovementLocationSelector(
             title = stringResource(R.string.movement_source_location),
             value = state.locationId,
@@ -510,15 +565,15 @@ internal fun MovementEntryFields(
         }
         if (state.movementType == "inbound") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !state.purchaseIsUnit, onClick = { onStateChange(state.copy(purchaseIsUnit = false)) }, label = { Text("购买总金额") })
-                FilterChip(selected = state.purchaseIsUnit, onClick = { onStateChange(state.copy(purchaseIsUnit = true)) }, label = { Text("购买单价") })
+                FilterChip(selected = !state.purchaseIsUnit, onClick = { onStateChange(state.copy(purchaseIsUnit = false)) }, label = { Text(stringResource(R.string.inventory_purchase_total)) })
+                FilterChip(selected = state.purchaseIsUnit, onClick = { onStateChange(state.copy(purchaseIsUnit = true)) }, label = { Text(stringResource(R.string.inventory_purchase_unit)) })
             }
-            OutlinedTextField(value = state.purchaseText, onValueChange = { onStateChange(state.copy(purchaseText = it, errorMessage = null)) }, label = { Text(if (state.purchaseIsUnit) "购买单价（CNY）" else "购买总金额（CNY）") }, supportingText = { Text("留空表示成本未知；0 表示赠品。") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            SettingsTextField(value = state.purchaseText, onValueChange = { onStateChange(state.copy(purchaseText = it, errorMessage = null)) }, label = { Text(if (state.purchaseIsUnit) stringResource(R.string.inventory_purchase_unit_cny) else stringResource(R.string.prototype_movement_paid)) }, supportingText = { Text(stringResource(R.string.inventory_purchase_unknown_hint)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             val entered = state.purchaseText.toBigDecimalOrNull()
             val count = state.quantityText.toIntOrNull()
-            if (entered != null && count != null && count > 0) Text(if (state.purchaseIsUnit) "折算总金额（CNY）：${entered.multiply(java.math.BigDecimal(count)).toPlainString()}" else "折算单价（CNY）：${entered.divide(java.math.BigDecimal(count), 16, java.math.RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()}")
+            if (entered != null && count != null && count > 0) Text(if (state.purchaseIsUnit) stringResource(R.string.inventory_projected_purchase_total, entered.multiply(java.math.BigDecimal(count)).toPlainString()) else stringResource(R.string.inventory_projected_purchase_unit, entered.divide(java.math.BigDecimal(count), 16, java.math.RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()))
         }
-        OutlinedTextField(
+        SettingsTextField(
             value = state.reason,
             onValueChange = {
                 onStateChange(state.copy(reason = it, errorMessage = null))
@@ -527,7 +582,7 @@ internal fun MovementEntryFields(
             label = { Text(strings.common.fieldReason) },
             singleLine = true,
         )
-        OutlinedTextField(
+        SettingsTextField(
             value = state.note,
             onValueChange = {
                 onStateChange(state.copy(note = it, errorMessage = null))
@@ -561,12 +616,14 @@ internal fun MovementLocationSelector(
         val available = quantities[location.id] ?: return location.name
         return stringResource(R.string.movement_location_with_stock, location.name, available)
     }
-    Text(title, style = MaterialTheme.typography.labelLarge)
+    Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Box {
-        OutlinedButton(onClick = { expanded = true }, enabled = active.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-            Text((selectedLocation ?: active.firstOrNull { it.id == value })?.let { locationLabel(it) }
-                ?: stringResource(R.string.importer_select_location))
-        }
+        MovementChoiceButton(
+            label = (selectedLocation ?: active.firstOrNull { it.id == value })?.let { locationLabel(it) }
+                ?: stringResource(R.string.importer_select_location),
+            onClick = { expanded = true },
+            enabled = active.isNotEmpty(),
+        )
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
@@ -583,6 +640,21 @@ internal fun MovementLocationSelector(
 }
 
 @Composable
+private fun MovementChoiceButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 49.dp),
+        shape = RoundedCornerShape(13.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Icon(painterResource(R.drawable.v2_chevron_down), contentDescription = null,
+            modifier = Modifier.padding(start = 7.dp).size(16.dp))
+    }
+}
+
+@Composable
 internal fun MovementEditorSurface(
     components: List<ComponentRecord>,
     selectedComponentId: String?,
@@ -594,15 +666,22 @@ internal fun MovementEditorSurface(
     storageLocations: List<StorageLocationRecord> = emptyList(),
     allocations: List<ComponentAllocationRecord> = emptyList(),
 ) {
+    var reviewing by rememberSaveable(selectedComponentId, initialMovementType) { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val leave = {
+        if (!saving) {
+            if (reviewing) reviewing = false else onDismiss()
+        }
+    }
+    BackHandler(enabled = !layoutMode.prefersDialogForms, onBack = leave)
     val strings = vaultStrings()
     val defaultReasons = listOf("inbound", "outbound", "adjustment", "transfer")
         .associateWith { movementTypeLabel(it) }
     var componentMenuExpanded by remember { mutableStateOf(false) }
-    var chosenComponentId by remember(selectedComponentId) { mutableStateOf(selectedComponentId) }
+    var chosenComponentId by rememberSaveable(selectedComponentId) { mutableStateOf(selectedComponentId) }
     val selectedComponent = if (chosenComponentId == null) components.firstOrNull()
         else components.firstOrNull { it.id == chosenComponentId }
-    var saving by remember { mutableStateOf(false) }
-    var editorState by remember(initialMovementType) {
+    var editorState by rememberSaveable(initialMovementType, stateSaver = MovementEditorStateSaver) {
         mutableStateOf(
             MovementEditorState(
                 movementType = initialMovementType ?: "inbound",
@@ -644,23 +723,36 @@ internal fun MovementEditorSurface(
         else -> null
     }
 
+    val movementTitle = initialMovementType?.let { movementTypeLabel(it) } ?: strings.forms.recordStockMovementTitle
     AdaptiveFormSurface(
-        title = strings.forms.recordStockMovementTitle,
+        title = if (reviewing) stringResource(R.string.prototype_movement_review) else movementTitle,
+        caption = if (reviewing) stringResource(R.string.prototype_movement_review_hint) else null,
         layoutMode = layoutMode,
-        onDismiss = onDismiss,
+        onDismiss = leave,
+        footerSaveLabel = if (reviewing) {
+            stringResource(R.string.prototype_movement_confirm_action, movementTypeLabel(editorState.movementType))
+        } else stringResource(R.string.prototype_movement_review),
+        footerDismissLabel = stringResource(if (reviewing) R.string.prototype_movement_modify else R.string.action_cancel),
+        onCancelReview = onDismiss.takeIf { reviewing },
+        dismissEnabled = !saving,
         saveEnabled = !saving && selectedComponent != null && sourceIsValid && stockError == null,
-        onSave = {
+        onSave = submit@{
+            if (saving) return@submit
             validateMovementEditorState(
                 strings = strings,
                 selectedComponentId = selectedComponent?.id,
                 state = stateWithSource,
             ).onSuccess { draft ->
-                saving = true
                 editorState = stateWithSource.copy(errorMessage = null)
-                onSave(draft) { result ->
-                    saving = false
-                    if (!result.isSuccess) {
-                        editorState = editorState.copy(errorMessage = result.message)
+                if (!reviewing) reviewing = true
+                else {
+                    saving = true
+                    onSave(draft) { result ->
+                        saving = false
+                        if (!result.isSuccess) {
+                            reviewing = false
+                            editorState = editorState.copy(errorMessage = result.message)
+                        }
                     }
                 }
             }.onFailure { throwable ->
@@ -670,22 +762,51 @@ internal fun MovementEditorSurface(
             }
         },
     ) {
+        if (reviewing) {
+            item {
+                val component = selectedComponent
+                val from = displayLocationName(sourceId, activeLocations, strings.common.labelNotConfigured)
+                val destinationId = editorState.destinationLocationId.takeIf { editorState.movementType == "transfer" }
+                val to = destinationId?.let {
+                    displayLocationName(it, activeLocations, strings.common.labelNotConfigured)
+                }
+                MovementReviewContent(
+                    componentName = component?.name.orEmpty(),
+                    sku = component?.sku.orEmpty(),
+                    movementType = editorState.movementType,
+                    location = from,
+                    destination = to,
+                    quantity = editorState.quantityText,
+                    reason = editorState.reason,
+                    note = editorState.note,
+                    locationQuantity = available,
+                    destinationQuantity = destinationId?.let { quantities[it] ?: 0 },
+                    totalQuantity = component?.quantity,
+                    purchaseAmount = if (editorState.movementType == "inbound" && quantity != null && quantity > 0)
+                        purchaseTotal(editorState.purchaseText, editorState.purchaseIsUnit, quantity)
+                    else null,
+                )
+                stockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                sourceMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+            return@AdaptiveFormSurface
+        }
         item {
-            SectionPane(
+            SettingsFormSection(
                 title = strings.forms.movementScopeTitle,
-                supporting = strings.forms.movementScopeSubtitle,
             ) {
                 if (allowManualComponentSelection) {
-                    Column {
-                        OutlinedButton(onClick = { componentMenuExpanded = true }) {
-                            Text(
-                                selectedComponent?.let { "${it.name} (${it.sku})" }
-                                    ?: strings.common.fieldComponent,
-                            )
-                        }
+                    Box {
+                        MovementChoiceButton(
+                            label = selectedComponent?.let { "${it.name} (${it.sku})" }
+                                ?: strings.common.fieldComponent,
+                            onClick = { componentMenuExpanded = true },
+                            enabled = components.isNotEmpty(),
+                        )
                         DropdownMenu(
                             expanded = componentMenuExpanded,
                             onDismissRequest = { componentMenuExpanded = false },
+                            modifier = Modifier.heightIn(max = 280.dp).widthIn(max = 320.dp),
                         ) {
                             components.forEach { component ->
                                 DropdownMenuItem(
@@ -746,7 +867,107 @@ internal fun MovementEditorSurface(
 }
 
 @Composable
+internal fun MovementReviewContent(
+    componentName: String,
+    sku: String,
+    movementType: String,
+    location: String,
+    destination: String?,
+    quantity: String,
+    reason: String,
+    note: String,
+    purchaseAmount: String?,
+    locationQuantity: Int? = null,
+    destinationQuantity: Int? = null,
+    totalQuantity: Int? = null,
+) {
+    val strings = vaultStrings()
+    val transfer = movementType == "transfer"
+    val count = quantity.toLongOrNull()
+    val sourceDelta = count?.let {
+        if (transfer || movementType == "outbound") -it else it
+    }
+    Column {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(componentName, style = MaterialTheme.typography.titleMedium)
+                Text(sku, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(movementTypeLabel(movementType), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Text(quantity, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        val source = if (locationQuantity != null && sourceDelta != null) {
+            "$location\n${stockChangeText(locationQuantity, sourceDelta)}"
+        } else location
+        MovementReviewRow(
+            if (transfer) stringResource(R.string.batch_transfer_source) else strings.common.fieldLocation,
+            source,
+        )
+        if (transfer && destination != null && destinationQuantity != null && count != null) {
+            MovementReviewRow(
+                stringResource(R.string.movement_destination_location),
+                "$destination\n${stockChangeText(destinationQuantity, count)}",
+            )
+        }
+        if (totalQuantity != null && sourceDelta != null) {
+            MovementReviewRow(
+                stringResource(R.string.prototype_movement_total),
+                stockChangeText(totalQuantity, if (transfer) 0L else sourceDelta),
+            )
+        }
+        MovementReviewRow(strings.common.fieldReason, reason)
+        if (note.isNotBlank()) MovementReviewRow(strings.common.fieldNote, note)
+        if (movementType == "inbound") {
+            MovementReviewRow(
+                stringResource(R.string.prototype_movement_paid),
+                purchaseAmount ?: stringResource(R.string.inventory_cost_unknown),
+            )
+        }
+    }
+}
+
+internal fun stockChangeText(before: Int, delta: Long): String = "$before → ${before.toLong() + delta}"
+
+@Composable
+internal fun MovementReviewRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+internal fun MovementReviewNote() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(15.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Text(stringResource(R.string.prototype_movement_review_hint),
+            Modifier.padding(horizontal = 15.dp, vertical = 13.dp), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 internal fun DeleteComponentConfirmationDialog(
+    component: ComponentRecord,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -755,9 +976,23 @@ internal fun DeleteComponentConfirmationDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(strings.forms.deleteConfirmTitle) },
-        text = { Text(strings.forms.deleteConfirmMessage) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(component.name, style = MaterialTheme.typography.titleSmall)
+                Text(component.sku)
+                Text(strings.forms.deleteConfirmMessage)
+            }
+        },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
                 Text(strings.common.actionDelete)
             }
         },
@@ -769,7 +1004,6 @@ internal fun DeleteComponentConfirmationDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdaptiveFormSurface(
     title: String,
@@ -779,9 +1013,84 @@ internal fun AdaptiveFormSurface(
     onSave: () -> Unit,
     onSecondarySave: (() -> Unit)? = null,
     saveEnabled: Boolean = true,
+    footerSaveLabel: String? = null,
+    footerTestTag: String? = null,
+    footerDismissLabel: String? = null,
+    dismissEnabled: Boolean = true,
+    footerError: String? = null,
+    onCancelReview: (() -> Unit)? = null,
+    modal: Boolean = false,
+    caption: String? = null,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val strings = vaultStrings()
+
+    @Composable
+    fun Header() {
+        VaultScreenHeader(title = title, caption = caption, onBack = onDismiss) {
+            if (footerSaveLabel == null) {
+                TextButton(onClick = onDismiss, enabled = dismissEnabled) { Text(strings.common.actionCancel) }
+                if (saveLabel != null && onSecondarySave != null) {
+                    TextButton(onClick = onSecondarySave, enabled = saveEnabled) { Text(saveLabel) }
+                }
+                TextButton(onClick = onSave, enabled = saveEnabled) { Text(strings.common.actionSave) }
+            }
+        }
+    }
+
+    @Composable
+    fun Footer() {
+        if (footerSaveLabel == null) return
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Column {
+            footerError?.takeIf(String::isNotBlank)?.let { message ->
+                Text(
+                    text = message,
+                    modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (saveLabel != null && onSecondarySave != null) {
+                TextButton(
+                    onClick = onSecondarySave,
+                    enabled = saveEnabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(saveLabel) }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    enabled = dismissEnabled,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(15.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    Text(footerDismissLabel ?: strings.common.actionBack)
+                }
+                Button(
+                    onClick = onSave,
+                    enabled = saveEnabled,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .then(if (footerTestTag == null) Modifier else Modifier.testTag(footerTestTag)),
+                    shape = RoundedCornerShape(15.dp),
+                ) { Text(footerSaveLabel) }
+            }
+            if (onCancelReview != null) {
+                TextButton(
+                    onClick = onCancelReview,
+                    enabled = dismissEnabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.prototype_movement_cancel)) }
+            }
+        }
+    }
 
     if (layoutMode.prefersDialogForms) {
         Dialog(
@@ -806,75 +1115,43 @@ internal fun AdaptiveFormSurface(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        TopAppBar(
-                            title = { Text(title) },
-                            navigationIcon = {
-                                TextButton(onClick = onDismiss) {
-                                    Text(strings.common.actionCancel)
-                                }
-                            },
-                            actions = {
-                                if (saveLabel != null && onSecondarySave != null) {
-                                    TextButton(onClick = onSecondarySave) {
-                                        Text(saveLabel)
-                                    }
-                                }
-                                TextButton(onClick = onSave, enabled = saveEnabled) {
-                                    Text(strings.common.actionSave)
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.background,
-                            ),
-                        )
+                        Header()
                         LazyColumn(
                             modifier = Modifier.fillMaxWidth().weight(1f).testTag("component_editor_fields"),
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             content = content,
                         )
+                        Footer()
                     }
                 }
             }
         }
     } else {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(title) },
-                    navigationIcon = {
-                        TextButton(onClick = onDismiss) {
-                            Text(strings.common.actionBack)
-                        }
-                    },
-                    actions = {
-                        if (saveLabel != null && onSecondarySave != null) {
-                            TextButton(onClick = onSecondarySave) {
-                                Text(saveLabel)
-                            }
-                        }
-                        TextButton(onClick = onSave, enabled = saveEnabled) {
-                            Text(strings.common.actionSave)
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                    ),
-                )
-            },
-            containerColor = MaterialTheme.colorScheme.background,
-        ) { padding ->
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .consumeWindowInsets(padding)
-                    .imePadding()
-                    .testTag("component_editor_fields"),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                content = content,
+        val page: @Composable () -> Unit = {
+            Scaffold(
+                topBar = { Header() },
+                containerColor = MaterialTheme.colorScheme.background,
+            ) { padding ->
+                Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f).testTag("component_editor_fields"),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        content = content,
+                    )
+                    Footer()
+                }
+            }
+        }
+        if (modal) {
+            Dialog(
+                onDismissRequest = onDismiss,
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+                content = page,
             )
+        } else {
+            page()
         }
     }
 }

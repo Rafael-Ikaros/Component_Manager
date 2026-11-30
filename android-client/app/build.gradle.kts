@@ -34,9 +34,8 @@ android {
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
-        // Independent install identity for the BH2VSQ-maintained fork. Keep the
-        // Kotlin/Compose namespace above unchanged to avoid moving source packages.
-        applicationId = "com.bh2vsq.componentmanager"
+        // Keep the install identity compatible with upstream releases.
+        applicationId = "com.componentvault.android"
         manifestPlaceholders["launcherLabel"] = "@string/app_name"
         buildConfigField("boolean", "SUPVAN_T50_PRO", "false")
         minSdk = 28

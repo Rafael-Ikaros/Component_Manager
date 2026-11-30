@@ -1,20 +1,10 @@
 package com.componentvault.android.ui.screen
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.res.stringResource
 import com.componentvault.android.R
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,11 +15,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.unit.dp
 import com.componentvault.android.data.ComponentImportParser
 import com.componentvault.android.data.LabelPrintQueueCodec
 import com.componentvault.android.data.LocationQrCodec
@@ -49,11 +37,16 @@ private val LabelSeedSaver = Saver<ComponentLabelSeed?, String>(
 )
 
 @Composable
-fun ComponentVaultApp(
+fun ComponentVaultApp(viewModel: InventoryViewModel) {
+    ComponentVaultApp(viewModel, rememberInventoryLayoutMode())
+}
+
+@Composable
+internal fun ComponentVaultApp(
     viewModel: InventoryViewModel,
+    layoutMode: InventoryLayoutMode,
 ) {
     val uiState = viewModel.uiState
-    val layoutMode = rememberInventoryLayoutMode()
     val strings = runtimeComponentVaultStrings()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -84,6 +77,7 @@ fun ComponentVaultApp(
     var compactDetailComponentId by rememberSaveable { mutableStateOf<String?>(null) }
     var compactMovementDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSettingsSectionName by rememberSaveable { mutableStateOf<String?>(null) }
+    var settingsTwoPane by remember(layoutMode) { mutableStateOf(false) }
     var componentEditorVisible by rememberSaveable { mutableStateOf(false) }
     var componentEditorTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var componentEditorExpectedUpdatedAt by rememberSaveable { mutableStateOf<String?>(null) }
@@ -99,20 +93,24 @@ fun ComponentVaultApp(
     var importSurfaceVisible by rememberSaveable { mutableStateOf(false) }
     var bomImportVisible by rememberSaveable { mutableStateOf(false) }
     var bomImportInitialMode by rememberSaveable { mutableStateOf<BomImportMode?>(null) }
+    var physicalLocationsVisible by rememberSaveable { mutableStateOf(false) }
     var storageLocationsVisible by rememberSaveable { mutableStateOf(false) }
     var inventoryScannerVisible by rememberSaveable { mutableStateOf(false) }
     var inventoryScanMessage by remember { mutableStateOf<String?>(null) }
     var inventoryBackupVisible by rememberSaveable { mutableStateOf(false) }
     var syncConflictReviewVisible by rememberSaveable { mutableStateOf(false) }
     var batchJlcVisible by rememberSaveable { mutableStateOf(false) }
-    var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
+    var deleteTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddEntrySheet by rememberSaveable { mutableStateOf(false) }
+    var componentEditorPhotoFirst by rememberSaveable { mutableStateOf(false) }
     var componentEditorInitialDraft by rememberSaveable(stateSaver = ComponentDraftSaver) { mutableStateOf<ComponentDraft?>(null) }
     var componentEditorImportCandidate by rememberSaveable(stateSaver = ComponentImportCandidateSaver) { mutableStateOf<ComponentImportCandidate?>(null) }
     var labelPrintSeed by rememberSaveable(stateSaver = LabelSeedSaver) { mutableStateOf<ComponentLabelSeed?>(null) }
     var labelPrintVisible by rememberSaveable { mutableStateOf(false) }
+    var labelPrintEntry by rememberSaveable { mutableStateOf(LabelPrintEntry.Default) }
     var labelPrintComponentIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var labelToolPickerVisible by rememberSaveable { mutableStateOf(false) }
+    var locationLabelPickerVisible by rememberSaveable { mutableStateOf(false) }
     var labelToolTemplate by rememberSaveable { mutableStateOf(LabelToolTemplate.Component) }
     var labelPrintFromToolPicker by rememberSaveable { mutableStateOf(false) }
     var locationLabelTargetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -138,20 +136,15 @@ fun ComponentVaultApp(
     }
 
     val editingComponent = uiState.availableComponents.firstOrNull { it.id == componentEditorTargetId }
-    val compactDetailComponent = uiState.inventory.detail.component
-        ?.takeIf { it.id == compactDetailComponentId }
-        ?: uiState.availableComponents.firstOrNull { it.id == compactDetailComponentId }
+    val compactDetail = viewModel.componentDetail(compactDetailComponentId)
     val compactMovementDetail = uiState.movements.items.firstOrNull { it.id == compactMovementDetailId }
-    val compactDetailMovements = if (compactDetailComponent == null) {
-        emptyList()
-    } else {
-        uiState.movements.items.filter { it.componentId == compactDetailComponent.id }.take(5)
-    }
     val selectedSettingsSection = SettingsSection.entries.firstOrNull { it.name == selectedSettingsSectionName }
 
-    LaunchedEffect(uiState.inventory.list.selectedComponentId) {
-        if (compactDetailComponentId != null) {
-            compactDetailComponentId = uiState.inventory.list.selectedComponentId
+    LaunchedEffect(uiState.inventory.isLoaded, uiState.availableComponents, compactDetailComponentId, deleteTargetId) {
+        if (!uiState.inventory.isLoaded) return@LaunchedEffect
+        if (compactDetailComponentId != null && compactDetail.component == null) compactDetailComponentId = null
+        if (deleteTargetId != null && uiState.availableComponents.none { it.id == deleteTargetId && !it.deleted }) {
+            deleteTargetId = null
         }
     }
 
@@ -162,6 +155,7 @@ fun ComponentVaultApp(
     }
 
     fun openSettingsRoute(section: SettingsSection? = null) {
+        physicalLocationsVisible = false
         destination = InventoryDestination.Settings
         compactDetailComponentId = null
         compactMovementDetailId = null
@@ -169,6 +163,7 @@ fun ComponentVaultApp(
     }
 
     fun closeComponentEditor() {
+        componentEditorPhotoFirst = false
         componentEditorVisible = false
         componentEditorTargetId = null
         componentEditorExpectedUpdatedAt = null
@@ -209,7 +204,9 @@ fun ComponentVaultApp(
         componentId: String?,
         initialDraft: ComponentDraft? = null,
         importCandidate: ComponentImportCandidate? = null,
+        photoFirst: Boolean = false,
     ) {
+        componentEditorPhotoFirst = photoFirst
         componentEditorTargetId = componentId
         componentEditorExpectedUpdatedAt =
             uiState.availableComponents.firstOrNull { it.id == componentId }?.updatedAt
@@ -227,6 +224,23 @@ fun ComponentVaultApp(
         movementEditorInitialType = initialMovementType
         movementEditorAllowManualSelection = allowManualSelection
         movementEditorVisible = true
+    }
+
+    fun openDetailAction(componentId: String, action: InventoryDetailAction) {
+        val type = when (action) {
+            InventoryDetailAction.Inbound -> "inbound"
+            InventoryDetailAction.Outbound -> "outbound"
+            InventoryDetailAction.Transfer -> "transfer"
+        }
+        openMovementEditor(componentId, type, allowManualSelection = false)
+    }
+
+    fun openLabelTools() {
+        locationLabelTargetId = null
+        labelPrintSeed = null
+        labelPrintComponentIds = emptyList()
+        labelPrintFromToolPicker = false
+        labelToolPickerVisible = true
     }
 
     fun openCompactMovementDetail(movementId: String) {
@@ -279,17 +293,14 @@ fun ComponentVaultApp(
         }
     }
 
-    BackHandler(enabled = movementEditorVisible && !layoutMode.prefersDialogForms) {
-        closeMovementEditor()
-    }
     BackHandler(enabled = importSurfaceVisible && !layoutMode.prefersDialogForms) {
         closeImportSurface()
     }
     BackHandler(enabled = destination == InventoryDestination.Settings) {
         focusManager.clearFocus()
         keyboardController?.hide()
-        if (selectedSettingsSection != null && !layoutMode.showsListDetail) {
-            selectedSettingsSectionName = null
+        if (selectedSettingsSection != null && !settingsTwoPane) {
+            selectedSettingsSectionName = selectedSettingsSection.parent?.name
         } else {
             destination = InventoryDestination.Inventory
             resetSecondaryRoutes()
@@ -407,26 +418,7 @@ fun ComponentVaultApp(
 
             componentEditorVisible && !layoutMode.prefersDialogForms -> Unit
 
-            movementEditorVisible && !layoutMode.prefersDialogForms -> {
-                MovementEditorSurface(
-                    components = uiState.availableComponents,
-                    selectedComponentId = movementEditorTargetId ?: uiState.inventory.list.selectedComponentId,
-                    layoutMode = layoutMode,
-                    initialMovementType = movementEditorInitialType,
-                    allowManualComponentSelection = movementEditorAllowManualSelection,
-                    onDismiss = ::closeMovementEditor,
-                    onSave = { draft, onComplete ->
-                        viewModel.recordMovement(draft) { result ->
-                            onComplete(result)
-                            if (result.isSuccess) {
-                                closeMovementEditor()
-                            }
-                        }
-                    },
-                    storageLocations = uiState.inventory.storageLocations,
-                    allocations = uiState.inventory.allocations,
-                )
-            }
+            movementEditorVisible && !layoutMode.prefersDialogForms -> Unit
 
             importSurfaceVisible && !layoutMode.prefersDialogForms -> {
                 JlcImportSurface(
@@ -435,10 +427,6 @@ fun ComponentVaultApp(
                     appPreferences = uiState.appPreferences,
                     storageLocations = uiState.inventory.storageLocations,
                     onDismiss = ::closeImportSurface,
-                    onManualEntry = {
-                        closeImportSurface()
-                        openComponentEditor(null)
-                    },
                     onLocationCodeScan = ::applyScannedLocation,
                     onSaveImportedComponent = { draft, sourceCandidate, onComplete ->
                         submitImportedDraft(
@@ -466,20 +454,43 @@ fun ComponentVaultApp(
                 )
             }
 
+            physicalLocationsVisible -> {
+                shellStateHolder.SaveableStateProvider("physical-locations") {
+                    StorageLocationsScreen(
+                        locations = uiState.inventory.storageLocations,
+                        onDismiss = { physicalLocationsVisible = false },
+                        onSave = viewModel::saveStorageLocation,
+                        onDelete = viewModel::deleteStorageLocation,
+                        onPrintLabel = { location ->
+                            locationLabelTargetId = location.id
+                            physicalLocationsVisible = false
+                            storageLocationsVisible = false
+                            labelPrintSeed = null
+                            labelToolTemplate = LabelToolTemplate.Qr
+                            labelPrintFromToolPicker = false
+                            labelPrintVisible = true
+                        },
+                    )
+                }
+            }
+
             storageLocationsVisible -> {
-                WarehouseTreeScreen(
-                    onDismiss = { storageLocationsVisible = false },
-                    onInventoryChanged = viewModel::refresh,
-                    onPrintLabel = { groupId, path ->
-                        inventoryGroupLabelTitle = path
-                        inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
-                        storageLocationsVisible = false
-                        labelPrintSeed = null
-                        labelToolTemplate = LabelToolTemplate.Qr
-                        labelPrintFromToolPicker = false
-                        labelPrintVisible = true
-                    },
-                )
+                shellStateHolder.SaveableStateProvider("storage-locations") {
+                    WarehouseTreeScreen(
+                        onManageStorageLocations = { physicalLocationsVisible = true },
+                        onDismiss = { storageLocationsVisible = false },
+                        onInventoryChanged = viewModel::refresh,
+                        onPrintLabel = { groupId, path ->
+                            inventoryGroupLabelTitle = path
+                            inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
+                            storageLocationsVisible = false
+                            labelPrintSeed = null
+                            labelToolTemplate = LabelToolTemplate.Qr
+                            labelPrintFromToolPicker = false
+                            labelPrintVisible = true
+                        },
+                    )
+                }
             }
 
             inventoryBackupVisible -> InventoryBackupScreen(
@@ -509,12 +520,48 @@ fun ComponentVaultApp(
                     labelPrintVisible = true
                 },
                 onBack = { labelToolPickerVisible = false; labelPrintFromToolPicker = false },
+                onOpenPrinters = {
+                    labelPrintEntry = LabelPrintEntry.Printers
+                    labelPrintFromToolPicker = true
+                    labelToolPickerVisible = false
+                    labelPrintVisible = true
+                },
+                onOpenQueue = {
+                    labelPrintEntry = LabelPrintEntry.Queue
+                    labelPrintFromToolPicker = true
+                    labelToolPickerVisible = false
+                    labelPrintVisible = true
+                },
+                onOpenLocationLabels = {
+                    labelToolPickerVisible = false
+                    locationLabelPickerVisible = true
+                },
+            )
+
+            locationLabelPickerVisible && !labelPrintVisible -> LocationLabelPicker(
+                locations = uiState.inventory.storageLocations,
+                onSelect = { location ->
+                    locationLabelTargetId = location.id
+                    labelPrintSeed = null
+                    labelToolTemplate = LabelToolTemplate.Qr
+                    labelPrintFromToolPicker = false
+                    labelPrintVisible = true
+                },
+                onBack = {
+                    locationLabelPickerVisible = false
+                    labelToolPickerVisible = true
+                },
             )
 
             labelPrintVisible -> BluetoothLabelPrintScreen(
                 components = uiState.availableComponents,
                 initialSeed = labelPrintSeed,
                 initialComponentIds = labelPrintComponentIds,
+                entry = when {
+                    labelPrintEntry != LabelPrintEntry.Default -> labelPrintEntry
+                    labelPrintFromToolPicker || locationLabelTargetId != null -> LabelPrintEntry.Template
+                    else -> LabelPrintEntry.Default
+                },
                 initialToolTemplate = if (labelPrintSeed != null) LabelToolTemplate.Component else labelToolTemplate,
                 initialFreeTitle = inventoryGroupLabelTitle ?: locationLabelTargetId?.let { id ->
                     uiState.inventory.storageLocations.firstOrNull { it.id == id }?.let { location ->
@@ -524,9 +571,10 @@ fun ComponentVaultApp(
                 initialFreeQrPayload = inventoryGroupLabelPayload ?: locationLabelTargetId?.let(LocationQrCodec::encode),
                 onDismiss = {
                     labelPrintVisible = false
+                    labelPrintEntry = LabelPrintEntry.Default
                     labelPrintSeed = null
                     labelPrintComponentIds = emptyList()
-                    if (locationLabelTargetId != null) storageLocationsVisible = true
+                    if (locationLabelTargetId != null && !locationLabelPickerVisible) storageLocationsVisible = true
                     locationLabelTargetId = null
                     inventoryGroupLabelTitle = null
                     inventoryGroupLabelPayload = null
@@ -536,22 +584,21 @@ fun ComponentVaultApp(
 
             destination == InventoryDestination.Inventory && compactDetailComponentId != null && !layoutMode.showsListDetail -> {
                 InventoryDetailRoute(
-                    component = compactDetailComponent,
-                    recentMovements = compactDetailMovements,
-                    issuedQuantity = uiState.inventory.detail.issuedQuantity,
-                    allocations = uiState.inventory.detail.allocations,
+                    component = compactDetail.component,
+                    recentMovements = compactDetail.recentMovements,
+                    issuedQuantity = compactDetail.issuedQuantity,
+                    allocations = compactDetail.allocations,
                     storageLocations = uiState.inventory.storageLocations,
                     onDismiss = { compactDetailComponentId = null },
                     onEditComponent = { componentId -> openComponentEditor(componentId) },
+                    onEditPhoto = { componentId -> openComponentEditor(componentId, photoFirst = true) },
                     onGenerateLabel = { component ->
                         labelPrintSeed = component.toLabelSeed()
                         labelPrintVisible = true
                     },
-                    onRequestDeleteComponent = { componentId ->
-                        viewModel.selectComponent(componentId)
-                        showDeleteConfirmation = true
-                    },
+                    onRequestDeleteComponent = { deleteTargetId = it },
                     onRecordMovement = { componentId -> openMovementEditor(componentId) },
+                    onDetailAction = ::openDetailAction,
                     onAddComponent = { showAddEntrySheet = true },
                 )
             }
@@ -559,6 +606,7 @@ fun ComponentVaultApp(
             destination == InventoryDestination.Movements && compactMovementDetailId != null && !layoutMode.showsListDetail -> {
                 MovementDetailRoute(
                     movement = compactMovementDetail,
+                    storageLocations = uiState.inventory.storageLocations,
                     onDismiss = { compactMovementDetailId = null },
                 )
             }
@@ -583,13 +631,13 @@ fun ComponentVaultApp(
                         onLocationChange = viewModel::updateLocationFilter,
                         onScanInventory = { inventoryScannerVisible = true },
                         onSortChange = viewModel::updateSort,
-                        onSelectComponent = viewModel::selectComponent,
-                        onOpenComponentDetail = { componentId ->
+                        onSelectComponent = { componentId ->
                             viewModel.selectComponent(componentId)
-                            if (!layoutMode.showsListDetail) {
+                            if (layoutMode.showsListDetail && compactDetailComponentId != null) {
                                 compactDetailComponentId = componentId
                             }
                         },
+                        onOpenComponentDetail = { componentId -> compactDetailComponentId = componentId },
                         onAddComponent = { showAddEntrySheet = true },
                         onImportComponent = { importSurfaceVisible = true },
                         onGenerateLabel = { componentId ->
@@ -625,6 +673,7 @@ fun ComponentVaultApp(
                             labelPrintFromToolPicker = false
                             labelToolPickerVisible = true
                         },
+                        onDetailAction = ::openDetailAction,
                         onPrintSelectedComponents = { ids ->
                             locationLabelTargetId = null
                             labelPrintSeed = null
@@ -637,10 +686,7 @@ fun ComponentVaultApp(
                             viewModel.selectComponent(componentId)
                             openComponentEditor(componentId)
                         },
-                        onRequestDeleteComponent = { componentId ->
-                            viewModel.selectComponent(componentId)
-                            showDeleteConfirmation = true
-                        },
+                        onRequestDeleteComponent = { deleteTargetId = it },
                         onBatchTransfer = viewModel::transferComponentsBatch,
                         onQuickMovement = viewModel::recordMovement,
                         onScanMovementLabel = {
@@ -704,7 +750,8 @@ fun ComponentVaultApp(
                         onOpenSyncSettings = { openSettingsRoute(SettingsSection.Sync) },
                         onOpenQuotePricingSettings = { openSettingsRoute(SettingsSection.QuotePricing) },
                         selectedSettingsSection = selectedSettingsSection,
-                        onBackFromSettingsSection = { selectedSettingsSectionName = null },
+                        onBackFromSettingsSection = { selectedSettingsSectionName = selectedSettingsSection?.parent?.name },
+                        settingsTwoPane = settingsTwoPane,
                         settingsContent = { padding ->
                             SettingsContent(
                                 contentPadding = padding,
@@ -725,6 +772,9 @@ fun ComponentVaultApp(
                                 onClearImportLearningMappings = viewModel::clearImportLearningMappings,
                                 onManageLocations = { storageLocationsVisible = true },
                                 onBackupRestore = { inventoryBackupVisible = true },
+                                onOpenLabelTools = ::openLabelTools,
+                                onSplitLayoutChanged = { settingsTwoPane = it },
+                                localComponentCount = uiState.inventory.totalComponentCount.takeIf { uiState.inventory.isLoaded },
                             )
                         },
                         snackbarHostState = snackbarHostState,
@@ -739,6 +789,7 @@ fun ComponentVaultApp(
             existing = editingComponent,
             editingId = componentEditorTargetId,
             expectedUpdatedAt = componentEditorExpectedUpdatedAt,
+            photoFirst = componentEditorPhotoFirst,
             initialDraft = componentEditorInitialDraft,
             availableCategories = uiState.inventory.availableCategories,
             storageLocations = uiState.inventory.storageLocations,
@@ -752,29 +803,30 @@ fun ComponentVaultApp(
             },
         )
 
+        // Keep the draft in the same composition when the form moves between page and dialog.
+        if (movementEditorVisible && !uiState.movements.scan.isScannerVisible &&
+            (layoutMode.prefersDialogForms || (!inventoryScannerVisible && !componentEditorVisible &&
+                !(movementBatchReviewVisible && uiState.movements.batchSession.queuedItems.isNotEmpty())))
+        ) {
+            MovementEditorSurface(
+                components = uiState.availableComponents,
+                selectedComponentId = movementEditorTargetId ?: uiState.inventory.list.selectedComponentId,
+                layoutMode = layoutMode,
+                initialMovementType = movementEditorInitialType,
+                allowManualComponentSelection = movementEditorAllowManualSelection,
+                onDismiss = ::closeMovementEditor,
+                onSave = { draft, onComplete ->
+                    viewModel.recordMovement(draft) { result ->
+                        onComplete(result)
+                        if (result.isSuccess) closeMovementEditor()
+                    }
+                },
+                storageLocations = uiState.inventory.storageLocations,
+                allocations = uiState.inventory.allocations,
+            )
+        }
+
         if (!uiState.movements.scan.isScannerVisible && layoutMode.prefersDialogForms) {
-
-            if (movementEditorVisible) {
-                MovementEditorSurface(
-                    components = uiState.availableComponents,
-                    selectedComponentId = movementEditorTargetId ?: uiState.inventory.list.selectedComponentId,
-                    layoutMode = layoutMode,
-                    initialMovementType = movementEditorInitialType,
-                    allowManualComponentSelection = movementEditorAllowManualSelection,
-                    onDismiss = ::closeMovementEditor,
-                    onSave = { draft, onComplete ->
-                        viewModel.recordMovement(draft) { result ->
-                            onComplete(result)
-                            if (result.isSuccess) {
-                                closeMovementEditor()
-                            }
-                        }
-                    },
-                    storageLocations = uiState.inventory.storageLocations,
-                    allocations = uiState.inventory.allocations,
-                )
-            }
-
             if (importSurfaceVisible) {
                 JlcImportSurface(
                     layoutMode = layoutMode,
@@ -782,10 +834,6 @@ fun ComponentVaultApp(
                     appPreferences = uiState.appPreferences,
                     storageLocations = uiState.inventory.storageLocations,
                     onDismiss = ::closeImportSurface,
-                    onManualEntry = {
-                        closeImportSurface()
-                        openComponentEditor(null)
-                    },
                     onLocationCodeScan = ::applyScannedLocation,
                     onSaveImportedComponent = { draft, sourceCandidate, onComplete ->
                         submitImportedDraft(
@@ -823,16 +871,28 @@ fun ComponentVaultApp(
                     showAddEntrySheet = false
                     batchJlcVisible = true
                 },
+                onRestoreBackup = {
+                    showAddEntrySheet = false
+                    inventoryBackupVisible = true
+                },
+                onManual = {
+                    showAddEntrySheet = false
+                    openComponentEditor(null)
+                },
             )
         }
 
-        if (showDeleteConfirmation) {
+        val pendingDelete = deleteTargetId?.takeIf { uiState.inventory.isLoaded }?.let { id ->
+            uiState.availableComponents.firstOrNull { it.id == id && !it.deleted }
+        }
+        if (pendingDelete != null) {
             DeleteComponentConfirmationDialog(
-                onDismiss = { showDeleteConfirmation = false },
+                component = pendingDelete,
+                onDismiss = { deleteTargetId = null },
                 onConfirm = {
-                    viewModel.deleteSelectedComponent()
-                    showDeleteConfirmation = false
-                    compactDetailComponentId = null
+                    viewModel.deleteComponent(pendingDelete.id)
+                    deleteTargetId = null
+                    if (compactDetailComponentId == pendingDelete.id) compactDetailComponentId = null
                 },
             )
         }
@@ -862,12 +922,14 @@ internal fun ComponentEditorRoute(
     onSaveAndGenerateLabel: (ComponentDraft, (OperationResult) -> Unit) -> Unit,
     editingId: String? = existing?.id,
     expectedUpdatedAt: String? = existing?.updatedAt,
+    photoFirst: Boolean = false,
 ) {
     if (visible && !scannerVisible) {
         ComponentEditorSurface(
             existing = existing,
             editingId = editingId,
             expectedUpdatedAt = expectedUpdatedAt,
+            photoFirst = photoFirst,
             initialDraft = initialDraft,
             availableCategories = availableCategories,
             storageLocations = storageLocations,
@@ -877,36 +939,4 @@ internal fun ComponentEditorRoute(
             onSaveAndGenerateLabel = onSaveAndGenerateLabel,
         )
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun AddComponentEntrySheet(
-    onDismiss: () -> Unit,
-    onImportComponent: () -> Unit,
-    onImportBom: () -> Unit,
-    onBatchJlc: () -> Unit,
-) {
-    BackHandler(onBack = onDismiss)
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Text(
-                stringResource(R.string.import_menu_title),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-            )
-            ImportMenuRow(R.string.import_menu_single, R.string.import_menu_single_hint, onImportComponent)
-            ImportMenuRow(R.string.import_menu_batch, R.string.import_menu_batch_hint, onBatchJlc)
-            ImportMenuRow(R.string.import_menu_bom, R.string.import_menu_bom_hint, onImportBom)
-        }
-    }
-}
-
-@Composable
-private fun ImportMenuRow(title: Int, description: Int, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(stringResource(title)) },
-        supportingContent = { Text(stringResource(description)) },
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-    )
 }

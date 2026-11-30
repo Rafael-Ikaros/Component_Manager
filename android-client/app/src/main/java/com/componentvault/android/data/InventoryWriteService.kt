@@ -76,7 +76,7 @@ internal class InventoryWriteService(
             databaseHelper.writableDatabase.use { db ->
                 db.beginTransaction()
                 try {
-                    componentId = upsertComponent(db, draft)
+                    componentId = upsertComponent(db, draft, useImportLocation = true)
                     InventoryClassificationService.classifyUnassigned(db, listOf(componentId!!))
                     if (
                         appPreferences.enableLocalImportLearning &&
@@ -242,6 +242,7 @@ internal class InventoryWriteService(
     internal suspend fun commitBatchJlc(
         sessionId: String,
         rows: List<BatchJlcRow>,
+        importLocation: String? = null,
     ): OperationResult = withContext(Dispatchers.IO) {
         runCatching {
             require(rows.isNotEmpty()) { "没有可提交的包装。" }
@@ -275,22 +276,26 @@ internal class InventoryWriteService(
                         }
                         val componentId = component?.first ?: "cmp-" + randomId()
                         val oldTotal = component?.second ?: 0
-                        val location = WarehouseTreeRepository.ensureComponentPackageLeaf(
+                        val packageLocation = WarehouseTreeRepository.ensureComponentPackageLeaf(
                             db = db,
                             category = row.category,
                             packageName = row.packageName,
                             now = now,
                             enqueueChanges = true,
                         )
-                        // Ignore any location cached in an older batch draft. The leaf is
-                        // always recalculated from the parsed component kind and package.
+                        // Recalculate classification from current metadata; only a newly
+                        // chosen explicit import location can override the storage destination.
                         val validPackageLeaf = db.rawQuery(
                             "SELECT 1 FROM inventory_groups package JOIN inventory_groups kind ON kind.id=package.parent_id " +
                                 "WHERE package.id=? AND package.inventory_type='component' AND package.deleted=0 " +
                                 "AND kind.inventory_type='component' AND kind.parent_id='lcsc-component-library' AND kind.deleted=0",
-                            arrayOf(location),
+                            arrayOf(packageLocation),
                         ).use { it.moveToFirst() }
                         check(validPackageLeaf) { "自动匹配的封装库位已失效，请检查仓库树。" }
+                        val location = importLocation?.trim()?.takeIf(String::isNotBlank)?.also { id ->
+                            check(db.rawQuery("SELECT 1 FROM storage_locations WHERE id=? AND deleted=0",
+                                arrayOf(id)).use { it.moveToFirst() }) { "所选导入库位已失效，请重新选择。" }
+                        } ?: packageLocation
                         if (component == null) {
                             require(row.name.isNotBlank() && row.category.isNotBlank() && row.packageName.isNotBlank()) {
                                 "新料号 $sku 缺少名称、分类或封装。"
@@ -312,7 +317,7 @@ internal class InventoryWriteService(
                         }
                         db.insertWithOnConflict("component_group_assignments", null, ContentValues().apply {
                             put("component_id", componentId)
-                            put("group_id", location)
+                            put("group_id", packageLocation)
                             put("classification_method", "automatic")
                             put("confidence", 100)
                             put("updated_at", now)
@@ -563,6 +568,7 @@ internal class InventoryWriteService(
     private fun upsertComponent(
         db: SQLiteDatabase,
         draft: ComponentDraft,
+        useImportLocation: Boolean = false,
     ): String {
         val existingComponent = draft.id?.let { getComponentById(db, it) }
         if (draft.id != null) {
@@ -586,13 +592,19 @@ internal class InventoryWriteService(
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         }
-        val locationId = WarehouseTreeRepository.ensureComponentPackageLeaf(
+        val packageLocationId = WarehouseTreeRepository.ensureComponentPackageLeaf(
             db = db,
             category = draft.category,
             packageName = draft.packageName,
             now = updatedAt,
             enqueueChanges = true,
         )
+        val requestedLocation = draft.location.trim().takeIf { useImportLocation && it.isNotBlank() }
+        val locationId = requestedLocation?.also { id ->
+            check(db.rawQuery("SELECT 1 FROM storage_locations WHERE id=? AND deleted=0", arrayOf(id)).use { it.moveToFirst() }) {
+                "所选导入库位已失效，请重新选择。"
+            }
+        } ?: packageLocationId
         ensureStorageLocation(db, locationId, updatedAt)
 
         val values = ContentValues().apply {

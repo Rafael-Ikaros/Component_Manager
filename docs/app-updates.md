@@ -46,7 +46,7 @@ API 的公开资源读取契约见 [GitHub 官方文档](https://docs.github.com
 
 ## 安装注意事项
 
-本分支的 Android `applicationId` 为 `com.bh2vsq.componentmanager`，上游仍使用 `com.componentvault.android`。两者应用身份不同，因此可以同时安装；但 Android 不会把旧包名应用的私有 SQLite 数据自动迁移到新包名。首次切换请先在旧应用导出 `.pack` 备份，再安装本分支并导入；若旧应用已连接同一同步账户，也可在新应用登录同一账户后执行同步。
+本分支的 Android `applicationId` 已恢复为上游的 `com.componentvault.android`。覆盖安装已有上游应用还要求使用相同签名，且 versionCode 不低于已安装版本；仅恢复包名不代表签名兼容。原 `com.bh2vsq.componentmanager` 与恢复后的应用属于不同身份，Android 不会自动迁移私有 SQLite 数据。切换前请在原应用导出 `.pack`，保留原应用并在新应用导入、核对数据；也可登录同一同步账户同步。不要在确认备份可恢复前卸载原应用。
 
 Android 正式版和发布的 Dev APK 使用同一发布签名、保留相同应用身份。开发 Debug APK 与
 正式 Release APK 的签名通常不同，不能直接覆盖；不要为更新随意卸载当前应用，

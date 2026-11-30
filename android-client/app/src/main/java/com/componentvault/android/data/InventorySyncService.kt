@@ -80,12 +80,12 @@ internal class InventorySyncService(
         return inventory to bom
     }
 
-    internal fun summary(currentRun: Boolean, pending: Pair<Int, Int>): String {
+    internal fun summary(currentRun: Boolean, pending: Pair<Int, Int>, textContext: Context): String {
         val configured = preferences.getString(InventoryPreferenceKeys.SERVER_BASE_URL, "").orEmpty().isNotBlank() &&
             preferences.getString(InventoryPreferenceKeys.API_TOKEN, "").orEmpty().isNotBlank()
-        val status = if (!configured) text(R.string.sync_run_not_configured) else {
+        val status = if (!configured) textContext.getString(R.string.sync_run_not_configured) else {
             val state = if (currentRun) preferences.getString(InventoryPreferenceKeys.SYNC_RUN_STATE, "").orEmpty() else ""
-            text(when (state) {
+            textContext.getString(when (state) {
                 "Running" -> R.string.sync_run_running
                 "Interrupted" -> R.string.sync_run_interrupted
                 "Cancelled" -> R.string.sync_run_cancelled
@@ -100,15 +100,15 @@ internal class InventorySyncService(
         }
         val phase = if (currentRun) preferences.getString(InventoryPreferenceKeys.SYNC_RUN_PHASE, "").orEmpty() else ""
         val phaseLabel = when (phase) {
-            "Connection" -> text(R.string.sync_phase_connection)
-            "Inventory" -> text(R.string.sync_phase_inventory)
-            "BOM" -> text(R.string.sync_phase_bom)
-            "Photos" -> text(R.string.sync_phase_photos)
+            "Connection" -> textContext.getString(R.string.sync_phase_connection)
+            "Inventory" -> textContext.getString(R.string.sync_phase_inventory)
+            "BOM" -> textContext.getString(R.string.sync_phase_bom)
+            "Photos" -> textContext.getString(R.string.sync_phase_photos)
             else -> ""
         }
         return status + (if (phaseLabel.isBlank()) "" else " ($phaseLabel)") + " " +
-            (if (pending.second < 0) text(R.string.sync_pending_bom_unreadable, pending.first)
-            else text(R.string.sync_pending_counts, pending.first, pending.second))
+            (if (pending.second < 0) textContext.getString(R.string.sync_pending_bom_unreadable, pending.first)
+            else textContext.getString(R.string.sync_pending_counts, pending.first, pending.second))
     }
     private val bomPresetStore = com.componentvault.android.data.bom.BomPresetStore(java.io.File(appContext.filesDir, "bom-presets.json"))
 

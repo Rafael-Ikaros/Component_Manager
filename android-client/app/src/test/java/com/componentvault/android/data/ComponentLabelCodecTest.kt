@@ -41,7 +41,7 @@ class ComponentLabelCodecTest {
         assertTrue(payload.rawValue.contains("\"fmt\":\"component-vault-label\""))
 
         val parsed = assertNotNull(ComponentLabelCodec.parseScannedPayload(payload.rawValue))
-        assertEquals(seed.location, parsed.notes.first().removePrefix("Warehouse location: "))
+        assertEquals(seed.location, parsed.notes.first().removePrefix("Warehouse location: ").removePrefix("仓位："))
     }
 
     @Test

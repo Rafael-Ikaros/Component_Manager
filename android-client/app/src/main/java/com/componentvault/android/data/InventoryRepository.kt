@@ -1,6 +1,7 @@
 package com.componentvault.android.data
 
 import android.content.Context
+import android.content.res.Configuration
 import android.content.SharedPreferences
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -286,7 +287,12 @@ class InventoryRepository(
 
     internal fun clearLookupCache() = catalogService.clearLookupCache()
 
-    fun loadSyncConfiguration(): SyncConfiguration {
+    fun loadSyncConfiguration(): SyncConfiguration = loadSyncConfiguration(appContext)
+
+    internal fun loadSyncConfiguration(language: AppLanguage): SyncConfiguration =
+        loadSyncConfiguration(contextForLanguage(language))
+
+    private fun loadSyncConfiguration(textContext: Context): SyncConfiguration {
         ensureDefaultSettings()
         val generation = preferences.getInt(InventoryPreferenceKeys.SYNC_CONFIG_GENERATION, 0)
         val currentRun = preferences.getInt(InventoryPreferenceKeys.SYNC_RUN_GENERATION, 0) == generation
@@ -294,7 +300,7 @@ class InventoryRepository(
         return SyncConfiguration(
             syncState = if (currentRun) preferences.getString(InventoryPreferenceKeys.SYNC_RUN_STATE, "").orEmpty() else "",
             syncPhase = if (currentRun) preferences.getString(InventoryPreferenceKeys.SYNC_RUN_PHASE, "").orEmpty() else "",
-            syncSummary = syncService.summary(currentRun, pending),
+            syncSummary = syncService.summary(currentRun, pending, textContext),
             bomLastSyncedAt = if (preferences.getInt(InventoryPreferenceKeys.BOM_SUCCESS_GENERATION, 0) == generation)
                 preferences.getString(InventoryPreferenceKeys.BOM_LAST_SYNCED_AT, "").orEmpty() else "",
             pendingInventory = pending.first,
@@ -306,21 +312,19 @@ class InventoryRepository(
             apiToken = preferences.getString(InventoryPreferenceKeys.API_TOKEN, "") ?: "",
             autoSyncEnabled = preferences.getBoolean(InventoryPreferenceKeys.AUTO_SYNC_ENABLED, false),
             lastSyncedAt = if (preferences.getInt(InventoryPreferenceKeys.INVENTORY_SUCCESS_GENERATION, 0) == generation)
-                preferences.getString(InventoryPreferenceKeys.LAST_SYNCED_AT, text(R.string.sync_never)).orEmpty()
-                else text(R.string.sync_never),
-            lastSyncMessage = if (currentRun) preferences.getString(InventoryPreferenceKeys.LAST_SYNC_MESSAGE, text(R.string.sync_no_sync_yet)).orEmpty()
-                else text(R.string.sync_no_sync_yet),
+                preferences.getString(InventoryPreferenceKeys.LAST_SYNCED_AT, textContext.getString(R.string.sync_never)).orEmpty()
+                else textContext.getString(R.string.sync_never),
+            lastSyncMessage = if (currentRun) preferences.getString(InventoryPreferenceKeys.LAST_SYNC_MESSAGE, textContext.getString(R.string.sync_no_sync_yet)).orEmpty()
+                else textContext.getString(R.string.sync_no_sync_yet),
         )
     }
 
     fun loadAppPreferences(): AppPreferences {
         ensureDefaultSettings()
-        preferences.edit()
-            .remove("default_import_location")
-            .remove("last_import_location")
-            .remove("remember_last_import_location")
-            .apply()
         return AppPreferences(
+            defaultImportLocation = preferences.getString(KEY_DEFAULT_IMPORT_LOCATION, "").orEmpty(),
+            lastImportLocation = preferences.getString(KEY_LAST_IMPORT_LOCATION, "").orEmpty(),
+            rememberLastImportLocation = preferences.getBoolean(KEY_REMEMBER_LAST_IMPORT_LOCATION, true),
             defaultImportMinStock = preferences.getInt(KEY_DEFAULT_IMPORT_MIN_STOCK, 0),
             syncAfterLocalChanges = preferences.getBoolean(
                 KEY_SYNC_AFTER_LOCAL_CHANGES,
@@ -379,9 +383,8 @@ class InventoryRepository(
         val languageChanged = loadAppPreferences().appLanguage != preferencesState.appLanguage
         if (languageChanged) clearLookupCache()
         preferences.edit()
-            .remove("default_import_location")
-            .remove("last_import_location")
-            .remove("remember_last_import_location")
+            .putString(KEY_DEFAULT_IMPORT_LOCATION, preferencesState.defaultImportLocation.trim())
+            .putBoolean(KEY_REMEMBER_LAST_IMPORT_LOCATION, preferencesState.rememberLastImportLocation)
             .putInt(KEY_DEFAULT_IMPORT_MIN_STOCK, preferencesState.defaultImportMinStock.coerceAtLeast(0))
             .putBoolean(KEY_SYNC_AFTER_LOCAL_CHANGES, preferencesState.syncAfterLocalChanges)
             .putBoolean(KEY_ENABLE_LOCAL_AUTO_RECOGNITION, preferencesState.enableLocalAutoRecognition)
@@ -397,12 +400,24 @@ class InventoryRepository(
             .putString(InventoryPreferenceKeys.APP_LANGUAGE, preferencesState.appLanguage.storageValue)
             .apply()
 
+        // The Activity applies the locale after persistence. Resolve this immediate feedback
+        // in the saved language so it survives that configuration change correctly.
         return OperationResult(
             isSuccess = true,
-            message = text(R.string.sync_settings_saved_local),
+            message = contextForLanguage(preferencesState.appLanguage).getString(R.string.sync_settings_saved_local),
         )
     }
 
+    private fun contextForLanguage(language: AppLanguage): Context {
+        val locale = java.util.Locale.forLanguageTag(language.storageValue)
+        val configuration = Configuration(appContext.resources.configuration).apply { setLocale(locale) }
+        return appContext.createConfigurationContext(configuration)
+    }
+
+
+    fun rememberLastImportLocation(location: String) {
+        preferences.edit().putString(KEY_LAST_IMPORT_LOCATION, location.trim()).apply()
+    }
 
     suspend fun saveComponent(draft: ComponentDraft): OperationResult = writeService.saveComponent(draft)
 
@@ -410,7 +425,11 @@ class InventoryRepository(
         draft: ComponentDraft,
         sourceCandidate: ComponentImportCandidate?,
         appPreferences: AppPreferences,
-    ): OperationResult = writeService.saveImportedComponent(draft, sourceCandidate, appPreferences)
+    ): OperationResult {
+        val result = writeService.saveImportedComponent(draft, sourceCandidate, appPreferences)
+        if (result.isSuccess && draft.location.isNotBlank()) rememberLastImportLocation(draft.location)
+        return result
+    }
 
     suspend fun softDeleteComponent(componentId: String): OperationResult = writeService.softDeleteComponent(componentId)
 
@@ -423,8 +442,13 @@ class InventoryRepository(
     internal suspend fun loadBatchJlcReceipts(sessionId: String): Set<String> =
         writeService.loadBatchJlcReceipts(sessionId)
 
-    internal suspend fun commitBatchJlc(sessionId: String, rows: List<BatchJlcRow>): OperationResult =
-        writeService.commitBatchJlc(sessionId, rows)
+    internal suspend fun commitBatchJlc(
+        sessionId: String, rows: List<BatchJlcRow>, importLocation: String? = null,
+    ): OperationResult {
+        val result = writeService.commitBatchJlc(sessionId, rows, importLocation)
+        if (result.isSuccess && !importLocation.isNullOrBlank()) rememberLastImportLocation(importLocation)
+        return result
+    }
 
     suspend fun saveStorageLocation(
         id: String, name: String, intent: StorageLocationSaveIntent,
@@ -914,6 +938,9 @@ class InventoryRepository(
 
     private companion object {
         const val PREFS_NAME = "component_vault_sync"
+        const val KEY_DEFAULT_IMPORT_LOCATION = "default_import_location"
+        const val KEY_LAST_IMPORT_LOCATION = "last_import_location"
+        const val KEY_REMEMBER_LAST_IMPORT_LOCATION = "remember_last_import_location"
         const val KEY_DEFAULT_IMPORT_MIN_STOCK = "default_import_min_stock"
         const val KEY_SYNC_AFTER_LOCAL_CHANGES = "sync_after_local_changes"
         const val KEY_ENABLE_LOCAL_AUTO_RECOGNITION = "enable_local_auto_recognition"

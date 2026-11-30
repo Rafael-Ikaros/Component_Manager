@@ -102,8 +102,9 @@ internal fun StartupUpdatePrompt(release: GitHubReleaseInfo?, onDismiss: () -> U
                 SettingsUpdateResult(
                     result = ReleaseCheckResult.UpdateAvailable(release),
                     onOpenRelease = { url -> browserError = runCatching { uriHandler.openUri(url) }.isFailure },
-                )
-                ApkUpdateDownloadPane(release)
+                ) {
+                    ApkUpdateDownloadPane(release)
+                }
                 if (browserError) {
                     Text(
                         stringResource(R.string.settings_browser_open_failed),

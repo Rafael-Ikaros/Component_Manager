@@ -8,18 +8,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -52,7 +55,7 @@ internal fun LabelPaperPickerSheet(
     paper: M1TestPaperProfile,
     media: LabelMediaType,
     profile: LabelPrinterProfile,
-    onApply: (M1TestPaperProfile, LabelMediaType) -> Unit,
+    onApply: (M1TestPaperProfile, LabelMediaType, () -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -96,19 +99,22 @@ internal fun LabelPaperPickerSheet(
     }
 
     val scrollState = if (custom) rememberScrollState() else rememberScrollState()
-    SecondaryPageScaffold(
+    SettingsRouteScaffold(
         title = stringResource(R.string.label_paper_picker_title),
         onBack = onDismiss,
         bottomBar = {
-            Surface(tonalElevation = 2.dp) {
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
-                    Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(16.dp),
+                    Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { draft?.let { onApply(it, mediaType) } },
+                        onClick = { draft?.let { onApply(it, mediaType) {} } },
                         enabled = draft != null,
-                        modifier = Modifier.weight(1f).testTag("label_paper_apply"),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("label_paper_apply"),
+                        shape = RoundedCornerShape(15.dp),
                     ) { Text(stringResource(R.string.label_paper_use_once)) }
                     Button(
                         onClick = {
@@ -118,30 +124,36 @@ internal fun LabelPaperPickerSheet(
                                     it.offsetXmm.takeIf { offsetX != null },
                                     it.offsetYmm.takeIf { offsetY != null },
                                 )
-                                store.save(listOf(preset) + savedPapers.filterNot { saved ->
-                                    saved.name == preset.name
-                                })
-                                onApply(it, mediaType)
+                                onApply(it, mediaType) {
+                                    store.save(listOf(preset) + store.load().filterNot { saved ->
+                                        saved.name == preset.name
+                                    })
+                                }
                             }
                         },
                         enabled = canSave,
-                        modifier = Modifier.weight(1f).testTag("label_paper_save_apply"),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("label_paper_save_apply"),
+                        shape = RoundedCornerShape(15.dp),
                     ) { Text(stringResource(R.string.label_paper_save_apply)) }
                 }
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(horizontal = 18.dp)) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 SegmentedButton(
                     selected = !custom,
                     onClick = { custom = false },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    colors = SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer),
                 ) { Text(stringResource(R.string.label_paper_common_tab)) }
                 SegmentedButton(
                     selected = custom,
                     onClick = { custom = true },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    colors = SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer),
                     modifier = Modifier.testTag("label_paper_custom_tab"),
                 ) { Text(stringResource(R.string.label_paper_custom_tab)) }
             }
@@ -151,7 +163,7 @@ internal fun LabelPaperPickerSheet(
             ) {
                 Text(stringResource(R.string.label_paper_presets_hint), style = MaterialTheme.typography.bodySmall)
                 if (draft != null) Surface(
-                    shape = MaterialTheme.shapes.medium,
+                    shape = RoundedCornerShape(15.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -171,7 +183,7 @@ internal fun LabelPaperPickerSheet(
                 } else {
                     if (paper.widthMm in profile.widthRange && paper.heightMm in profile.heightRange) {
                         Text(stringResource(R.string.label_paper_current), style = MaterialTheme.typography.titleSmall)
-                        FilterChip(
+                        PaperOption(
                             selected = width == paper.widthMm && height == paper.heightMm && mediaType == currentMedia,
                             onClick = {
                                 val current = compatibleSaved.firstOrNull { it.matches(paper.widthMm, paper.heightMm, currentMedia) }
@@ -180,14 +192,14 @@ internal fun LabelPaperPickerSheet(
                                 offsetX = null
                                 offsetY = null
                             },
-                            label = { Text(paperDimensions(paper.widthMm, paper.heightMm)) },
+                            label = paperDimensions(paper.widthMm, paper.heightMm),
                         )
                     }
                     if (compatibleSaved.isNotEmpty()) {
                         Text(stringResource(R.string.label_paper_saved), style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             compatibleSaved.forEach { saved ->
-                                FilterChip(
+                                PaperOption(
                                     selected = saved == selectedSaved,
                                     onClick = {
                                         selectSize(saved.widthMm, saved.heightMm, saved.media, saved.name)
@@ -195,7 +207,7 @@ internal fun LabelPaperPickerSheet(
                                         offsetX = saved.offsetXmm?.toString()
                                         offsetY = saved.offsetYmm?.toString()
                                     },
-                                    label = { Text(saved.name.ifBlank { paperDimensions(saved.widthMm, saved.heightMm) }) },
+                                    label = saved.name.ifBlank { paperDimensions(saved.widthMm, saved.heightMm) },
                                 )
                             }
                         }
@@ -209,13 +221,13 @@ internal fun LabelPaperPickerSheet(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LabelPaperSize.entries.filter { it.widthMm in profile.widthRange && it.heightMm in profile.heightRange }
                             .forEach { size ->
-                                FilterChip(
+                                PaperOption(
                                     selected = width == size.widthMm && height == size.heightMm,
                                     onClick = {
                                         val saved = compatibleSaved.firstOrNull { it.matches(size.widthMm, size.heightMm, mediaType) }
                                         selectSize(size.widthMm, size.heightMm, mediaType, saved?.name.orEmpty())
                                     },
-                                    label = { Text("${size.widthMm.paperNumber()} × ${size.heightMm.paperNumber()}") },
+                                    label = "${size.widthMm.paperNumber()} × ${size.heightMm.paperNumber()}",
                                 )
                             }
                     }
@@ -233,21 +245,21 @@ internal fun LabelPaperPickerSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val options = if (profile.supportsContinuous) LabelMediaType.entries else listOf(LabelMediaType.Gap)
                     options.forEach { option ->
-                        FilterChip(
+                        PaperOption(
                             selected = option == mediaType,
                             onClick = {
                                 mediaType = option
                                 presetName = compatibleSaved.firstOrNull { it.matches(width, height, option) }?.name.orEmpty()
                             },
-                            label = { Text(stringResource(if (option == LabelMediaType.Gap) R.string.label_media_gap
-                                else R.string.label_media_continuous)) },
+                            label = stringResource(if (option == LabelMediaType.Gap) R.string.label_media_gap
+                                else R.string.label_media_continuous),
                         )
                     }
                 }
                 Text(stringResource(R.string.label_paper_rotation), style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     M1TestPaperProfile.Rotations.forEach { degrees ->
-                        FilterChip(rotation == degrees, { rotation = degrees }, { Text("$degrees°") })
+                        PaperOption(rotation == degrees, { rotation = degrees }, "$degrees°")
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,7 +274,7 @@ internal fun LabelPaperPickerSheet(
                         Modifier.weight(1f).testTag("label_paper_offset_y"),
                     )
                 }
-                if (custom) OutlinedTextField(
+                if (custom) SettingsTextField(
                     value = presetName,
                     onValueChange = { presetName = it.take(60) },
                     singleLine = true,
@@ -275,13 +287,29 @@ internal fun LabelPaperPickerSheet(
 }
 
 @Composable
+private fun PaperOption(selected: Boolean, onClick: () -> Unit, label: String) {
+    val colors = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        shape = RoundedCornerShape(13.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = colors.surface, labelColor = colors.onSurface,
+            selectedContainerColor = colors.primaryContainer, selectedLabelColor = colors.onPrimaryContainer,
+        ),
+        border = null,
+    )
+}
+
+@Composable
 private fun PaperField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
     modifier: Modifier,
 ) {
-    OutlinedTextField(
+    SettingsTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },

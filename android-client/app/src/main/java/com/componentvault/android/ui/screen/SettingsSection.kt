@@ -11,24 +11,52 @@ internal enum class SettingsSection {
     App,
     Feedback,
     About,
+    Appearance,
+    Theme,
+    Accent,
+    ;
+
+    val parent: SettingsSection?
+        get() = when (this) {
+            Theme, Accent -> Appearance
+            else -> null
+        }
 }
 
 @Composable
 internal fun SettingsSection.title(strings: ComponentVaultStrings): String = when (this) {
-    SettingsSection.Sync -> strings.settings.connectionTitle
-    SettingsSection.ImportAndOcr -> strings.settings.importPreferencesTitle
+    SettingsSection.Sync -> stringResource(R.string.appearance_sync_title)
+    SettingsSection.ImportAndOcr -> stringResource(R.string.appearance_import_title)
     SettingsSection.QuotePricing -> "3D 打印报价参数"
     SettingsSection.App -> strings.settings.languageTitle
     SettingsSection.Feedback -> stringResource(R.string.feedback_title)
-    SettingsSection.About -> strings.settings.aboutTitle
+    SettingsSection.About -> stringResource(R.string.appearance_about_updates)
+    SettingsSection.Appearance -> stringResource(R.string.appearance_title)
+    SettingsSection.Theme -> stringResource(R.string.appearance_theme)
+    SettingsSection.Accent -> stringResource(R.string.appearance_accent)
 }
 
 @Composable
-internal fun SettingsSection.supporting(strings: ComponentVaultStrings): String = when (this) {
-    SettingsSection.Sync -> strings.settings.connectionSubtitle
-    SettingsSection.ImportAndOcr -> strings.settings.importPreferencesSubtitle
-    SettingsSection.QuotePricing -> "设置材料单价、打印机功率、喷嘴倍率、时间倍率及报价成本参数。"
-    SettingsSection.App -> strings.settings.languageSubtitle
-    SettingsSection.Feedback -> stringResource(R.string.feedback_section_supporting)
-    SettingsSection.About -> strings.settings.aboutSubtitle
+internal fun SettingsSection.caption(): String? = when (this) {
+    SettingsSection.Appearance -> stringResource(R.string.appearance_header_caption)
+    SettingsSection.ImportAndOcr -> stringResource(R.string.appearance_import_caption)
+    SettingsSection.Feedback -> stringResource(R.string.v2_feedback_caption)
+    else -> null
 }
+
+@Composable
+internal fun SettingsSection.listSupporting(): String = if (this == SettingsSection.QuotePricing) {
+    "材料单价、打印机功率与报价成本"
+} else stringResource(
+    when (this) {
+        SettingsSection.Sync -> R.string.appearance_sync_hint
+        SettingsSection.ImportAndOcr -> R.string.appearance_import_hint
+        SettingsSection.QuotePricing -> R.string.appearance_import_hint
+        SettingsSection.App -> R.string.appearance_language_hint
+        SettingsSection.Feedback -> R.string.appearance_feedback_hint
+        SettingsSection.About -> R.string.appearance_about_hint
+        SettingsSection.Appearance -> R.string.appearance_description
+        SettingsSection.Theme -> R.string.appearance_theme_hint
+        SettingsSection.Accent -> R.string.appearance_accent_hint
+    },
+)

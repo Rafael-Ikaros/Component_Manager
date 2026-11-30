@@ -2,6 +2,7 @@ package com.componentvault.android.data
 
 import android.app.Application
 import android.content.Context
+import com.componentvault.android.model.AppLanguage
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.concurrent.CompletableFuture
@@ -21,6 +22,21 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class SettingsConnectionTest {
+    @Test
+    fun syncSummaryCanUseTheNewLanguageWithoutChangingSavedSettings() {
+        val context: Application = RuntimeEnvironment.getApplication()
+        val repository = InventoryRepository(context)
+        val saved = repository.loadSyncConfiguration()
+        val english = repository.loadSyncConfiguration(AppLanguage.English)
+        val chinese = repository.loadSyncConfiguration(AppLanguage.ZhCn)
+
+        assertTrue(english.syncSummary.startsWith("Saved locally"))
+        assertTrue(chinese.syncSummary.startsWith("数据已保存在本机"))
+        assertEquals(saved, repository.loadSyncConfiguration())
+        assertEquals(english.pendingInventory, chinese.pendingInventory)
+        assertEquals(english.pendingBomPresets, chinese.pendingBomPresets)
+    }
+
     @Test
     fun externalDraftIsUsedWhenPrimaryIsOfflineWithoutChangingSavedSettings(): Unit = runBlocking {
         val context: Application = RuntimeEnvironment.getApplication()

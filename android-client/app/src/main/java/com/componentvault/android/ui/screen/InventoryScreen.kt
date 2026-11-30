@@ -1,5 +1,20 @@
 package com.componentvault.android.ui.screen
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -10,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.horizontalScroll
@@ -28,27 +44,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -70,10 +76,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.componentvault.android.ui.theme.LocalVaultWarning
 import com.componentvault.android.R
 import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.InventoryDetailUiState
@@ -84,8 +94,6 @@ import com.componentvault.android.model.officialParameters
 import com.componentvault.android.model.officialParameterKind
 import com.componentvault.android.model.StockMovementRecord
 import com.componentvault.android.model.StorageLocationRecord
-import com.componentvault.android.ui.theme.VaultWarning
-import com.componentvault.android.ui.theme.VaultWarningContainer
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -100,6 +108,8 @@ internal fun localizedOfficialParameterValue(kind: String?, value: String, local
         else -> value
     }
 }
+internal enum class InventoryDetailAction { Inbound, Outbound, Transfer }
+
 @Composable
 internal fun InventoryScreen(
     contentPadding: PaddingValues,
@@ -123,6 +133,7 @@ internal fun InventoryScreen(
     onRecordMovement: (String) -> Unit,
     onBatchTransfer: BatchTransferAction? = null,
     onQuickMovement: QuickMovementAction? = null,
+    onDetailAction: ((String, InventoryDetailAction) -> Unit)? = null,
 ) {
     InventoryContent(
         contentPadding = contentPadding,
@@ -146,6 +157,7 @@ internal fun InventoryScreen(
         onRecordMovement = onRecordMovement,
         onBatchTransfer = onBatchTransfer,
         onQuickMovement = onQuickMovement,
+        onDetailAction = onDetailAction,
     )
 }
 
@@ -173,13 +185,15 @@ internal fun InventoryContent(
     onRecordMovement: (String) -> Unit,
     onBatchTransfer: BatchTransferAction? = null,
     onQuickMovement: QuickMovementAction? = null,
+    onDetailAction: ((String, InventoryDetailAction) -> Unit)? = null,
+    lowStockCount: Int? = null,
+    selectionModeState: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
 ) {
     val density = LocalDensity.current
     val imeOccludesBottom = WindowInsets.isImeVisible &&
         WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
-    val selectionModeState = rememberSaveable { mutableStateOf(false) }
     val selectedIdsState = rememberSaveable { mutableStateOf(emptyList<String>()) }
     var lastNavigatedComponentId by rememberSaveable { mutableStateOf<String?>(null) }
     if (layoutMode.showsListDetail) {
@@ -237,10 +251,13 @@ internal fun InventoryContent(
                                 }
                             },
                             onOpenBluetoothPrint = onOpenBluetoothPrint,
+                            onEditFromList = onEditComponent,
+                            onLabelFromList = onGenerateLabel,
                             onPrintSelectedComponents = onPrintSelectedComponents,
                             onRequestDeleteComponent = onRequestDeleteComponent,
                             onBatchTransfer = onBatchTransfer,
                             onQuickMovement = onQuickMovement,
+                            lowStockCount = lowStockCount,
                         )
                     }
                 },
@@ -256,11 +273,11 @@ internal fun InventoryContent(
                                 detail = uiState.detail,
                                 storageLocations = uiState.storageLocations,
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                                adaptiveLayout = true,
                                 onEditComponent = onEditComponent,
                                 onGenerateLabel = { component -> onGenerateLabel(component.id) },
                                 onRequestDeleteComponent = onRequestDeleteComponent,
                                 onRecordMovement = onRecordMovement,
+                                onDetailAction = onDetailAction,
                             )
                         }
                     }
@@ -273,7 +290,8 @@ internal fun InventoryContent(
                 .fillMaxSize()
                 .consumeWindowInsets(contentPadding)
                 .imePadding(),
-            contentPadding = rememberContentPadding(contentPadding, horizontal = 16.dp, vertical = 12.dp,
+            contentPadding = rememberContentPadding(contentPadding,
+                horizontal = if (LocalConfiguration.current.screenWidthDp <= 340) 7.dp else 10.dp, vertical = 0.dp,
                 bottom = if (imeOccludesBottom) 0.dp else 12.dp),
             uiState = uiState,
             statusMessage = statusMessage,
@@ -293,10 +311,14 @@ internal fun InventoryContent(
                 onOpenComponentDetail(componentId)
             },
             onOpenBluetoothPrint = onOpenBluetoothPrint,
+            onEditFromList = onEditComponent,
+            onLabelFromList = onGenerateLabel,
             onPrintSelectedComponents = onPrintSelectedComponents,
             onRequestDeleteComponent = onRequestDeleteComponent,
             onBatchTransfer = onBatchTransfer,
             onQuickMovement = onQuickMovement,
+            lowStockCount = lowStockCount,
+            controlsInset = if (LocalConfiguration.current.screenWidthDp <= 340) 8.dp else 9.dp,
         )
     }
 }
@@ -315,34 +337,12 @@ internal fun InventoryDetailRoute(
     onRequestDeleteComponent: (String) -> Unit,
     onRecordMovement: (String) -> Unit,
     onAddComponent: () -> Unit,
+    onDetailAction: ((String, InventoryDetailAction) -> Unit)? = null,
+    onEditPhoto: ((String) -> Unit)? = null,
 ) {
     val strings = vaultStrings()
-
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = component?.name ?: strings.inventory.selectedComponentTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    TextButton(onClick = onDismiss) {
-                        Text(strings.common.actionBack)
-                    }
-                },
-                actions = {
-                    TextButton(onClick = onAddComponent) {
-                        Text(strings.common.actionImport)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
+        topBar = { VaultScreenHeader(title = strings.inventory.selectedComponentTitle, onBack = onDismiss) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         InventoryDetailPane(
@@ -356,16 +356,20 @@ internal fun InventoryDetailRoute(
             modifier = Modifier
                 .fillMaxSize()
                 .consumeWindowInsets(padding),
-            contentPadding = rememberContentPadding(padding, horizontal = 16.dp, vertical = 16.dp),
-            adaptiveLayout = rememberInventoryLayoutMode().widthClass != InventoryWidthClass.Compact,
+            contentPadding = rememberContentPadding(padding, horizontal = 18.dp, vertical = 0.dp),
             onEditComponent = onEditComponent,
             onGenerateLabel = onGenerateLabel,
             onRequestDeleteComponent = onRequestDeleteComponent,
             onRecordMovement = onRecordMovement,
+            onDetailAction = onDetailAction,
+            showMovementShortcut = false,
+            onEditPhoto = onEditPhoto,
+            onAddComponent = onAddComponent,
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InventoryListPane(
     modifier: Modifier,
@@ -388,6 +392,10 @@ private fun InventoryListPane(
     onRequestDeleteComponent: (String) -> Unit,
     onBatchTransfer: BatchTransferAction?,
     onQuickMovement: QuickMovementAction?,
+    onEditFromList: (String) -> Unit,
+    onLabelFromList: (String) -> Unit,
+    lowStockCount: Int? = null,
+    controlsInset: Dp = 0.dp,
 ) {
     val strings = vaultStrings()
     val diagnostic = inventoryDiagnosticFields(uiState)
@@ -400,20 +408,23 @@ private fun InventoryListPane(
     var quickMovement by androidx.compose.runtime.remember { mutableStateOf<Pair<com.componentvault.android.model.InventoryListItemUiState, Boolean>?>(null) }
     var quickTransferItem by androidx.compose.runtime.remember { mutableStateOf<com.componentvault.android.model.InventoryListItemUiState?>(null) }
     var actionsExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
-    LaunchedEffect(uiState.list.items.map { it.id }) {
-        selectedIds = selectedIds.intersect(uiState.list.items.map { it.id }.toSet()).toList()
+    LaunchedEffect(uiState.isLoaded, uiState.list.items.map { it.id }) {
+        if (uiState.isLoaded) {
+            selectedIds = selectedIds.intersect(uiState.list.items.map { it.id }.toSet()).toList()
+        }
     }
     val selectedItems = uiState.list.items.filter { it.id in selectedIds }
     fun exitSelection() { selecting = false; selectedIds = emptyList(); transferVisible = false }
 
     LazyColumn(
         modifier = modifier.padding(contentPadding).testTag("inventory_list"),
-        state = listState,
+        // The loading header must not clamp a restored position against an empty data set.
+        state = if (uiState.isLoaded) listState else rememberLazyListState(),
         contentPadding = PaddingValues(bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compactRows) 4.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = controlsInset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 InventoryFilterHeader(
                     uiState = uiState,
                     statusMessage = statusMessage,
@@ -422,32 +433,31 @@ private fun InventoryListPane(
                     onCategoryChange = onCategoryChange,
                     onLocationChange = onLocationChange,
                     onSortChange = onSortChange,
+                    lowStockCount = lowStockCount,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.inventory_ui_result_count, uiState.list.items.size),
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if ((onBatchTransfer != null || onPrintSelectedComponents != null) && !selecting) {
-                        TextButton(onClick = { selecting = true }) {
-                            Text(stringResource(R.string.inventory_ui_select))
+                if (!selecting) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inventory_ui_result_count, uiState.list.items.size),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (onBatchTransfer != null || onPrintSelectedComponents != null) {
+                            TextButton(onClick = { selecting = true }) {
+                                Text(stringResource(R.string.inventory_ui_select), fontSize = 13.sp)
+                            }
                         }
-                    }
-                    if (!selecting) {
                         TextButton(onClick = onScanInventory) {
-                            Text(stringResource(R.string.location_qr_scan))
+                            Text(stringResource(R.string.location_qr_scan), fontSize = 13.sp)
                         }
-                    }
-                    if (!selecting) {
                         Box {
                             IconButton(onClick = { actionsExpanded = true }) {
-                                Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.inventory_ui_more_actions))
+                                Icon(painterResource(R.drawable.v2_ellipsis_vertical), contentDescription = stringResource(R.string.inventory_ui_more_actions),
+                                modifier = Modifier.size(18.dp))
                             }
                             DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
                                 DropdownMenuItem(
@@ -457,35 +467,39 @@ private fun InventoryListPane(
                             }
                         }
                     }
-                }
-                if (selecting) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                } else {
+                    val buttonPadding = PaddingValues(horizontal = 8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            stringResource(R.string.batch_transfer_selected_count, selectedItems.size),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleSmall,
+                            text = stringResource(R.string.batch_transfer_selected_count, selectedItems.size),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(onClick = ::exitSelection) { Text(stringResource(R.string.action_cancel)) }
-                        if (onBatchTransfer != null) FilledTonalButton(
+                        if (onPrintSelectedComponents != null) {
+                            TextButton(
+                                onClick = { selectedIds = uiState.list.items.map { it.id } },
+                                enabled = uiState.list.items.isNotEmpty(),
+                                contentPadding = buttonPadding,
+                            ) { Text(stringResource(R.string.label_batch_select_results), fontSize = 13.sp) }
+                        }
+                        if (onBatchTransfer != null) TextButton(
                             enabled = selectedItems.isNotEmpty(),
                             onClick = { transferVisible = true },
-                        ) { Text(stringResource(R.string.batch_transfer_select)) }
-                    }
-                    if (onPrintSelectedComponents != null) Row(
-                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TextButton(onClick = { selectedIds = uiState.list.items.map { it.id } }) {
-                            Text(stringResource(R.string.label_batch_select_results))
-                        }
-                        FilledTonalButton(
+                            contentPadding = buttonPadding,
+                        ) { Text(stringResource(R.string.batch_transfer_select), fontSize = 13.sp) }
+                        if (onPrintSelectedComponents != null) TextButton(
                             enabled = selectedItems.isNotEmpty(),
                             onClick = { onPrintSelectedComponents(selectedItems.map { it.id }) },
-                            modifier = Modifier.weight(1f).testTag("inventory_print_selected"),
-                        ) { Text(stringResource(R.string.label_batch_print_selected)) }
+                            contentPadding = buttonPadding,
+                            modifier = Modifier.testTag("inventory_print_selected"),
+                        ) { Text(stringResource(R.string.label_batch_print_selected), fontSize = 13.sp) }
+                        TextButton(onClick = ::exitSelection, contentPadding = buttonPadding) {
+                            Text(stringResource(R.string.action_cancel), fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -502,6 +516,7 @@ private fun InventoryListPane(
             items(uiState.list.items, key = { it.id }) { item ->
                 InventoryListRow(
                     item = item,
+                    modifier = if (compactRows) Modifier else Modifier.padding(top = 8.dp),
                     compact = compactRows,
                     storageLocations = uiState.storageLocations,
                     selected = if (selecting) item.id in selectedIds else item.id == uiState.list.selectedComponentId,
@@ -514,6 +529,8 @@ private fun InventoryListPane(
                     onOutbound = if (onQuickMovement == null || selecting) null else ({ quickMovement = item to false }),
                     onTransfer = if (onBatchTransfer == null || selecting) null else ({ quickTransferItem = item }),
                     onDelete = if (selecting) null else ({ onRequestDeleteComponent(item.id) }),
+                    onEdit = if (selecting) null else ({ onEditFromList(item.id) }),
+                    onLabel = if (selecting) null else ({ onLabelFromList(item.id) }),
                 )
             }
         }
@@ -549,41 +566,66 @@ internal fun InventoryFilterHeader(
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
     onSortChange: (InventorySortOption) -> Unit,
+    lowStockCount: Int? = null,
 ) {
     val strings = vaultStrings()
+    val focusManager = LocalFocusManager.current
+    val searchLabel = strings.inventory.searchPlaceholder
+    val searchInteraction = remember { MutableInteractionSource() }
+    val searchFocused by searchInteraction.collectIsFocusedAsState()
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        OutlinedTextField(
-            modifier = Modifier.fillMaxWidth(),
+        BasicTextField(
+            modifier = Modifier.fillMaxWidth().testTag("inventory_search")
+                .semantics { contentDescription = searchLabel },
             value = uiState.filters.query,
             onValueChange = onQueryChange,
-            placeholder = { Text(strings.inventory.searchPlaceholder) },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            trailingIcon = {
-                if (uiState.filters.query.isNotBlank()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Outlined.Clear, contentDescription = stringResource(R.string.inventory_ui_clear_search))
+            singleLine = true,
+            interactionSource = searchInteraction,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            decorationBox = { field ->
+                Surface(shape = RoundedCornerShape(17.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = if (searchFocused) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 12.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.v2_search), contentDescription = null, modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                            if (uiState.filters.query.isEmpty()) Text(searchLabel,
+                                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            field()
+                        }
+                        if (uiState.filters.query.isNotBlank()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(painterResource(R.drawable.v2_x), contentDescription = stringResource(R.string.inventory_ui_clear_search))
+                            }
+                        }
                     }
                 }
             },
-            singleLine = true,
         )
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("inventory_filter_bar"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            FilterChip(
+            InventoryFilterButton(
+                value = strings.inventory.filterAll,
                 selected = uiState.filters.stockFilter == InventoryStockFilter.All,
                 onClick = { onStockFilterChange(InventoryStockFilter.All) },
-                label = { Text(strings.inventory.filterAll) },
             )
-            FilterChip(
+            InventoryFilterButton(
+                value = strings.inventory.filterLowStock,
                 selected = uiState.filters.stockFilter == InventoryStockFilter.LowStock,
+                warning = true,
+                count = lowStockCount,
                 onClick = { onStockFilterChange(InventoryStockFilter.LowStock) },
-                label = { Text(strings.inventory.filterLowStock) },
             )
             InventoryDropdownFilters(
                 uiState = uiState, category = uiState.filters.category,
@@ -609,11 +651,15 @@ private fun InventoryDropdownFilters(
     var categoryMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var locationMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var sortMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    val categoryValue = category?.let { localizedCategoryLabel(it) } ?: strings.inventory.filterCategoryAll
+    val locationValue = location?.let { selected ->
+        if (uiState.availableLocations.any { it.equals(selected, ignoreCase = true) }) selected
+        else displayLocationName(selected, uiState.storageLocations, strings.common.labelNotConfigured)
+    } ?: strings.inventory.filterLocationAll
     FilterMenuButton(
         label = strings.inventory.filterCategoryLabel,
-        value = category
-            ?.let { localizedCategoryLabel(it) }
-            ?: strings.inventory.filterCategoryAll,
+        value = categoryValue,
+        visibleValue = if (category == null) stringResource(R.string.filter_category_compact_all) else categoryValue,
         expanded = categoryMenuExpanded,
         onExpandedChange = { categoryMenuExpanded = it },
     ) {
@@ -636,10 +682,8 @@ private fun InventoryDropdownFilters(
     }
     FilterMenuButton(
         label = strings.inventory.filterLocationLabel,
-        value = location?.let { selected ->
-            if (uiState.availableLocations.any { it.equals(selected, ignoreCase = true) }) selected
-            else displayLocationName(selected, uiState.storageLocations, strings.common.labelNotConfigured)
-        } ?: strings.inventory.filterLocationAll,
+        value = locationValue,
+        visibleValue = if (location == null) stringResource(R.string.filter_location_compact_all) else locationValue,
         expanded = locationMenuExpanded,
         onExpandedChange = { locationMenuExpanded = it },
     ) {
@@ -663,12 +707,16 @@ private fun InventoryDropdownFilters(
     FilterMenuButton(
         label = strings.inventory.filterSortLabel,
         value = inventorySortLabel(sort),
+        visibleValue = strings.inventory.filterSortLabel,
         expanded = sortMenuExpanded,
         onExpandedChange = { sortMenuExpanded = it },
     ) {
         InventorySortOption.entries.forEach { option ->
             DropdownMenuItem(
                 text = { FilterMenuItemText(inventorySortLabel(option)) },
+                trailingIcon = if (option == sort) {
+                    { Icon(painterResource(R.drawable.v2_check), contentDescription = null, modifier = Modifier.size(16.dp)) }
+                } else null,
                 onClick = {
                     onSortChange(option)
                     sortMenuExpanded = false
@@ -682,6 +730,7 @@ private fun InventoryDropdownFilters(
 private fun FilterMenuButton(
     label: String,
     value: String,
+    visibleValue: String = value,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     menuContent: @Composable ColumnScope.() -> Unit,
@@ -691,31 +740,13 @@ private fun FilterMenuButton(
     val maxMenuHeight = minOf(320.dp, configuration.screenHeightDp.dp * 0.45f)
 
     Box {
-        OutlinedButton(
-            modifier = Modifier.widthIn(max = maxMenuWidth),
+        InventoryFilterButton(
+            value = visibleValue,
+            selected = expanded,
             onClick = { onExpandedChange(true) },
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = if (expanded) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = "$label: $value",
-                    modifier = Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                androidx.compose.material3.Icon(
-                    imageVector = Icons.Outlined.ArrowDropDown,
-                    contentDescription = null,
-                )
-            }
-        }
+            modifier = Modifier.widthIn(max = maxMenuWidth).semantics { contentDescription = "$label: $value" },
+            dropdown = true,
+        )
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { onExpandedChange(false) },
@@ -729,21 +760,65 @@ private fun FilterMenuButton(
 }
 
 @Composable
+private fun InventoryFilterButton(
+    value: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    dropdown: Boolean = false,
+    warning: Boolean = false,
+    count: Int? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val warningColors = LocalVaultWarning.current
+    val container = when {
+        !selected -> colors.surface
+        warning -> warningColors.container
+        else -> colors.primaryContainer
+    }
+    val foreground = when {
+        !selected -> colors.onSurface
+        warning -> warningColors.foreground
+        else -> colors.onPrimaryContainer
+    }
+    Surface(shape = RoundedCornerShape(13.dp), color = container, contentColor = foreground) {
+        Row(
+            modifier.heightIn(min = 48.dp).selectable(selected, onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(value, modifier = if (dropdown) Modifier.weight(1f, fill = false) else Modifier,
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (count != null) Text(count.toString(), style = MaterialTheme.typography.bodySmall)
+            if (dropdown) Icon(painterResource(R.drawable.v2_chevron_down), contentDescription = null,
+                modifier = Modifier.size(12.dp))
+        }
+    }
+}
+
+@Composable
 private fun FilterMenuItemText(value: String) {
     Text(text = value, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
+private val detailPhotoReferenceLine = Regex("本地图片：[0-9a-f]{64}\\.(?:png|jpg)")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InventoryDetailPane(
     detail: InventoryDetailUiState,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(bottom = 12.dp),
     storageLocations: List<StorageLocationRecord> = emptyList(),
-    adaptiveLayout: Boolean = false,
     onEditComponent: (String) -> Unit,
     onGenerateLabel: (ComponentRecord) -> Unit,
     onRequestDeleteComponent: (String) -> Unit,
     onRecordMovement: (String) -> Unit,
+    onDetailAction: ((String, InventoryDetailAction) -> Unit)? = null,
+    showMovementShortcut: Boolean = true,
+    onEditPhoto: ((String) -> Unit)? = null,
+    onAddComponent: (() -> Unit)? = null,
 ) {
     val strings = vaultStrings()
     val priceLanguage = if (LocalConfiguration.current.locales[0].language.equals("zh", ignoreCase = true))
@@ -752,7 +827,7 @@ internal fun InventoryDetailPane(
     LazyColumn(
         modifier = modifier.testTag("inventory_detail_list"),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         val component = detail.component
         if (component == null) {
@@ -767,96 +842,55 @@ internal fun InventoryDetailPane(
             return@LazyColumn
         }
 
-        item {
-            if (adaptiveLayout) {
-                InventoryTabletDetailSummary(
-                    component = component,
-                    onEditComponent = onEditComponent,
-                    onGenerateLabel = onGenerateLabel,
-                    onRequestDeleteComponent = onRequestDeleteComponent,
-                    onRecordMovement = onRecordMovement,
-                )
-            } else {
-                SectionPane(
-                    title = component.name,
-                    supporting = strings.inventory.componentSubtitle(
-                        component.sku,
-                        localizedCategoryLabel(component.category),
-                        component.packageName,
-                    ),
-                ) {
-                    ProductThumbnail(
-                        sku = component.sku,
-                        imageUrl = component.productImageUrl,
-                        description = component.description,
-                        imageSize = 112.dp,
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                    )
-                    StatusBanner(
-                        message = if (component.isLowStock) {
-                            strings.inventory.selectedComponentLowStockStatus
-                        } else {
-                            strings.inventory.selectedComponentHealthyStatus
-                        },
-                        containerColor = if (component.isLowStock) {
-                            VaultWarningContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        contentColor = if (component.isLowStock) {
-                            VaultWarning
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        MetricTile(
-                            label = strings.inventory.metricQuantity,
-                            value = component.quantity.toString(),
-                            modifier = Modifier.weight(1f),
+        item(key = "identity_${component.id}") {
+            InventoryDetailIdentity(component, onEditPhoto = { (onEditPhoto ?: onEditComponent)(component.id) })
+        }
+        item(key = "stock_${component.id}") {
+            InventoryTabletDetailSummary(
+                component = component,
+                onEditComponent = onEditComponent,
+                onGenerateLabel = onGenerateLabel,
+                onRecordMovement = onRecordMovement,
+                onDetailAction = onDetailAction,
+                showMovementShortcut = showMovementShortcut,
+            ) {
+                InventoryDetailSection(title = strings.inventory.detailLocationTitle) {
+                    if (detail.allocations.isEmpty()) {
+                        Text(
+                            displayLocationName(component.location, storageLocations, strings.common.labelNotConfigured),
+                            style = MaterialTheme.typography.bodyMedium,
                         )
-                        MetricTile(
-                            label = strings.inventory.metricMinStock,
-                            value = component.minStock.toString(),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilledTonalButton(onClick = { onEditComponent(component.id) }) {
-                            Text(strings.common.actionEdit)
+                    } else {
+                        detail.allocations.forEach { allocation ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    allocation.locationName.ifBlank { allocation.locationId },
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    allocation.quantity.toString(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
-                        OutlinedButton(
-                            onClick = { onRecordMovement(component.id) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(strings.common.actionRecordMovement)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { onGenerateLabel(component) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(strings.common.actionGenerateLabel)
-                    }
-                    TextButton(onClick = { onRequestDeleteComponent(component.id) }) {
-                        Text(strings.common.actionDelete)
                     }
                 }
             }
         }
         item {
-            SectionPane(title = strings.inventory.detailBasicTitle) {
+            InventoryDetailSection(title = strings.inventory.detailBasicTitle) {
                 val fields = mutableListOf(
                     strings.common.fieldSku to component.sku,
-                    strings.common.fieldName to component.name,
-                    strings.common.fieldCategory to localizedCategoryLabel(component.category),
                     strings.common.fieldPackage to component.packageName,
+                    strings.common.fieldCategory to localizedCategoryLabel(component.category),
+                    strings.common.labelUpdated to formatShortLocalTimestamp(component.updatedAt),
                 )
                 component.officialParameters().forEach { (key, value) ->
                     val label = when (officialParameterKind(key)) {
@@ -874,114 +908,98 @@ internal fun InventoryDetailPane(
                     val locale = LocalContext.current.resources.configuration.locales[0] ?: Locale.getDefault()
                     fields += label to localizedOfficialParameterValue(officialParameterKind(key), value, locale)
                 }
-                if (adaptiveLayout) {
-                    InventoryDetailFieldGrid(fields = fields)
-                } else {
-                    fields.forEach { (label, value) -> ValueBlock(label = label, value = value) }
-                }
+                InventoryDetailFieldGrid(fields = fields)
             }
         }
-        item {
-            SectionPane(title = strings.inventory.detailStockTitle) {
-                ValueBlock(label = "库存均价（CNY）", value = component.inventoryUnitCost ?: "成本未知")
-                ValueBlock(label = "库存价值（CNY）", value = com.componentvault.android.data.InventoryCost.amount(component.inventoryUnitCost, component.quantity)?.let { java.math.BigDecimal(it).setScale(2, java.math.RoundingMode.HALF_EVEN).toPlainString() } ?: "成本未知")
-                ValueBlock(
-                    label = androidx.compose.ui.res.stringResource(
-                        com.componentvault.android.R.string.inventory_usage_remaining,
-                    ),
-                    value = component.quantity.toString(),
-                )
-                ValueBlock(
-                    label = androidx.compose.ui.res.stringResource(
-                        com.componentvault.android.R.string.inventory_usage_issued,
-                    ),
-                    value = detail.issuedQuantity.toString(),
-                )
-                ValueBlock(
-                    label = strings.inventory.metricMinStock,
-                    value = component.minStock.toString(),
-                )
-                ValueBlock(
-                    label = strings.common.labelUpdated,
-                    value = formatShortLocalTimestamp(component.updatedAt),
-                )
-            }
-        }
-        item {
-            SectionPane(title = strings.inventory.detailLocationTitle) {
-                if (detail.allocations.isEmpty()) {
-                    ValueBlock(
-                        label = strings.common.fieldLocation,
-                        value = displayLocationName(component.location, storageLocations, strings.common.labelNotConfigured),
-                    )
-                } else {
-                    detail.allocations.forEach { allocation ->
-                        ValueBlock(
-                            label = allocation.locationName.ifBlank { allocation.locationId },
-                            value = allocation.quantity.toString(),
-                        )
-                    }
-                }
+        item(key = "cost_${component.id}") {
+            InventoryDetailSection(title = stringResource(R.string.inventory_actual_cost_title),
+                modifier = Modifier.testTag("inventory_detail_actual_cost")) {
+                InventoryDetailFieldGrid(listOf(
+                    stringResource(R.string.inventory_unit_cost_cny) to
+                        (component.inventoryUnitCost ?: stringResource(R.string.inventory_cost_unknown)),
+                    stringResource(R.string.inventory_value_cny) to
+                        (com.componentvault.android.data.InventoryCost.amount(component.inventoryUnitCost, component.quantity)
+                            ?.let { java.math.BigDecimal(it).setScale(2, java.math.RoundingMode.HALF_EVEN).toPlainString() }
+                            ?: stringResource(R.string.inventory_cost_unknown)),
+                ))
             }
         }
         com.componentvault.android.model.ReferencePriceNotes.display(
             component.description, priceLanguage, { formatShortLocalTimestamp(it) },
         )?.let { price ->
-            item {
-                SectionPane(title = androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.catalog_reference_price)) {
+            item(key = "reference_${component.id}") {
+                InventoryDetailSection(title = stringResource(R.string.catalog_reference_price)) {
                     Text(price, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
+        item(key = "usage_${component.id}") {
+            InventoryDetailSection(title = stringResource(R.string.inventory_usage_title)) {
+                Column {
+                    InventoryDetailValueRow(stringResource(R.string.inventory_usage_remaining), component.quantity.toString())
+                    InventoryDetailValueRow(stringResource(R.string.inventory_usage_issued), detail.issuedQuantity.toString())
+                }
+            }
+        }
         item {
-            SectionPane(title = strings.inventory.detailNotesTitle) {
+            InventoryDetailSection(title = strings.inventory.detailNotesTitle) {
+                val notes = remember(component.description) {
+                    component.description.lineSequence()
+                        .filterNot(detailPhotoReferenceLine::matches)
+                        .joinToString("\n")
+                }
                 Text(
-                    text = component.description.ifBlank { strings.common.labelNoDescription },
+                    text = notes.ifBlank { strings.common.labelNoDescription },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         item {
-            SectionPane(title = strings.inventory.detailRecentMovementsTitle) {
+            InventoryDetailSection(title = strings.inventory.detailRecentMovementsTitle) {
                 if (detail.recentMovements.isEmpty()) {
                     EmptyPane(strings.inventory.detailRecentMovementsEmpty)
                 } else {
-                    detail.recentMovements.forEachIndexed { index, movement ->
-                        if (index > 0) {
-                            HorizontalDivider()
-                        }
-                        Column(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                MovementTypePill(movement.movementType)
-                                MovementQuantityPill(movement)
-                            }
-                            Text(
-                                text = movement.reason.ifBlank { strings.common.labelNoReasonRecorded },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = movement.note.ifBlank { strings.common.labelNoNote },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = formatShortLocalTimestamp(movement.happenedAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    Column {
+                        detail.recentMovements.forEachIndexed { index, movement ->
+                            VaultMovementLogRow(movement, storageLocations, showDivider = index < detail.recentMovements.lastIndex)
                         }
                     }
                 }
             }
         }
+        if (onAddComponent != null) {
+            item(key = "detail_other_actions") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onAddComponent) { Text(strings.common.actionImport) }
+                    if (onDetailAction != null) {
+                        TextButton(onClick = { onRecordMovement(component.id) }) { Text(strings.common.actionRecordMovement) }
+                    }
+                }
+            }
+        }
+        item(key = "delete_${component.id}") {
+            val colors = MaterialTheme.colorScheme
+            TextButton(
+                onClick = { onRequestDeleteComponent(component.id) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("inventory_detail_delete"),
+                shape = RoundedCornerShape(15.dp),
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                    containerColor = colors.surfaceVariant, contentColor = colors.error,
+                ),
+            ) {
+                Text(strings.common.actionDelete)
+            }
+        }
     }
+}
+
+@Composable
+private fun InventoryDetailValueRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }

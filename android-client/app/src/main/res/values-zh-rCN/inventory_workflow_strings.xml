@@ -1,0 +1,13 @@
+<resources>
+    <string name="inventory_purchase_unit">购买单价</string>
+    <string name="inventory_purchase_total">购买总金额</string>
+    <string name="inventory_valuation_unit">补录单价</string>
+    <string name="inventory_valuation_total">补录当前总额</string>
+    <string name="inventory_valuation_total_cny">补录当前库存总额（CNY）</string>
+    <string name="inventory_valuation_unit_cny">补录当前库存单价（CNY）</string>
+    <string name="inventory_purchase_unknown_hint">留空表示成本未知；0 表示赠品。</string>
+    <string name="inventory_valuation_hint">留空保留现有成本；填写将按当前库存估值并记录调整，不修改历史采购。</string>
+    <string name="inventory_purchase_unit_cny">购买单价（CNY）</string>
+    <string name="inventory_projected_purchase_total">折算总金额（CNY）：%1$s</string>
+    <string name="inventory_projected_purchase_unit">折算单价（CNY）：%1$s</string>
+</resources>

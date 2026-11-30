@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="v2_bom_results_caption">Review matched materials, shortfalls and estimated costs</string>
+    <string name="v2_bom_import_hint">Review the columns and match materials to inventory</string>
+    <string name="v2_bom_saved_hint">Continue from saved material lists</string>
+    <string name="v2_bom_manual_hint">Build a material list from existing inventory</string>
+    <string name="v2_bom_cost_unmatched_line">%1$s: no inventory match</string>
+    <string name="v2_bom_cost_unknown_line">%1$s: unknown inventory cost</string>
+    <string name="v2_bom_cost_estimate_hint">This CNY estimate is based on the full required quantities, even for shortages. It excludes skipped materials, shipping, PCBs and processing.</string>
+    <string name="v2_bom_release_title">Confirm batch outbound</string>
+    <string name="v2_bom_release_confirm_hint">Review quantities and locations before confirming the stock change.</string>
+    <string name="v2_bom_release_missing_sku">Unmatched</string>
+    <string name="v2_bom_confirm">Confirm</string>
+    <string name="v2_bom_ready_shortage">Ready %1$d · Shortage %2$d</string>
+    <string name="v2_bom_unmatched_skipped">Unmatched %1$d · Skipped %2$d</string>
+    <string name="v2_bom_back_to_results">Return to matching results</string>
+    <string name="v2_bom_add_material">Add from inventory</string>
+    <string name="v2_bom_hide_material_search">Hide inventory search</string>
+    <string name="v2_bom_cost_compact">CNY %1$s per set · %2$s per batch · Missing costs %3$d</string>
+    <string name="v2_bom_cost_compact_known">Known cost (CNY) %1$s per set · %2$s per batch · Missing costs %3$d</string>
+    <string name="v2_bom_show_cost_details">Cost details</string>
+    <string name="v2_bom_hide_cost_details">Hide cost details</string>
+    <string name="v2_bom_resolve_first">Resolve %1$d items first</string>
+    <string name="v2_bom_release_completed">Batch issued</string>
+</resources>

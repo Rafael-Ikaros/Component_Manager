@@ -38,6 +38,23 @@ class BomImportSessionTest {
         repository = InventoryRepository(context)
     }
 
+    @Test fun emptyManualDraftDoesNotRequireExitConfirmation() {
+        val session = BomImportSession()
+        val draft = emptyProjectMaterials("Board")
+        session.activePreset.value = draft
+        session.projectName.value = "Board"
+        assertFalse(session.hasExitProgress())
+
+        session.projectName.value = "New name"
+        assertTrue(session.hasExitProgress())
+        session.projectName.value = "Board"
+        session.productionSets.value = "2"
+        assertTrue(session.hasExitProgress())
+        session.productionSets.value = "1"
+        session.fileBytes.value = byteArrayOf(1)
+        assertTrue(session.hasExitProgress())
+    }
+
     @Test fun keptBomPreviewRefreshesOnceWithoutDroppingUserChoices() {
         val session = BomImportSession()
         val parsed = BomParseResult(

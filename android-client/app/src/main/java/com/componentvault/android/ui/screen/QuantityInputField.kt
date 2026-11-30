@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -57,7 +56,7 @@ internal fun QuantityInputField(
     val decreaseLabel = stringResource(R.string.quantity_step_decrease)
     val increaseLabel = stringResource(R.string.quantity_step_increase)
 
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier, verticalAlignment = Alignment.Bottom) {
         IconButton(
             onClick = { onValueChange(stepQuantityText(value, -1, minimum, maximum, skipZero)) },
             enabled = decreaseEnabled,
@@ -65,7 +64,7 @@ internal fun QuantityInputField(
         ) {
             Text("−", style = MaterialTheme.typography.titleLarge)
         }
-        OutlinedTextField(
+        SettingsTextField(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier.weight(1f).then(

@@ -6,6 +6,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,23 +16,21 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
 import com.componentvault.android.data.BatchJlcCommitPlanner
@@ -82,8 +83,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 private enum class BatchPage { Capture, Review, Pending }
 private enum class ProcessScope { Captured, Pending }
+private data class BatchNotice(val message: String, val canOpenPending: Boolean = false)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun BatchJlcInboundScreen(
     appPreferences: AppPreferences,
@@ -108,7 +110,7 @@ internal fun BatchJlcInboundScreen(
     var scannerSettings by remember { mutableStateOf(scannerSettingsStore.load()) }
     var showScannerSettings by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf("") }
-    var dialogMessage by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<BatchNotice?>(null) }
     var processing by remember { mutableStateOf(false) }
     var committing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -117,6 +119,9 @@ internal fun BatchJlcInboundScreen(
     var processJob by remember { mutableStateOf<Job?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
+    var importLocation by rememberSaveable(appPreferences.suggestedImportLocation) {
+        mutableStateOf(appPreferences.suggestedImportLocation)
+    }
     var processedCount by remember { mutableStateOf(0) }
     var processTotal by remember { mutableStateOf(0) }
     var summaryExpanded by rememberSaveable { mutableStateOf(false) }
@@ -140,7 +145,7 @@ internal fun BatchJlcInboundScreen(
                 if (revision == saveRevision.get()) {
                     saveFailed = true
                     scanner = false
-                    dialogMessage = context.getString(R.string.batch_save_failed)
+                    notice = BatchNotice(context.getString(R.string.batch_save_failed))
                 }
             } finally {
                 if (revision == saveRevision.get()) saving = false
@@ -353,7 +358,9 @@ internal fun BatchJlcInboundScreen(
             lookupNotices.values.distinct().takeIf { it.isNotEmpty() }?.let { notices ->
                 message = notices.joinToString("\n")
             }
-            if (pendingCount > 0) dialogMessage = context.getString(R.string.batch_pending_dialog, pendingCount)
+            if (pendingCount > 0) {
+                notice = BatchNotice(context.getString(R.string.batch_pending_dialog, pendingCount), canOpenPending = true)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -422,7 +429,7 @@ internal fun BatchJlcInboundScreen(
     fun requestDismiss() {
         scope.launch {
             pendingSave?.join()
-            if (!saveFailed) onDismiss() else dialogMessage = context.getString(R.string.batch_save_failed)
+            if (!saveFailed) onDismiss() else notice = BatchNotice(context.getString(R.string.batch_save_failed))
         }
     }
     if (scanner && loaded && !loadFailed) {
@@ -458,6 +465,7 @@ internal fun BatchJlcInboundScreen(
     }
     val reviewSummary = planResult.getOrNull()?.groupBy { it.sku to it.location }.orEmpty()
     val reviewSkuCount = reviewSummary.keys.map { it.first }.distinct().size
+    val selectedQuantity = planResult.getOrNull()?.sumOf { it.quantity.toLong() }
 
     fun retryPending() {
         val token = generation
@@ -468,9 +476,9 @@ internal fun BatchJlcInboundScreen(
         committing = true
         scope.launch {
             try {
-                val result = repository.commitBatchJlc(draft.sessionId, selectedReady)
+                val result = repository.commitBatchJlc(draft.sessionId, selectedReady, importLocation.takeIf(String::isNotBlank))
                 message = result.message
-                if (!result.isSuccess) dialogMessage = result.message
+                if (!result.isSuccess) notice = BatchNotice(result.message)
                 if (result.isSuccess) {
                     val receipts = repository.loadBatchJlcReceipts(draft.sessionId)
                     save(draft.copy(rows = draft.rows.map {
@@ -482,30 +490,30 @@ internal fun BatchJlcInboundScreen(
         }
     }
 
-    SecondaryPageScaffold(
+    SettingsRouteScaffold(
         title = stringResource(R.string.batch_title),
         onBack = ::requestDismiss,
         navigationEnabled = !processing && !committing,
         bottomBar = {
         Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (page) {
                 BatchPage.Pending -> OutlinedButton(
                     onClick = ::retryPending,
                     enabled = visibleRows.isNotEmpty() && !busy,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(15.dp),
                 ) { Text(stringResource(R.string.batch_retry_pending)) }
                 BatchPage.Review -> Button(
                     onClick = ::commitSelected,
                     enabled = selectedReady.isNotEmpty() && planResult.isSuccess && !busy && !saveFailed,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(15.dp),
                 ) { Text(stringResource(if (selectedReady.any { it.id.startsWith("order-") }) R.string.lcsc_order_commit_action else R.string.batch_commit)) }
                 BatchPage.Capture -> Unit
             }
-            TextButton(onClick = { confirmClear = true }, enabled = !processing && !committing,
-                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.batch_clear)) }
             if (saveFailed) OutlinedButton(onClick = { save(draft) }, enabled = !saving,
                 modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.batch_retry_save)) }
         }
@@ -513,37 +521,41 @@ internal fun BatchJlcInboundScreen(
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).testTag("batch_inbound_list"),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val colors = MaterialTheme.colorScheme
                     BatchPage.entries.forEach { candidate ->
-                        item(key = candidate.name) {
-                            val count = draft.rows.count { it.status == when (candidate) {
-                                BatchPage.Capture -> BatchJlcStatus.Captured
-                                BatchPage.Review -> BatchJlcStatus.Ready
-                                BatchPage.Pending -> BatchJlcStatus.Pending
-                            } }
-                            FilterChip(selected = page == candidate, onClick = { page = candidate }, enabled = !busy,
-                                label = { Text(stringResource(candidate.labelRes(), count)) })
+                        val status = when (candidate) {
+                            BatchPage.Capture -> BatchJlcStatus.Captured
+                            BatchPage.Review -> BatchJlcStatus.Ready
+                            BatchPage.Pending -> BatchJlcStatus.Pending
                         }
+                        val count = draft.rows.count { it.status == status }
+                        FilterChip(
+                            selected = page == candidate,
+                            onClick = { page = candidate },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = colors.surface,
+                                labelColor = colors.onSurface,
+                                selectedContainerColor = colors.primaryContainer,
+                                selectedLabelColor = colors.onPrimaryContainer,
+                            ),
+                            label = { Text(stringResource(candidate.labelRes(), count)) },
+                        )
                     }
                 }
             }
             if (message.isNotBlank()) item { Text(message, color = MaterialTheme.colorScheme.primary) }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        val retryScope = if (page == BatchPage.Capture) ProcessScope.Captured else ProcessScope.Pending
-                        processJob = scope.launch { processRows(retryScope, generation) }
-                    }, enabled = !processing && !committing) { Text(stringResource(R.string.catalog_retry_eda)) }
-                    draft.rows.asSequence().mapNotNull { LcscPublicCatalog.domesticSearchUrl(it.sku) }.firstOrNull()?.let { url ->
-                        TextButton(onClick = { uriHandler.openUri(url) }) {
-                            Text(stringResource(R.string.catalog_open_domestic_browser))
-                        }
-                    }
-                }
+            if (page == BatchPage.Review && importLocation.isNotBlank()) item {
+                Text("本次入库库位：${locations.firstOrNull { it.id == importLocation }?.name ?: importLocation}",
+                    style = MaterialTheme.typography.bodyMedium)
             }
             if (processing || committing) {
                 item {
@@ -564,6 +576,11 @@ internal fun BatchJlcInboundScreen(
                     }
                 }
             }
+            if (page == BatchPage.Capture) item {
+                if (!busy) GeneralImportLocationPicker(importLocation, { importLocation = it }, locations)
+                else Text(locations.firstOrNull { it.id == importLocation }?.name.orEmpty())
+                Text("未选库位时按元件种类和封装自动分配。", style = MaterialTheme.typography.bodySmall)
+            }
             when (page) {
                 BatchPage.Capture -> {
                     item {
@@ -574,17 +591,21 @@ internal fun BatchJlcInboundScreen(
                             Button(
                                 onClick = { scanner = true },
                                 enabled = loaded && !busy,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(15.dp),
                             ) { Text(stringResource(R.string.batch_scan)) }
                             OutlinedButton(
                                 onClick = { showScannerSettings = true },
                                 enabled = !busy,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(15.dp),
                             ) { Text(stringResource(R.string.batch_scanner_settings)) }
                         }
                     }
                     item {
                         OutlinedButton(onClick = { codeImportError = null; showCodeImport = true },
-                            enabled = loaded && !busy, modifier = Modifier.fillMaxWidth()) {
+                            enabled = loaded && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(15.dp)) {
                             Text(stringResource(R.string.batch_codes_title))
                         }
                     }
@@ -592,29 +613,33 @@ internal fun BatchJlcInboundScreen(
                         OutlinedButton(
                             onClick = { orderPicker.launch(arrayOf("*/*")) },
                             enabled = loaded && !busy,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(15.dp),
                         ) { Text(stringResource(R.string.lcsc_order_import_action)) }
                     }
                     item { OutlinedButton(onClick = {
                         val token = generation
                         processJob = scope.launch { processRows(ProcessScope.Captured, token) }
                     }, enabled = draft.rows.any { it.status == BatchJlcStatus.Captured } && !busy,
-                        modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.batch_finish_capture)) } }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(15.dp)) { Text(stringResource(R.string.batch_finish_capture)) } }
                     item { Text(stringResource(R.string.batch_saved_count, draft.rows.size)) }
                 }
                 BatchPage.Review, BatchPage.Pending -> {
                     if (page == BatchPage.Review) {
-                        if (selectedReady.isNotEmpty() && planResult.isSuccess) {
-                            item(key = "purchase-summary") { BatchPurchaseSummary(selectedReady) }
-                        }
                         item(key = "review-summary-control") {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(stringResource(R.string.batch_layout_summary_count, selectedReady.size, reviewSkuCount))
-                                TextButton(onClick = { summaryExpanded = !summaryExpanded }) {
-                                    Text(stringResource(
-                                        if (summaryExpanded) R.string.batch_layout_summary_collapse
-                                        else R.string.batch_layout_summary_expand,
-                                    ))
+                                if (selectedReady.isNotEmpty() && selectedQuantity != null) {
+                                    Text(stringResource(R.string.batch_selected_quantity, selectedQuantity),
+                                        style = MaterialTheme.typography.titleSmall)
+                                    BatchPurchaseSummary(selectedReady)
+                                    TextButton(onClick = { summaryExpanded = !summaryExpanded }) {
+                                        Text(stringResource(
+                                            if (summaryExpanded) R.string.batch_layout_summary_collapse
+                                            else R.string.batch_layout_summary_expand,
+                                        ))
+                                    }
                                 }
                             }
                         }
@@ -641,6 +666,20 @@ internal fun BatchJlcInboundScreen(
                     }
                 }
             }
+            draft.rows.asSequence().mapNotNull { LcscPublicCatalog.domesticSearchUrl(it.sku) }.firstOrNull()?.let { url ->
+                item {
+                    TextButton(onClick = { uriHandler.openUri(url) }, enabled = !busy) {
+                        Text(stringResource(R.string.catalog_open_domestic_browser))
+                    }
+                }
+            }
+            if ((page == BatchPage.Capture && draft.rows.isNotEmpty()) || loadFailed || saveFailed) {
+                item {
+                    TextButton(onClick = { confirmClear = true }, enabled = !processing && !committing && !saving) {
+                        Text(stringResource(R.string.batch_clear))
+                    }
+                }
+            }
         }
     }
     if (showCodeImport && loaded && !loadFailed) BatchCodeImportDialog(
@@ -657,6 +696,7 @@ internal fun BatchJlcInboundScreen(
         },
     )
     if (confirmClear) AlertDialog(
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = { confirmClear = false }, title = { Text(stringResource(R.string.batch_clear_title)) },
         text = { Text(stringResource(R.string.batch_clear_detail)) },
         confirmButton = { Button(onClick = {
@@ -666,7 +706,10 @@ internal fun BatchJlcInboundScreen(
             saving = true
             pendingSave = scope.launch {
                 try { withContext(Dispatchers.IO) { saveMutex.withLock { store.clear(); store.save(fresh) } } }
-                catch (_: Exception) { saveFailed = true; dialogMessage = context.getString(R.string.batch_save_failed) }
+                catch (_: Exception) {
+                    saveFailed = true
+                    notice = BatchNotice(context.getString(R.string.batch_save_failed))
+                }
                 finally { saving = false }
             }
             confirmClear = false; page = BatchPage.Capture
@@ -682,14 +725,28 @@ internal fun BatchJlcInboundScreen(
             showScannerSettings = false
         },
     )
-    dialogMessage?.let { detail -> AlertDialog(
-        onDismissRequest = { dialogMessage = null },
-        title = { Text(stringResource(R.string.batch_attention_title)) }, text = { Text(detail) },
-        confirmButton = { Button(onClick = { dialogMessage = null; page = BatchPage.Pending }) {
-            Text(stringResource(R.string.batch_open_pending))
-        } },
-        dismissButton = { TextButton(onClick = { dialogMessage = null }) { Text(stringResource(R.string.action_close)) } },
-    ) }
+    notice?.let { detail ->
+        val closeNotice = { notice = null }
+        AlertDialog(
+            containerColor = MaterialTheme.colorScheme.surface,
+            onDismissRequest = closeNotice,
+            title = { Text(stringResource(R.string.batch_attention_title)) },
+            text = { Text(detail.message) },
+            confirmButton = {
+                if (detail.canOpenPending) {
+                    Button(onClick = {
+                        closeNotice()
+                        page = BatchPage.Pending
+                    }) { Text(stringResource(R.string.batch_open_pending)) }
+                } else {
+                    TextButton(onClick = closeNotice) { Text(stringResource(R.string.action_close)) }
+                }
+            },
+            dismissButton = if (detail.canOpenPending) {
+                { TextButton(onClick = closeNotice) { Text(stringResource(R.string.action_close)) } }
+            } else null,
+        )
+    }
 }
 
 @Composable
@@ -701,6 +758,7 @@ private fun BatchScannerSettingsDialog(
     var draft by remember(settings) { mutableStateOf(settings) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(stringResource(R.string.batch_scanner_settings)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -775,9 +833,11 @@ private fun BatchPurchaseSummary(rows: List<BatchJlcRow>) {
 private fun BatchRowCard(row: BatchJlcRow, ready: Boolean, locations: List<StorageLocationRecord>, enabled: Boolean,
     onUpdate: (BatchJlcRow) -> Unit, onRemove: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row { Checkbox(row.selected, { onUpdate(row.copy(selected = it)) }, enabled = ready && enabled)
-            Text(row.sku.ifBlank { stringResource(R.string.batch_unrecognized) }, style = MaterialTheme.typography.titleMedium) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            if (ready) Checkbox(row.selected, { onUpdate(row.copy(selected = it)) }, enabled = enabled)
+            Text(row.sku.ifBlank { stringResource(R.string.batch_unrecognized) }, style = MaterialTheme.typography.titleSmall)
+        }
         val locationLabel = when {
             row.status == BatchJlcStatus.Committed -> "已入库"
             row.location.isBlank() -> "待自动匹配"
@@ -812,7 +872,8 @@ private fun BatchRowCard(row: BatchJlcRow, ready: Boolean, locations: List<Stora
                 Text(stringResource(R.string.movements_batch_remove_action))
             }
         }
-    } }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
     if (editing) BatchEditDialog(row, locations, onDismiss = { editing = false }) { changed -> onUpdate(changed); editing = false }
 }
 
@@ -832,14 +893,15 @@ private fun BatchEditDialog(row: BatchJlcRow, locations: List<StorageLocationRec
     val resolvedLocation = WarehouseTreeRepository.resolveComponentLocation(category, packageName, locations)
     val valid = LcscPublicCatalog.normalizeSku(sku) != null && quantityValue != null &&
         resolvedLocation != null && name.isNotBlank() && category.isNotBlank() && packageName.isNotBlank()
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_review_title else R.string.batch_edit_title)) }, text = {
+    AlertDialog(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface, title = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_review_title else R.string.batch_edit_title)) }, text = {
         Column(
             Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
                 .imePadding().testTag("batch_edit_fields"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(sku, { sku = it.uppercase() }, label = { Text(stringResource(R.string.batch_sku)) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(quantity, { quantity = it }, label = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_quantity else R.string.batch_quantity)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(sku, { sku = it.uppercase() }, label = { Text(stringResource(R.string.batch_sku)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(quantity, { quantity = it }, label = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_quantity else R.string.batch_quantity)) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             if (row.id.startsWith("order-")) Text(stringResource(R.string.lcsc_order_purchase_hint))
             PurchaseCostFields(
                 text = purchase.display(purchaseIsUnit, quantityValue),
@@ -860,9 +922,9 @@ private fun BatchEditDialog(row: BatchJlcRow, locations: List<StorageLocationRec
             Text("自动匹配库位：${resolvedLocation?.let { id -> locations.firstOrNull { it.id == id }?.name } ?: "未匹配"}",
                 color = if (resolvedLocation == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.field_name)) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(category, { category = it }, label = { Text(stringResource(R.string.field_category)) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(packageName, { packageName = it }, label = { Text(stringResource(R.string.field_package)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(name, { name = it }, label = { Text(stringResource(R.string.field_name)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(category, { category = it }, label = { Text(stringResource(R.string.field_category)) }, modifier = Modifier.fillMaxWidth())
+            SettingsTextField(packageName, { packageName = it }, label = { Text(stringResource(R.string.field_package)) }, modifier = Modifier.fillMaxWidth())
         }
     }, confirmButton = { Button(enabled = purchaseTotal.isSuccess, onClick = {
         val skuChanged = !sku.equals(row.sku, true)

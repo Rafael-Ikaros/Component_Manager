@@ -29,6 +29,7 @@ internal class BomImportSession : ViewModel() {
     val inspection = mutableStateOf<BomTableInspection?>(null)
     val columnMapping = mutableStateOf<BomColumnMapping?>(null)
     val preview = mutableStateOf<BomReleasePreview?>(null)
+    val showBomSetup = mutableStateOf(false)
     val hubPreview = mutableStateOf<ComponentHubParseResult?>(null)
     val selections = mutableStateOf<Map<String, String>>(emptyMap())
     val searchQueries = mutableStateOf<Map<String, String>>(emptyMap())
@@ -57,12 +58,19 @@ internal class BomImportSession : ViewModel() {
 
     fun token(): Long = generation
 
+    fun hasExitProgress(): Boolean {
+        if (fileBytes.value != null || hubPreview.value != null) return true
+        val parsed = activePreset.value?.parsed ?: return false
+        return parsed.requirements.isNotEmpty() || projectName.value != parsed.projectName ||
+            productionSets.value != parsed.productionSets.toString()
+    }
+
     fun isCurrent(token: Long): Boolean = initialized && generation == token
 
     /** Rebuild a kept BOM preview from current inventory when its screen is reopened. */
     fun consumeRetainedPreviewRefresh(mode: BomImportMode?): Boolean {
         val refresh = retainOnExit && entryMode == mode && selectedMode.value == BomImportMode.Bom &&
-            preview.value != null && !releaseApplied.value
+            preview.value != null && !showBomSetup.value && !releaseApplied.value
         retainOnExit = false
         return refresh
     }
@@ -93,6 +101,7 @@ internal class BomImportSession : ViewModel() {
         inspection.value = null
         columnMapping.value = null
         preview.value = null
+        showBomSetup.value = false
         hubPreview.value = null
         selections.value = emptyMap()
         searchQueries.value = emptyMap()

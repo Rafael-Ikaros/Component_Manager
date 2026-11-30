@@ -5,6 +5,7 @@ import android.app.Application
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -12,9 +13,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -66,6 +69,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -114,6 +118,12 @@ class BluetoothLabelPrintUiTest {
         compose.onNodeWithTag("label_print_open").performClick()
         waitForPrintableConfirmation()
         openEditor()
+    }
+
+    private fun waitForSavedQueue() {
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("print_queue_list")).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun pairTestPrinters(vararg printers: Pair<String, String>) {
@@ -352,7 +362,7 @@ class BluetoothLabelPrintUiTest {
             .performScrollTo().performTextReplacement("Custom display")
         compose.onNodeWithTag("label_content_done").assertIsDisplayed().performClick()
         compose.onNodeWithText(context.getString(R.string.label_ui_position)).performClick()
-        compose.onNodeWithText(context.getString(R.string.label_ui_advanced)).performClick()
+        compose.onNodeWithText(context.getString(R.string.label_ui_advanced)).performScrollTo().performClick()
         val x = compose.onNodeWithText(context.getString(R.string.label_editor_x)).performScrollTo()
         val originalX = x.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
         x.performTextReplacement("999")
@@ -420,7 +430,7 @@ class BluetoothLabelPrintUiTest {
             back.performClick()
             waitForPrintableConfirmation()
             submit.performClick()
-            compose.waitUntil(10_000) { store.load().items.isNotEmpty() }
+            waitForSavedQueue()
             val elements = requireNotNull(store.load().items.single().design).elements.associateBy { it.id }
             assertEquals(LabelFont.Bold, elements.getValue("name").font)
             assertEquals(12.5f, elements.getValue("name").fontSizePt)
@@ -488,8 +498,9 @@ class BluetoothLabelPrintUiTest {
             compose.onAllNodesWithTag("label_element_qr").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(context.getString(R.string.label_ui_position)).performClick()
-        compose.onNodeWithTag("label_select_qr").assertIsDisplayed().performClick().assertIsSelected()
-        compose.onNodeWithText(context.getString(R.string.label_ui_advanced)).performClick()
+        compose.onNodeWithTag("label_element_qr").assertIsDisplayed()
+        compose.onNodeWithTag("label_select_qr").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        compose.onNodeWithText(context.getString(R.string.label_ui_advanced)).performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.label_editor_x)).performScrollTo()
         compose.onNodeWithText(context.getString(R.string.label_editor_x)).assertIsDisplayed()
         LabelPrintQueueStore(context).clear()
@@ -505,7 +516,7 @@ class BluetoothLabelPrintUiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("label_element_name").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("label_element_name").performClick()
         compose.onNodeWithText(context.getString(R.string.label_ui_position)).performClick()
-        compose.onNodeWithText(context.getString(R.string.label_ui_advanced)).performClick()
+        compose.onNodeWithText(context.getString(R.string.label_ui_advanced)).performScrollTo().performClick()
         val x = compose.onNodeWithText(context.getString(R.string.label_editor_x)).performScrollTo()
         val originalX = x.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
         val y = compose.onNodeWithText(context.getString(R.string.label_editor_y))
@@ -567,6 +578,71 @@ class BluetoothLabelPrintUiTest {
         LabelPrintQueueStore(context).clear()
     }
     @Test
+    fun dedicatedPrinterEntryDoesNotOpenALabelDraft() {
+        val queue = LabelPrintQueueStore(context)
+        queue.clear()
+        val paper = M1TestPaperProfile(40f, 50f, offsetXmm = 2f)
+        val presets = LabelPaperPresetStore(context)
+        presets.saveLast(paper)
+        setLabelContent {
+            MaterialTheme {
+                BluetoothLabelPrintScreen(emptyList(), null, entry = LabelPrintEntry.Printers, onDismiss = {})
+            }
+        }
+        val refresh = context.getString(R.string.bluetooth_label_print_refresh_devices)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(refresh).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(refresh).assertExists()
+        compose.onNodeWithTag("label_print_open").assertDoesNotExist()
+        compose.onNodeWithTag("print_label_preview").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(paper, presets.last())
+            assertTrue(queue.load().items.isEmpty())
+        }
+    }
+
+    @Test
+    fun dedicatedQueueEntryDoesNotFallBackToAnEditorWhenEmpty() {
+        LabelPrintQueueStore(context).clear()
+        setLabelContent {
+            MaterialTheme {
+                BluetoothLabelPrintScreen(emptyList(), null, entry = LabelPrintEntry.Queue, onDismiss = {})
+            }
+        }
+        val empty = context.getString(R.string.label_flow_queue_empty)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(empty).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(empty).assertIsDisplayed()
+        compose.onNodeWithTag("label_print_open").assertDoesNotExist()
+    }
+
+    @Test
+    fun templateOffersExplicitResumeForAnInterruptedQueue() {
+        val store = LabelPrintQueueStore(context)
+        val seed = ComponentLabelSeed("RESUME", "Resistor", "Passive", "0603", "A", 1, 0)
+        val queue = LabelPrintQueue.create(listOf(seed to 1))
+        val first = queue.items.first()
+        store.save(queue.update(first.id, LabelPrintItemState.Sending, ""))
+        setLabelContent {
+            MaterialTheme {
+                BluetoothLabelPrintScreen(
+                    emptyList(), null, initialToolTemplate = LabelToolTemplate.Qr,
+                    entry = LabelPrintEntry.Template, onDismiss = {},
+                )
+            }
+        }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("label_open_existing_queue").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("print_queue_list").assertDoesNotExist()
+        compose.onNodeWithTag("label_open_existing_queue").performClick()
+        waitForSavedQueue()
+        compose.onNodeWithTag("print_queue_start").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(LabelPrintItemState.Uncertain, store.load().items.single().state)
+        }
+        store.clear()
+    }
+
+    @Test
     fun labelToolOpensSelectedTemplateDirectly() {
         var selected: LabelToolTemplate? = null
         setLabelContent {
@@ -574,7 +650,7 @@ class BluetoothLabelPrintUiTest {
                 LabelToolTemplatePicker(onSelect = { selected = it }, onBack = {})
             }
         }
-        compose.onNodeWithText(context.getString(R.string.label_tool_text)).performClick()
+        compose.onNodeWithText(context.getString(R.string.label_tool_text)).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(LabelToolTemplate.Text, selected) }
     }
     @Test
@@ -647,22 +723,33 @@ class BluetoothLabelPrintUiTest {
 
     @Test
     fun emptySavedQueueWithoutNewLabelIntentKeepsRotation() {
-        val store = LabelPrintQueueStore(context)
-        LabelPaperPresetStore(context) // Complete migration before clearing the more recent paper selection.
-        val paperPreferences = context.getSharedPreferences("m1_label_print", Context.MODE_PRIVATE)
+        val fixtureContext = object : ContextWrapper(compose.activity) {
+            private val fixtureFiles = File(context.filesDir, "empty-queue-rotation").apply { mkdirs() }
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = fixtureFiles
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("empty-queue-rotation-$name", mode)
+        }
+        val store = LabelPrintQueueStore(fixtureContext)
+        val paper = M1TestPaperProfile(40f, 60f, 90)
+        val papers = LabelPaperPresetStore(fixtureContext)
+        val paperPreferences = fixtureContext.getSharedPreferences("m1_label_print", Context.MODE_PRIVATE)
         paperPreferences.edit().remove("last_paper").commit()
-        store.save(LabelPrintQueue(paper = M1TestPaperProfile(40f, 60f, 90)))
+        store.save(LabelPrintQueue(paper = paper))
         try {
+            assertEquals(paper, store.load().paper)
+            assertEquals(null, papers.last())
+            val paperSummary = context.getString(R.string.label_ui_paper_summary, "40.0", "60.0", "90")
             setLabelContent {
-                MaterialTheme { BluetoothLabelPrintScreen(emptyList(), null, onDismiss = {}) }
+                CompositionLocalProvider(LocalContext provides fixtureContext) {
+                    MaterialTheme { BluetoothLabelPrintScreen(emptyList(), null, onDismiss = {}) }
+                }
             }
             compose.waitUntil(10_000) {
-                compose.onAllNodes(hasTestTag("label_editor_paper") and isEnabled())
+                compose.onAllNodes(hasTestTag("label_editor_paper") and isEnabled() and hasText(paperSummary))
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag("label_editor_paper").assertTextContains(
-                context.getString(R.string.label_ui_paper_summary, "40.0", "60.0", "90"),
-            )
+            compose.onNodeWithTag("label_editor_paper").assertTextContains(paperSummary)
         } finally {
             store.clear()
             paperPreferences.edit().remove("last_paper").commit()
@@ -715,7 +802,7 @@ class BluetoothLabelPrintUiTest {
                     paper = M1TestPaperProfile(40f, 60f),
                     media = LabelMediaType.Gap,
                     profile = LabelPrinterProfile.GenericCpcl,
-                    onApply = { value, _ -> selectedPaper = value },
+                    onApply = { value, _, savePreset -> selectedPaper = value; savePreset() },
                     onDismiss = {},
                 )
             }
@@ -755,7 +842,7 @@ class BluetoothLabelPrintUiTest {
         setLabelContent { MaterialTheme {
             LabelPaperPickerSheet(
                 paper = current, media = LabelMediaType.Gap, profile = LabelPrinterProfile.GenericCpcl,
-                onApply = { paper, _ -> selectedPaper = paper }, onDismiss = {},
+                onApply = { paper, _, savePreset -> selectedPaper = paper; savePreset() }, onDismiss = {},
             )
         } }
         compose.onNodeWithText("Legacy size").performScrollTo().performClick()
@@ -785,10 +872,11 @@ class BluetoothLabelPrintUiTest {
         compose.onNodeWithTag("label_paper_apply").performClick()
         waitForPrintableConfirmation()
         compose.onNodeWithTag("label_print_submit").performClick()
-        compose.waitUntil(10_000) { queue.load().items.isNotEmpty() }
-        assertEquals(paper, queue.load().paper)
-        assertEquals(seed, queue.load().items.single().seed)
-        assertEquals("Current resistor", queue.load().items.single().design!!.elements.first { it.id == "name" }.text)
+        waitForSavedQueue()
+        val saved = queue.load()
+        assertEquals(paper, saved.paper)
+        assertEquals(seed, saved.items.single().seed)
+        assertEquals("Current resistor", saved.items.single().design!!.elements.first { it.id == "name" }.text)
     }
 
     @Test
@@ -806,7 +894,7 @@ class BluetoothLabelPrintUiTest {
         }
         waitForPrintableConfirmation()
         compose.onNodeWithTag("label_print_submit").performClick()
-        compose.waitUntil(10_000) { store.load().items.size == 2 }
+        waitForSavedQueue()
         val items = store.load().items
         assertEquals(listOf("C100", "C200"), items.map { it.seed!!.sku })
         assertEquals(listOf("Resistor", "Capacitor"), items.map {
@@ -867,12 +955,15 @@ class BluetoothLabelPrintUiTest {
             if (visible.value) BluetoothLabelPrintScreen(emptyList(), seed, onDismiss = {})
         } }
         fun expectOffset(offset: LabelPrintOffset) {
+            val offsetSummary = context.getString(R.string.label_confirmation_offset_summary, offset.xMm, offset.yMm)
+            val paperSummary = context.getString(R.string.label_ui_paper_summary, "40.0", "60.0", "90")
+            val calibrationRow = hasTestTag("label_print_calibration") and isEnabled() and hasText(offsetSummary)
+            val paperRow = hasTestTag("label_print_paper") and isEnabled() and hasText(paperSummary, substring = true)
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithText(context.getString(R.string.label_confirmation_offset_summary,
-                    offset.xMm, offset.yMm)).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(calibrationRow).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodes(paperRow).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText(context.getString(R.string.label_ui_paper_summary,
-                "40.0", "60.0", "90"), substring = true, useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("label_print_paper").assertTextContains(paperSummary, substring = true)
             assertEquals(m1Offset, preferences.loadOffset(m1.first))
             assertEquals(p1Offset, preferences.loadOffset(p1.first))
         }

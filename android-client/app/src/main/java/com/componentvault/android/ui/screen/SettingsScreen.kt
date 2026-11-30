@@ -3,7 +3,13 @@ package com.componentvault.android.ui.screen
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,15 +28,29 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Surface
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,6 +68,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -55,25 +78,36 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.AppLocaleManager
 import com.componentvault.android.BuildConfig
 import com.componentvault.android.R
+import com.componentvault.android.data.GitHubReleaseInfo
 import com.componentvault.android.data.GitHubReleaseUpdateChecker
 import com.componentvault.android.data.ReleaseCheckResult
-import com.componentvault.android.data.ServerAccountLogin
 import com.componentvault.android.data.UpdateChannel
 import com.componentvault.android.data.UpdatePreferences
 import com.componentvault.android.model.AppLanguage
 import com.componentvault.android.model.AppPreferences
 import com.componentvault.android.model.ImportLearningSummary
 import com.componentvault.android.model.OcrEngineMode
+import com.componentvault.android.model.OperationResult
 import com.componentvault.android.model.SyncConfiguration
 import com.componentvault.android.model.StorageLocationRecord
+import com.componentvault.android.data.AppearanceMode
+import com.componentvault.android.data.AppearanceAccent
+import com.componentvault.android.ui.theme.LocalAppearance
+import com.componentvault.android.ui.theme.LocalOnAppearanceChange
+import com.componentvault.android.ui.theme.isDarkTheme
+import com.componentvault.android.ui.theme.vaultAccentColors
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.componentvault.android.data.ServerAccountLogin
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,10 +123,11 @@ internal fun SettingsRouteScreen(
     onDismiss: () -> Unit,
     onSaveSyncSettings: (String, String, Boolean, String) -> Unit,
     onSaveAppPreferences: (AppPreferences) -> Unit,
-    onTestConnection: (String, String, String) -> Unit,
+    onTestConnection: (String, String, String, (OperationResult) -> Unit) -> Unit,
     onSyncNow: () -> Unit,
     onClearImportLearningMappings: () -> Unit,
     storageLocations: List<StorageLocationRecord> = emptyList(),
+    localComponentCount: Int? = null,
 ) {
     val strings = vaultStrings()
     val canStepBackToSectionList = !layoutMode.showsListDetail && selectedSection != null
@@ -106,7 +141,7 @@ internal fun SettingsRouteScreen(
                     TextButton(
                         onClick = {
                             if (canStepBackToSectionList) {
-                                onSelectSection(null)
+                                onSelectSection(selectedSection?.parent)
                             } else {
                                 onDismiss()
                             }
@@ -138,6 +173,7 @@ internal fun SettingsRouteScreen(
             onSyncNow = onSyncNow,
             onClearImportLearningMappings = onClearImportLearningMappings,
             storageLocations = storageLocations,
+            localComponentCount = localComponentCount,
         )
     }
 }
@@ -155,10 +191,11 @@ internal fun SettingsScreen(
     onSelectSection: (SettingsSection?) -> Unit,
     onSaveSyncSettings: (String, String, Boolean, String) -> Unit,
     onSaveAppPreferences: (AppPreferences) -> Unit,
-    onTestConnection: (String, String, String) -> Unit,
+    onTestConnection: (String, String, String, (OperationResult) -> Unit) -> Unit,
     onSyncNow: () -> Unit,
     onClearImportLearningMappings: () -> Unit,
     storageLocations: List<StorageLocationRecord> = emptyList(),
+    localComponentCount: Int? = null,
 ) {
     SettingsContent(
         contentPadding = contentPadding,
@@ -176,6 +213,7 @@ internal fun SettingsScreen(
         onSyncNow = onSyncNow,
         onClearImportLearningMappings = onClearImportLearningMappings,
         storageLocations = storageLocations,
+        localComponentCount = localComponentCount,
     )
 }
 
@@ -192,15 +230,20 @@ internal fun SettingsContent(
     onSelectSection: (SettingsSection?) -> Unit,
     onSaveSyncSettings: (String, String, Boolean, String) -> Unit,
     onSaveAppPreferences: (AppPreferences) -> Unit,
-    onTestConnection: (String, String, String) -> Unit,
+    onTestConnection: (String, String, String, (OperationResult) -> Unit) -> Unit,
     onSyncNow: () -> Unit,
     onClearImportLearningMappings: () -> Unit,
     onManageLocations: (() -> Unit)? = null,
     onBackupRestore: (() -> Unit)? = null,
     onReviewSyncConflict: (() -> Unit)? = null,
     storageLocations: List<StorageLocationRecord> = emptyList(),
+    onOpenLabelTools: (() -> Unit)? = null,
+    onSplitLayoutChanged: (Boolean) -> Unit = {},
+    localComponentCount: Int? = null,
 ) {
     val strings = vaultStrings()
+    val context = LocalContext.current
+    var updateChannel by remember(context) { mutableStateOf(UpdatePreferences.readChannel(context)) }
     var serverUrl by rememberSaveable(syncConfiguration.serverBaseUrl) {
         mutableStateOf(syncConfiguration.serverBaseUrl)
     }
@@ -238,8 +281,14 @@ internal fun SettingsContent(
             }
         }
     }
+    var defaultImportLocation by rememberSaveable(appPreferences.defaultImportLocation) {
+        mutableStateOf(appPreferences.defaultImportLocation)
+    }
     var defaultImportMinStockText by rememberSaveable(appPreferences.defaultImportMinStock) {
         mutableStateOf(appPreferences.defaultImportMinStock.toString())
+    }
+    var rememberLastImportLocation by rememberSaveable(appPreferences.rememberLastImportLocation) {
+        mutableStateOf(appPreferences.rememberLastImportLocation)
     }
     var syncAfterLocalChanges by rememberSaveable(appPreferences.syncAfterLocalChanges) {
         mutableStateOf(appPreferences.syncAfterLocalChanges)
@@ -266,6 +315,9 @@ internal fun SettingsContent(
         mutableStateOf(appPreferences.appLanguage)
     }
     var showToken by rememberSaveable { mutableStateOf(false) }
+    val connectionFeedback = remember(serverUrl, externalServerUrl, apiToken) {
+        mutableStateOf<ConnectionTestFeedback?>(null)
+    }
     var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var showClearLearningConfirmation by rememberSaveable { mutableStateOf(false) }
 
@@ -273,17 +325,18 @@ internal fun SettingsContent(
         externalServerUrl.trim().trimEnd('/') != syncConfiguration.externalServerBaseUrl ||
         apiToken.trim() != syncConfiguration.apiToken || autoSyncEnabled != syncConfiguration.autoSyncEnabled
 
-    val saveDraft: (Boolean) -> Boolean = { applyLocale ->
+    val saveDraft: () -> Unit = {
         val minStock = defaultImportMinStockText.toIntOrNull()
         if (minStock == null || minStock < 0) {
             errorMessage = strings.forms.componentNonNegative
-            false
         } else {
             errorMessage = null
             onSaveSyncSettings(serverUrl, apiToken, autoSyncEnabled, externalServerUrl)
             onSaveAppPreferences(
-                AppPreferences(
+                appPreferences.copy(
+                    defaultImportLocation = defaultImportLocation.trim(),
                     defaultImportMinStock = minStock,
+                    rememberLastImportLocation = rememberLastImportLocation,
                     syncAfterLocalChanges = syncAfterLocalChanges,
                     enableLocalAutoRecognition = enableLocalAutoRecognition,
                     preferAggressiveAutoRecognition = preferAggressiveAutoRecognition,
@@ -291,13 +344,8 @@ internal fun SettingsContent(
                     enableServerJlcLookup = enableServerJlcLookup,
                     enablePublicJlcLookup = enablePublicJlcLookup,
                     ocrEngineMode = ocrEngineMode,
-                    appLanguage = appLanguage,
                 ),
             )
-            if (applyLocale) {
-                AppLocaleManager.apply(appLanguage)
-            }
-            true
         }
     }
 
@@ -312,12 +360,13 @@ internal fun SettingsContent(
             .padding(contentPadding)
             .consumeWindowInsets(contentPadding)
             .imePadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
     ) {
         // Budget the content left after the shell, insets and page margins.
         val showTwoPanes = layoutMode.showsListDetail && maxWidth >= 700.dp
+        androidx.compose.runtime.SideEffect { onSplitLayoutChanged(showTwoPanes) }
         BackHandler(enabled = !showTwoPanes && selectedSection != null) {
-            onSelectSection(null)
+            onSelectSection(selectedSection?.parent)
         }
         val detail: @Composable (Modifier) -> Unit = { modifier ->
             sectionStateHolder.SaveableStateProvider(section.name) {
@@ -327,8 +376,28 @@ internal fun SettingsContent(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (showTwoPanes && section.parent != null) {
+                        item {
+                            TextButton(onClick = { onSelectSection(section.parent) }) {
+                                Text(stringResource(R.string.appearance_title))
+                            }
+                        }
+                    }
+                    if (section == SettingsSection.Sync) {
+                        item(key = "sync-status") {
+                            SettingsSyncStatusPane(
+                                configuration = syncConfiguration,
+                                isBusy = isBusy,
+                                hasUnsavedConnection = hasUnsavedConnection,
+                                onSyncNow = onSyncNow,
+                                onReviewConflict = onReviewSyncConflict,
+                            )
+                        }
+                    }
                     settingsSectionDetailItems(
+                        onSelectSection = onSelectSection,
                         section = section,
+                        storageLocations = storageLocations,
                         showSectionHeading = showTwoPanes,
                         strings = strings,
                         serverUrl = serverUrl,
@@ -342,8 +411,16 @@ internal fun SettingsContent(
                         onLoginWithAccount = loginWithAccount,
                         autoSyncEnabled = autoSyncEnabled,
                         onAutoSyncChange = { autoSyncEnabled = it },
+                        defaultImportLocation = defaultImportLocation,
+                        suggestedImportLocation = appPreferences.copy(
+                            defaultImportLocation = defaultImportLocation,
+                            rememberLastImportLocation = rememberLastImportLocation,
+                        ).suggestedImportLocation,
+                        onDefaultImportLocationChange = { defaultImportLocation = it },
                         defaultImportMinStockText = defaultImportMinStockText,
                         onDefaultImportMinStockChange = { defaultImportMinStockText = it },
+                        rememberLastImportLocation = rememberLastImportLocation,
+                        onRememberLastImportLocationChange = { rememberLastImportLocation = it },
                         syncAfterLocalChanges = syncAfterLocalChanges,
                         onSyncAfterLocalChangesChange = { syncAfterLocalChanges = it },
                         enableLocalAutoRecognition = enableLocalAutoRecognition,
@@ -361,35 +438,34 @@ internal fun SettingsContent(
                         appLanguage = appLanguage,
                         onAppLanguageChange = { appLanguage = it },
                         importLearningSummary = importLearningSummary,
+                        updateChannel = updateChannel,
+                        onUpdateChannelChange = { channel ->
+                            UpdatePreferences.writeChannel(context, channel)
+                            updateChannel = channel
+                        },
                         showToken = showToken,
                         onToggleToken = { showToken = !showToken },
                         isBusy = isBusy,
-                        syncRunning = syncConfiguration.syncState == "Running",
-                        syncSummary = syncConfiguration.syncSummary,
                         errorMessage = errorMessage,
                         hasUnsavedConnection = hasUnsavedConnection,
-                        onSave = { saveDraft(true) },
-                        onTestConnection = {
-                            onTestConnection(serverUrl, apiToken, externalServerUrl)
+                        connectionFeedback = connectionFeedback.value,
+                        onSave = saveDraft,
+                        onSaveLanguage = {
+                            val language = appLanguage
+                            onSaveAppPreferences(appPreferences.copy(appLanguage = language))
+                            AppLocaleManager.apply(language)
                         },
-                        onSyncNow = {
-                            onSyncNow()
+                        onTestConnection = {
+                            connectionFeedback.value = ConnectionTestFeedback.Testing
+                            onTestConnection(serverUrl, apiToken, externalServerUrl) { result ->
+                                connectionFeedback.value = ConnectionTestFeedback.Finished(result)
+                            }
                         },
                         onClearImportLearningMappings = { showClearLearningConfirmation = true },
                     )
                     if (section == SettingsSection.Sync) {
-                        if (syncConfiguration.hasInventoryConflict && onReviewSyncConflict != null) {
-                            item {
-                                Button(
-                                    onClick = onReviewSyncConflict,
-                                    enabled = !isBusy,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(stringResource(R.string.sync_conflict_review_title))
-                                }
-                            }
-                        }
-                        item { SettingsSyncStatusPane(syncConfiguration) }
+                        item(key = "photo-status") { PhotoSyncSettings(syncConfiguration) }
+                        item(key = "sync-details") { SettingsSyncDetails(syncConfiguration) }
                     }
                 }
             }
@@ -417,10 +493,15 @@ internal fun SettingsContent(
                     }
                     item {
                         SettingsSectionList(
-                            selectedSection = section,
+                            selectedSection = section.parent ?: section,
                             onSelectSection = onSelectSection,
                             onManageLocations = onManageLocations,
                             onBackupRestore = onBackupRestore,
+                            onOpenLabelTools = onOpenLabelTools,
+                            syncConfiguration = syncConfiguration,
+                            appLanguage = appPreferences.appLanguage,
+                            updateChannel = updateChannel,
+                            localComponentCount = localComponentCount,
                             compact = true,
                         )
                     }
@@ -442,6 +523,11 @@ internal fun SettingsContent(
                         onSelectSection = onSelectSection,
                         onManageLocations = onManageLocations,
                         onBackupRestore = onBackupRestore,
+                        onOpenLabelTools = onOpenLabelTools,
+                        syncConfiguration = syncConfiguration,
+                        appLanguage = appPreferences.appLanguage,
+                        updateChannel = updateChannel,
+                        localComponentCount = localComponentCount,
                     )
                 }
             }
@@ -461,12 +547,15 @@ internal fun SettingsContent(
                         showClearLearningConfirmation = false
                         onClearImportLearningMappings()
                     },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                 ) {
                     Text(strings.settings.clearLearnedMappingsAction)
                 }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showClearLearningConfirmation = false }) {
+                TextButton(onClick = { showClearLearningConfirmation = false }) {
                     Text(strings.common.actionCancel)
                 }
             },
@@ -478,121 +567,360 @@ internal fun SettingsContent(
 private fun SettingsSectionList(
     selectedSection: SettingsSection?,
     onSelectSection: (SettingsSection) -> Unit,
+    syncConfiguration: SyncConfiguration,
+    appLanguage: AppLanguage,
+    updateChannel: UpdateChannel,
+    localComponentCount: Int?,
     onManageLocations: (() -> Unit)? = null,
     onBackupRestore: (() -> Unit)? = null,
+    onOpenLabelTools: (() -> Unit)? = null,
     compact: Boolean = false,
 ) {
     val strings = vaultStrings()
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (onManageLocations != null || onBackupRestore != null) {
-            Text(stringResource(R.string.settings_inventory_data), style = MaterialTheme.typography.titleSmall)
+    val appearance = LocalAppearance.current
+    val route: @Composable (SettingsSection) -> Unit = { section ->
+        val summary = when (section) {
+            SettingsSection.Appearance -> stringResource(appearance.mode.label())
+            SettingsSection.App -> when (appLanguage) {
+                AppLanguage.ZhCn -> stringResource(R.string.appearance_language_chinese)
+                AppLanguage.English -> "English"
+            }
+            SettingsSection.Sync -> stringResource(
+                if (syncConfiguration.serverBaseUrl.isNotBlank() && syncConfiguration.apiToken.isNotBlank()) {
+                    R.string.appearance_sync_configured
+                } else R.string.appearance_sync_not_configured,
+            )
+            SettingsSection.About -> stringResource(
+                if (updateChannel == UpdateChannel.Dev) R.string.appearance_channel_dev
+                else R.string.appearance_channel_stable,
+            )
+            else -> null
+        }
+        SettingsSectionCard(
+            title = section.title(strings),
+            supporting = section.listSupporting(),
+            icon = section.icon(),
+            selected = section == selectedSection,
+            onClick = { onSelectSection(section) },
+            summary = summary,
+            compact = compact,
+            dense = true,
+            modifier = Modifier.testTag("settings_group_${section.name}"),
+        )
+    }
+    val localWarehouse = stringResource(R.string.appearance_local_warehouse)
+    val localStatus = if (localComponentCount == null) stringResource(R.string.appearance_local_loading)
+        else stringResource(R.string.appearance_local_components, localComponentCount)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SettingsRouteGroup(
+            title = stringResource(R.string.appearance_group_warehouse),
+            supporting = "$localWarehouse · $localStatus",
+        ) {
             onManageLocations?.let { action ->
-                SettingsSectionCard(stringResource(R.string.settings_locations_title),
-                    stringResource(R.string.settings_locations_hint).takeUnless { compact }, false, action)
+                SettingsSectionCard(
+                    title = stringResource(R.string.appearance_locations_title),
+                    supporting = stringResource(R.string.appearance_locations_hint),
+                    icon = R.drawable.v2_map_pin,
+                    selected = false,
+                    onClick = action,
+                    compact = compact,
+                    dense = true,
+                )
+                SettingsRowDivider(compact)
             }
             onBackupRestore?.let { action ->
-                SettingsSectionCard(stringResource(R.string.backup_title),
-                    stringResource(R.string.settings_backup_hint).takeUnless { compact }, false, action)
+                SettingsSectionCard(
+                    title = stringResource(R.string.appearance_backup_title),
+                    supporting = stringResource(R.string.appearance_backup_hint),
+                    icon = R.drawable.v2_database,
+                    selected = false,
+                    onClick = action,
+                    compact = compact,
+                    dense = true,
+                )
+                SettingsRowDivider(compact)
+            }
+            route(SettingsSection.Sync)
+            onOpenLabelTools?.let { action ->
+                SettingsRowDivider(compact)
+                SettingsSectionCard(
+                    title = stringResource(R.string.appearance_printing),
+                    supporting = stringResource(R.string.appearance_printing_hint),
+                    icon = R.drawable.v2_tags,
+                    selected = false,
+                    onClick = action,
+                    compact = compact,
+                    dense = true,
+                )
             }
         }
-        SettingsSection.entries.forEach { section ->
-            SettingsSectionCard(
-                title = section.title(strings),
-                supporting = section.supporting(strings).takeUnless { compact },
-                selected = section == selectedSection,
-                onClick = { onSelectSection(section) },
-                modifier = Modifier.testTag("settings_group_${section.name}"),
-            )
+        SettingsRouteGroup(stringResource(R.string.appearance_group_habits)) {
+            route(SettingsSection.Appearance)
+            SettingsRowDivider(compact)
+            route(SettingsSection.App)
+            SettingsRowDivider(compact)
+            route(SettingsSection.ImportAndOcr)
+            SettingsRowDivider(compact)
+            route(SettingsSection.QuotePricing)
+        }
+        SettingsRouteGroup(stringResource(R.string.appearance_group_support)) {
+            route(SettingsSection.Feedback)
+            SettingsRowDivider(compact)
+            route(SettingsSection.About)
         }
     }
 }
 
+private fun SettingsSection.icon(): Int = when (this) {
+    SettingsSection.Appearance, SettingsSection.Theme -> R.drawable.v2_sun_moon
+    SettingsSection.Accent -> R.drawable.v2_palette
+    SettingsSection.ImportAndOcr -> R.drawable.v2_scan_text
+    SettingsSection.QuotePricing -> R.drawable.v2_sliders_horizontal
+    SettingsSection.App -> R.drawable.v2_languages
+    SettingsSection.Sync -> R.drawable.v2_server
+    SettingsSection.Feedback -> R.drawable.v2_message_square
+    SettingsSection.About -> R.drawable.v2_info
+}
+
 @Composable
-private fun SettingsSectionCard(
+private fun SettingsRouteGroup(title: String, supporting: String? = null, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.primary)
+            if (supporting != null) {
+                Text(supporting, modifier = Modifier.testTag("settings_local_warehouse"),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        }
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = colors.surface),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun SettingsRowDivider(compact: Boolean) {
+    HorizontalDivider(Modifier.padding(start = if (compact) 38.dp else 51.dp, end = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+internal fun SettingsSectionCard(
     title: String,
-    supporting: String?,
+    supporting: String,
+    icon: Int,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    summary: String? = null,
+    summarySwatch: Color? = null,
+    enabled: Boolean = true,
+    compact: Boolean = false,
+    dense: Boolean = false,
 ) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        ),
+    val colors = MaterialTheme.colorScheme
+    val supportingColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
+    androidx.compose.material3.Surface(
+        color = if (selected) colors.primaryContainer else colors.surface,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            modifier = modifier.fillMaxWidth().heightIn(min = if (dense) 60.dp else 77.dp)
+                .then(if (selected) Modifier.selectable(true, enabled = enabled, role = Role.Button, onClick = onClick)
+                    else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
+                .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (dense) 8.dp else 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+            Icon(
+                painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.size(if (compact) 18.dp else 21.dp),
+                tint = supportingColor,
             )
-            if (supporting != null) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (dense) 2.dp else 4.dp)) {
                 Text(
-                    text = supporting,
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    supporting,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = if (dense) 12.sp else 13.sp,
+                    color = supportingColor,
                 )
             }
+            if (summary != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    summarySwatch?.let { Box(Modifier.size(16.dp).background(it, CircleShape)) }
+                    Text(
+                        summary,
+                        modifier = Modifier.widthIn(max = if (compact) 64.dp else 96.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 12.sp,
+                        color = supportingColor,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    )
+                }
+            }
+            Icon(
+                painterResource(R.drawable.v2_chevron_right),
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = supportingColor,
+            )
         }
     }
 }
 
 @Composable
 private fun SettingsSyncStatusPane(
-    syncConfiguration: SyncConfiguration,
+    configuration: SyncConfiguration,
+    isBusy: Boolean,
+    hasUnsavedConnection: Boolean,
+    onSyncNow: () -> Unit,
+    onReviewConflict: (() -> Unit)?,
 ) {
     val strings = vaultStrings()
-
-    SectionPane(
-        title = stringResource(R.string.sync_run_label),
-        supporting = strings.settings.summarySubtitle,
-    ) {
-        ValueBlock(label = stringResource(R.string.sync_bom_success_label),
-            value = syncConfiguration.bomLastSyncedAt.ifBlank { stringResource(R.string.sync_never) })
-        PhotoSyncSettings(syncConfiguration)
-        ValueBlock(
-            label = strings.settings.endpoint,
-            value = syncConfiguration.serverBaseUrl.ifBlank { strings.common.labelNotConfigured },
-        )
-        ValueBlock(
-            label = strings.settings.deviceId,
-            value = syncConfiguration.deviceId,
-        )
-        ValueBlock(
-            label = stringResource(R.string.sync_inventory_success_label),
-            value = syncConfiguration.lastSyncedAt,
-        )
-        ValueBlock(
-            label = strings.settings.lastResult,
-            value = syncConfiguration.lastSyncMessage,
-        )
+    val running = configuration.syncState == "Running"
+    val configured = configuration.serverBaseUrl.isNotBlank() && configuration.apiToken.isNotBlank()
+    Surface(shape = RoundedCornerShape(19.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.v2_sync_status), style = MaterialTheme.typography.titleSmall)
+            Text(
+                configuration.syncSummary.ifBlank {
+                    stringResource(if (configured) R.string.sync_run_pending else R.string.sync_run_not_configured)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (configured) {
+                SettingsStatusRow(stringResource(R.string.v2_sync_saved_connection), configuration.serverBaseUrl)
+                if (configuration.lastSyncMessage.isNotBlank()) {
+                    Text(strings.settings.lastResult, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(configuration.lastSyncMessage, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (configuration.hasInventoryConflict && onReviewConflict != null) {
+                Button(onClick = onReviewConflict, enabled = !isBusy, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.sync_conflict_review_title))
+                }
+            }
+            SettingsSecondaryButton(
+                label = if (running) stringResource(R.string.sync_action_cancel) else strings.common.actionSyncNow,
+                onClick = onSyncNow,
+                enabled = running || (configured && !isBusy && !hasUnsavedConnection),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
 @Composable
-private fun SettingsAboutPane(showHeading: Boolean = true) {
+private fun SettingsSyncDetails(syncConfiguration: SyncConfiguration) {
+    val strings = vaultStrings()
+    val never = stringResource(R.string.sync_never)
+    SettingsFormSection(title = stringResource(R.string.v2_sync_details)) {
+        SettingsStatusRow(stringResource(R.string.sync_inventory_success_label), syncConfiguration.lastSyncedAt.ifBlank { never })
+        SettingsStatusRow(stringResource(R.string.sync_bom_success_label), syncConfiguration.bomLastSyncedAt.ifBlank { never })
+        SettingsStatusRow(strings.settings.deviceId, syncConfiguration.deviceId)
+    }
+}
+
+private sealed interface ConnectionTestFeedback {
+    data object Testing : ConnectionTestFeedback
+    data class Finished(val result: OperationResult) : ConnectionTestFeedback
+}
+
+@Composable
+private fun ConnectionTestStatus(feedback: ConnectionTestFeedback) {
+    val colors = MaterialTheme.colorScheme
+    val result = (feedback as? ConnectionTestFeedback.Finished)?.result
+    val failed = result?.isSuccess == false
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("settings_connection_feedback")
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(13.dp),
+        color = if (failed) colors.errorContainer else colors.surfaceVariant,
+        contentColor = if (failed) colors.onErrorContainer else colors.onSurfaceVariant,
+    ) {
+        if (result == null) {
+            Row(
+                Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.v2_sync_testing), style = MaterialTheme.typography.bodyMedium)
+            }
+        } else {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val failureTitle = stringResource(R.string.sync_connection_failed)
+                if (failed) Text(failureTitle, style = MaterialTheme.typography.titleSmall)
+                if (!failed || result.message != failureTitle) {
+                    Text(result.message, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsStatusRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+internal fun SettingsFormNote(message: String) {
+    Text(
+        message, Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(15.dp))
+            .padding(horizontal = 15.dp, vertical = 13.dp),
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SettingsSecondaryButton(label: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean = true) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(15.dp),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) { Text(label) }
+}
+
+@Composable
+private fun SettingsAboutPane(
+    updateChannel: UpdateChannel,
+    onUpdateChannelChange: (UpdateChannel) -> Unit,
+    showHeading: Boolean = true,
+) {
     val strings = vaultStrings()
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
     val updateChecker = remember { GitHubReleaseUpdateChecker() }
     val context = LocalContext.current
-    var updateChannel by remember {
-        mutableStateOf(UpdatePreferences.readChannel(context))
-    }
     var showStartupUpdatePrompt by remember {
         mutableStateOf(UpdatePreferences.showStartupPrompt(context))
     }
@@ -604,106 +932,36 @@ private fun SettingsAboutPane(showHeading: Boolean = true) {
         browserError = runCatching { uriHandler.openUri(url) }.isFailure
     }
 
-    SectionPane(
-        title = strings.settings.aboutTitle.takeIf { showHeading },
-        supporting = strings.settings.aboutSubtitle,
-    ) {
-        ValueBlock(
-            label = stringResource(R.string.settings_about_app_name),
-            value = stringResource(R.string.app_name),
-        )
-        ValueBlock(
-            label = strings.settings.appVersion,
-            value = stringResource(
-                R.string.settings_about_version_format,
-                BuildConfig.VERSION_NAME,
-                BuildConfig.VERSION_CODE,
-            ),
-        )
-        ValueBlock(
-            label = stringResource(R.string.settings_about_author),
-            value = "BH2VSQ",
-        )
-        ValueBlock(
-            label = strings.settings.localStorage,
-            value = strings.settings.localStorageValue,
-        )
-        Text(
-            text = strings.settings.aboutBody,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        ValueBlock(
-            label = stringResource(R.string.settings_about_project_address),
-            value = PROJECT_URL,
-        )
-        OutlinedButton(
-            onClick = { openTrustedUrl(PROJECT_URL) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.settings_about_open_project))
+    SettingsFormSection(title = stringResource(R.string.settings_update_title)) {
+        SettingsStatusRow(strings.settings.appVersion, stringResource(
+            R.string.settings_about_version_format, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+        ))
+        Text(stringResource(R.string.settings_update_channel_title), style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.selectableGroup()) {
+            UpdateChannel.entries.forEach { channel ->
+                val stable = channel == UpdateChannel.Stable
+                AppearanceChoice(
+                    label = stringResource(if (stable) R.string.settings_update_channel_stable else R.string.settings_update_channel_dev),
+                    supporting = stringResource(if (stable) R.string.settings_update_channel_stable_hint else R.string.settings_update_channel_dev_hint),
+                    selected = updateChannel == channel,
+                    tag = "settings_update_channel_${channel.name}",
+                    enabled = !isChecking,
+                    leading = {
+                        Icon(painterResource(if (stable) R.drawable.v2_check else R.drawable.v2_flask_conical),
+                            contentDescription = null, modifier = Modifier.size(21.dp))
+                    },
+                    onClick = {
+                        onUpdateChannelChange(channel)
+                        updateResult = null
+                    },
+                )
+            }
         }
-        ValueBlock(
-            label = stringResource(R.string.settings_about_open_source_label),
-            value = stringResource(R.string.settings_about_open_source_value),
-        )
-        OutlinedButton(
-            onClick = { openTrustedUrl(OPEN_SOURCE_URL) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.settings_about_open_source))
-        }
-    }
-    SectionPane(title = stringResource(R.string.settings_update_title)) {
-        SettingsToggleRow(
-            title = stringResource(R.string.settings_update_startup_prompt),
-            subtitle = stringResource(R.string.settings_update_startup_prompt_description),
-            checked = showStartupUpdatePrompt,
-            onCheckedChange = { enabled ->
-                UpdatePreferences.setShowStartupPrompt(context, enabled)
-                showStartupUpdatePrompt = enabled
-            },
-        )
-        Text(stringResource(R.string.settings_update_channel_title), fontWeight = FontWeight.SemiBold)
-        Column {
-          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(enabled = !isChecking) {
-              updateChannel = UpdateChannel.Stable
-              UpdatePreferences.writeChannel(context, updateChannel)
-              updateResult = null
-          }) {
-            RadioButton(
-                selected = updateChannel == UpdateChannel.Stable,
-                onClick = null,
-                enabled = !isChecking,
-            )
-            Text(stringResource(R.string.settings_update_channel_stable))
-          }
-          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(enabled = !isChecking) {
-              updateChannel = UpdateChannel.Dev
-              UpdatePreferences.writeChannel(context, updateChannel)
-              updateResult = null
-          }) {
-            RadioButton(
-                selected = updateChannel == UpdateChannel.Dev,
-                onClick = null,
-                enabled = !isChecking,
-            )
-            Text(stringResource(R.string.settings_update_channel_dev))
-          }
-        }
-        Text(
-            stringResource(
-                if (updateChannel == UpdateChannel.Dev) R.string.settings_update_channel_dev_hint
-                else R.string.settings_update_channel_stable_hint,
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Button(
             onClick = {
                 if (!isChecking) {
+                    isChecking = true
                     coroutineScope.launch {
-                        isChecking = true
                         try {
                             updateResult = updateChecker.check(BuildConfig.VERSION_NAME, updateChannel)
                         } finally {
@@ -713,26 +971,50 @@ private fun SettingsAboutPane(showHeading: Boolean = true) {
                 }
             },
             enabled = !isChecking,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(15.dp),
         ) {
-            Text(
-                if (isChecking) {
-                    stringResource(R.string.settings_update_checking)
-                } else {
-                    stringResource(R.string.settings_update_check_action)
-                },
-            )
+            Text(stringResource(if (isChecking) R.string.settings_update_checking else R.string.settings_update_check_action))
         }
+        val visibleResult = updateResult.takeUnless { isChecking }
         SettingsUpdateResult(
-            result = updateResult,
+            result = visibleResult,
             onOpenRelease = ::openTrustedUrl,
-        )
-        ApkUpdateDownloadPane((updateResult as? ReleaseCheckResult.UpdateAvailable)?.release)
-        OutlinedButton(
-            onClick = { openTrustedUrl(RELEASES_URL) },
-            modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(stringResource(R.string.settings_update_open_all_releases))
+            ApkUpdateDownloadPane((visibleResult as? ReleaseCheckResult.UpdateAvailable)?.release)
+        }
+        SettingsToggleRow(
+            title = stringResource(R.string.settings_update_startup_prompt),
+            subtitle = stringResource(R.string.settings_update_startup_prompt_description),
+            checked = showStartupUpdatePrompt,
+            onCheckedChange = { enabled ->
+                UpdatePreferences.setShowStartupPrompt(context, enabled)
+                showStartupUpdatePrompt = enabled
+            },
+            compact = true,
+        )
+        SettingsFormNote(stringResource(R.string.settings_update_install_steps))
+    }
+    SettingsFormSection(title = strings.settings.aboutTitle.takeIf { showHeading }) {
+        Column {
+            SettingsStatusRow(stringResource(R.string.settings_about_app_name), stringResource(R.string.app_name))
+            SettingsStatusRow(stringResource(R.string.settings_about_author), "Rafael-Ikaros")
+            SettingsStatusRow(stringResource(R.string.settings_about_open_source_label),
+                stringResource(R.string.settings_about_open_source_value))
+        }
+        SettingsFormNote(strings.settings.aboutBody)
+        FilledTonalButton(
+            onClick = { openTrustedUrl(PROJECT_URL) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(15.dp),
+        ) { Text(stringResource(R.string.settings_about_open_project)) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { openTrustedUrl(OPEN_SOURCE_URL) }, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.settings_about_open_source))
+            }
+            TextButton(onClick = { openTrustedUrl(RELEASES_URL) }, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.settings_update_open_all_releases))
+            }
         }
         if (browserError) {
             Text(
@@ -741,11 +1023,6 @@ private fun SettingsAboutPane(showHeading: Boolean = true) {
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        Text(
-            text = stringResource(R.string.settings_update_install_steps),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -753,7 +1030,14 @@ private fun SettingsAboutPane(showHeading: Boolean = true) {
 internal fun SettingsUpdateResult(
     result: ReleaseCheckResult?,
     onOpenRelease: (String) -> Unit,
+    actions: @Composable () -> Unit = {},
 ) {
+    val release = when (result) {
+        is ReleaseCheckResult.UpdateAvailable -> result.release
+        is ReleaseCheckResult.UpToDate -> result.release
+        is ReleaseCheckResult.LocalNewer -> result.release
+        else -> null
+    }
     when (result) {
         null -> Unit
         is ReleaseCheckResult.UpdateAvailable -> {
@@ -766,7 +1050,6 @@ internal fun SettingsUpdateResult(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            ReleaseMetadata(result.release, onOpenRelease)
             if (result.release.apkUrl == null) {
                 Text(
                     text = stringResource(R.string.settings_update_missing_apk),
@@ -776,11 +1059,9 @@ internal fun SettingsUpdateResult(
         }
         is ReleaseCheckResult.UpToDate -> {
             Text(stringResource(R.string.settings_update_up_to_date, result.release.tagName))
-            ReleaseMetadata(result.release, onOpenRelease)
         }
         is ReleaseCheckResult.LocalNewer -> {
             Text(stringResource(R.string.settings_update_local_newer, result.release.tagName))
-            ReleaseMetadata(result.release, onOpenRelease)
         }
         ReleaseCheckResult.NoRelease -> Text(stringResource(R.string.settings_update_no_release))
         ReleaseCheckResult.RateLimited -> Text(stringResource(R.string.settings_update_rate_limited))
@@ -791,35 +1072,46 @@ internal fun SettingsUpdateResult(
         ReleaseCheckResult.InvalidReleaseLinks -> Text(stringResource(R.string.settings_update_invalid_links), color = MaterialTheme.colorScheme.error)
         ReleaseCheckResult.NetworkFailure -> Text(stringResource(R.string.settings_update_network_failure), color = MaterialTheme.colorScheme.error)
     }
+    actions()
+    if (release != null) {
+        ReleaseMetadata(
+            release, onOpenRelease,
+            showDate = result !is ReleaseCheckResult.UpdateAvailable,
+        )
+    }
 }
 
 @Composable
 private fun ReleaseMetadata(
-    release: com.componentvault.android.data.GitHubReleaseInfo,
+    release: GitHubReleaseInfo,
     onOpenRelease: (String) -> Unit,
+    showDate: Boolean,
 ) {
-    val notes = if (release.releaseNotes.isBlank()) {
-        stringResource(R.string.settings_update_notes_empty)
-    } else {
-        release.releaseNotes
+    var expanded by rememberSaveable(release.tagName) { mutableStateOf(false) }
+    if (showDate) {
+        Text(
+            text = stringResource(R.string.settings_update_release_date, releasePublishedDate(release)),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
-    Text(
-        text = stringResource(R.string.settings_update_release_date, releasePublishedDate(release)),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Text(
-        text = notes,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(stringResource(if (expanded) R.string.v2_update_hide_notes else R.string.v2_update_show_notes))
+    }
+    if (expanded) {
+        Text(
+            text = release.releaseNotes.ifBlank { stringResource(R.string.settings_update_notes_empty) },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     TextButton(onClick = { onOpenRelease(release.pageUrl) }) {
         Text(stringResource(R.string.settings_update_open_release))
     }
 }
 
 @Composable
-private fun releasePublishedDate(release: com.componentvault.android.data.GitHubReleaseInfo): String {
+private fun releasePublishedDate(release: GitHubReleaseInfo): String {
     val date = release.publishedAt.take(10)
     return if (date.isBlank()) stringResource(R.string.settings_update_date_unknown) else date
 }
@@ -829,7 +1121,9 @@ private const val OPEN_SOURCE_URL = "https://github.com/BH2VSQ/Component_Manager
 private const val RELEASES_URL = "https://github.com/BH2VSQ/Component_Manager/releases"
 
 private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetailItems(
+    onSelectSection: (SettingsSection?) -> Unit,
     section: SettingsSection,
+    storageLocations: List<StorageLocationRecord>,
     showSectionHeading: Boolean,
     strings: ComponentVaultStrings,
     serverUrl: String,
@@ -843,8 +1137,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
     onLoginWithAccount: (String, String) -> Unit,
     autoSyncEnabled: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
+    defaultImportLocation: String,
+    suggestedImportLocation: String,
+    onDefaultImportLocationChange: (String) -> Unit,
     defaultImportMinStockText: String,
     onDefaultImportMinStockChange: (String) -> Unit,
+    rememberLastImportLocation: Boolean,
+    onRememberLastImportLocationChange: (Boolean) -> Unit,
     syncAfterLocalChanges: Boolean,
     onSyncAfterLocalChangesChange: (Boolean) -> Unit,
     enableLocalAutoRecognition: Boolean,
@@ -862,41 +1161,40 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
     appLanguage: AppLanguage,
     onAppLanguageChange: (AppLanguage) -> Unit,
     importLearningSummary: ImportLearningSummary,
+    updateChannel: UpdateChannel,
+    onUpdateChannelChange: (UpdateChannel) -> Unit,
     showToken: Boolean,
     onToggleToken: () -> Unit,
     isBusy: Boolean,
-    syncRunning: Boolean,
-    syncSummary: String,
     errorMessage: String?,
-    onSave: () -> Boolean,
+    onSave: () -> Unit,
+    onSaveLanguage: () -> Unit,
     hasUnsavedConnection: Boolean,
+    connectionFeedback: ConnectionTestFeedback?,
     onTestConnection: () -> Unit,
-    onSyncNow: () -> Unit,
     onClearImportLearningMappings: () -> Unit,
 ) {
     when (section) {
         SettingsSection.Sync -> {
             item {
-                ValueBlock(label = stringResource(R.string.sync_run_label), value = syncSummary)
-                SectionPane(
-                    title = strings.settings.connectionTitle.takeIf { showSectionHeading },
-                    supporting = strings.settings.connectionSubtitle,
-                ) {
-                    OutlinedTextField(
+                SettingsFormSection(title = strings.settings.connectionTitle) {
+                    SettingsTextField(
                         value = serverUrl,
                         onValueChange = onServerUrlChange,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("primary-server-url"),
                         label = { Text(strings.common.fieldServerUrl) },
                         placeholder = { Text(strings.settings.serverUrlPlaceholder) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
-                    OutlinedTextField(
+                    SettingsTextField(
                         value = externalServerUrl,
                         onValueChange = onExternalServerUrlChange,
                         modifier = Modifier.fillMaxWidth().testTag("external-server-url"),
                         label = { Text(stringResource(R.string.settings_external_server_url)) },
                         supportingText = { Text(stringResource(R.string.settings_external_server_help)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
                 }
             }
@@ -904,11 +1202,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                 var accountUsername by rememberSaveable { mutableStateOf("") }
                 var accountPassword by rememberSaveable { mutableStateOf("") }
                 var showPassword by rememberSaveable { mutableStateOf(false) }
-                SectionPane(
+                SettingsFormSection(
                     title = "账户密码登录",
                     supporting = "使用服务器管理员或普通用户账户登录。服务器会签发可独立撤销的当前设备凭据。",
                 ) {
-                    OutlinedTextField(
+                    SettingsTextField(
                         value = accountUsername,
                         onValueChange = { accountUsername = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -916,7 +1214,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         singleLine = true,
                         enabled = !accountLoginBusy,
                     )
-                    OutlinedTextField(
+                    SettingsTextField(
                         value = accountPassword,
                         onValueChange = { accountPassword = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -936,17 +1234,65 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                     }
                     accountLoginMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                     Text(
-                        text = if (apiToken.isNotBlank()) "当前设备已配置账户凭据。可在 Web 账户管理中查看或撤销设备令牌。" else "尚未登录。登录后才能执行同步、PACK 备份和恢复。",
+                        text = if (apiToken.isNotBlank()) "当前设备已配置账户凭据。可在 Web 账户管理中查看或撤销设备令牌。" else "尚未登录。登录后才能执行账户同步；本机 PACK 备份和恢复可离线使用。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             item {
-                SectionPane(
-                    title = strings.settings.syncBehaviorTitle,
-                    supporting = strings.settings.syncBehaviorSubtitle,
-                ) {
+                val context = LocalContext.current
+                var tokenCopied by remember(apiToken) { mutableStateOf(false) }
+                SettingsFormSection {
+                    SettingsTextField(
+                        value = apiToken,
+                        onValueChange = {
+                            tokenCopied = false
+                            onApiTokenChange(it)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.common.fieldApiToken) },
+                        supportingText = { Text(stringResource(R.string.settings_api_token_help)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = if (showToken) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onToggleToken) {
+                            Text(
+                                if (showToken) {
+                                    strings.common.actionHideToken
+                                } else {
+                                    strings.common.actionShowToken
+                                },
+                            )
+                        }
+                        TextButton(
+                            enabled = apiToken.isNotBlank(),
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("API token", apiToken))
+                                tokenCopied = true
+                            },
+                        ) {
+                            Text(stringResource(R.string.settings_api_token_copy))
+                        }
+                    }
+                    if (tokenCopied) {
+                        Text(
+                            text = stringResource(R.string.settings_api_token_copied),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            item {
+                SettingsFormSection(title = stringResource(R.string.settings_sync_behavior_title)) {
                     SettingsToggleRow(
                         title = strings.settings.syncOnLaunch,
                         subtitle = strings.settings.syncOnLaunchDescription,
@@ -962,10 +1308,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                 }
             }
             item {
-                SectionPane(
-                    title = strings.settings.summaryTitle,
-                    supporting = strings.settings.summarySubtitle,
-                ) {
+                SettingsFormSection {
                     if (!errorMessage.isNullOrBlank()) {
                         Text(
                             text = errorMessage,
@@ -981,27 +1324,22 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Button(
-                            onClick = { onSave() },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(strings.common.actionSaveSettings)
-                        }
-                        OutlinedButton(
+                        SettingsSecondaryButton(
+                            label = strings.common.actionTestConnection,
                             onClick = onTestConnection,
                             enabled = !isBusy,
                             modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = { onSave() },
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(15.dp),
                         ) {
-                            Text(strings.common.actionTestConnection)
+                            Text(strings.common.actionSaveSettings)
                         }
                     }
-                    OutlinedButton(
-                        onClick = onSyncNow,
-                        enabled = syncRunning || (!isBusy && !hasUnsavedConnection),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (syncRunning) stringResource(R.string.sync_action_cancel) else strings.common.actionSyncNow)
-                    }
+                    connectionFeedback?.let { ConnectionTestStatus(it) }
                 }
             }
         }
@@ -1011,36 +1349,48 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
         }
         SettingsSection.ImportAndOcr -> {
             item {
-                SectionPane(
-                    title = strings.settings.importPreferencesTitle.takeIf { showSectionHeading },
-                    supporting = strings.settings.importPreferencesSubtitle,
-                ) {
-                    OutlinedTextField(
+                SettingsFormSection(title = stringResource(R.string.v2_import_defaults)) {
+                    DefaultImportLocationSetting(
+                        locations = storageLocations,
+                        value = defaultImportLocation,
+                        suggestedLocation = suggestedImportLocation,
+                        onValueChange = onDefaultImportLocationChange,
+                    )
+                    SettingsTextField(
                         value = defaultImportMinStockText,
                         onValueChange = onDefaultImportMinStockChange,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("import-min-stock"),
                         label = { Text(strings.common.fieldMinimumStock) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                     )
                     SettingsToggleRow(
+                        compact = true,
+                        title = strings.settings.rememberLastImportLocation,
+                        subtitle = strings.settings.rememberLastImportLocationDescription,
+                        checked = rememberLastImportLocation,
+                        onCheckedChange = onRememberLastImportLocationChange,
+                    )
+                }
+            }
+            item {
+                SettingsFormSection(title = stringResource(R.string.v2_import_recognition)) {
+                    SettingsToggleRow(
+                        compact = true,
                         title = strings.settings.localAutoRecognition,
                         subtitle = strings.settings.localAutoRecognitionDescription,
                         checked = enableLocalAutoRecognition,
                         onCheckedChange = onEnableLocalAutoRecognitionChange,
                     )
                     SettingsToggleRow(
+                        compact = true,
                         title = strings.settings.aggressiveRecognition,
                         subtitle = strings.settings.aggressiveRecognitionDescription,
                         checked = preferAggressiveAutoRecognition,
                         onCheckedChange = onPreferAggressiveAutoRecognitionChange,
                     )
                     SettingsToggleRow(
-                        title = strings.settings.localImportLearning,
-                        subtitle = strings.settings.localImportLearningDescription,
-                        checked = enableLocalImportLearning,
-                        onCheckedChange = onEnableLocalImportLearningChange,
-                    )
-                    SettingsToggleRow(
+                        compact = true,
                         title = androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.settings_public_jlc_lookup),
                         subtitle = androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.settings_public_jlc_lookup_description),
                         checked = enablePublicJlcLookup,
@@ -1049,50 +1399,39 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                 }
             }
             item {
-                SectionPane(
-                    title = strings.settings.ocrEngineLabel,
-                    supporting = strings.settings.importPreferencesSubtitle,
-                ) {
-                    SettingsChoiceRow(
-                        title = strings.settings.ocrEngineAuto,
-                        subtitle = strings.settings.ocrEngineAutoDescription,
-                        selected = ocrEngineMode == OcrEngineMode.Auto,
-                        onClick = { onOcrEngineModeChange(OcrEngineMode.Auto) },
-                    )
-                    SettingsChoiceRow(
-                        title = strings.settings.ocrEngineMlKit,
-                        subtitle = strings.settings.ocrEngineMlKitDescription,
-                        selected = ocrEngineMode == OcrEngineMode.MlKit,
-                        onClick = { onOcrEngineModeChange(OcrEngineMode.MlKit) },
-                    )
+                SettingsFormSection(title = strings.settings.ocrEngineLabel) {
+                    Column(Modifier.selectableGroup()) {
+                        AppearanceChoice(
+                            label = strings.settings.ocrEngineAuto,
+                            supporting = strings.settings.ocrEngineAutoDescription,
+                            selected = ocrEngineMode == OcrEngineMode.Auto,
+                            tag = "settings-ocr-auto",
+                            onClick = { onOcrEngineModeChange(OcrEngineMode.Auto) },
+                        )
+                        AppearanceChoice(
+                            label = strings.settings.ocrEngineMlKit,
+                            supporting = strings.settings.ocrEngineMlKitDescription,
+                            selected = ocrEngineMode == OcrEngineMode.MlKit,
+                            tag = "settings-ocr-mlkit",
+                            onClick = { onOcrEngineModeChange(OcrEngineMode.MlKit) },
+                        )
+                    }
                 }
             }
             item {
-                SectionPane(
-                    title = strings.settings.learnedMappingsCount,
-                    supporting = strings.settings.localImportLearningDescription,
-                ) {
-                    ValueBlock(
-                        label = strings.settings.learnedMappingsCount,
-                        value = if (importLearningSummary.mappingCount > 0) {
-                            importLearningSummary.mappingCount.toString()
-                        } else {
-                            strings.settings.noLearnedMappings
-                        },
+                SettingsFormSection(title = stringResource(R.string.v2_import_learning)) {
+                    SettingsToggleRow(
+                        compact = true,
+                        title = strings.settings.localImportLearning,
+                        subtitle = strings.settings.localImportLearningDescription,
+                        checked = enableLocalImportLearning,
+                        onCheckedChange = onEnableLocalImportLearningChange,
                     )
-                    if (!errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Button(
-                        onClick = { onSave() },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(strings.common.actionSaveSettings)
-                    }
+                    SettingsStatusRow(
+                        strings.settings.learnedMappingsCount,
+                        if (importLearningSummary.mappingCount > 0) importLearningSummary.mappingCount.toString()
+                        else strings.settings.noLearnedMappings,
+                    )
                     OutlinedButton(
                         onClick = onClearImportLearningMappings,
                         enabled = importLearningSummary.mappingCount > 0 && !isBusy,
@@ -1102,36 +1441,43 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                     }
                 }
             }
+            item {
+                errorMessage?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Button(
+                    onClick = { onSave() },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(15.dp),
+                ) { Text(strings.common.actionSaveSettings) }
+            }
         }
 
         SettingsSection.App -> {
             item {
-                SectionPane(
+                SettingsFormSection(
                     title = strings.settings.languageTitle.takeIf { showSectionHeading },
-                    supporting = strings.settings.languageSubtitle,
                 ) {
-                    SettingsChoiceRow(
-                        title = strings.settings.languageChinese,
-                        subtitle = strings.settings.languageSubtitle,
-                        selected = appLanguage == AppLanguage.ZhCn,
-                        onClick = { onAppLanguageChange(AppLanguage.ZhCn) },
-                    )
-                    SettingsChoiceRow(
-                        title = strings.settings.languageEnglish,
-                        subtitle = strings.settings.languageSubtitle,
-                        selected = appLanguage == AppLanguage.English,
-                        onClick = { onAppLanguageChange(AppLanguage.English) },
-                    )
-                    if (!errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    Column(Modifier.selectableGroup()) {
+                        AppLanguage.entries.forEach { language ->
+                            val label = when (language) {
+                                AppLanguage.ZhCn -> stringResource(R.string.v2_settings_language_zh)
+                                AppLanguage.English -> stringResource(R.string.v2_settings_language_en)
+                            }
+                            AppearanceChoice(label, appLanguage == language, "settings_language_${language.name}",
+                                supporting = stringResource(if (language == AppLanguage.ZhCn)
+                                    R.string.v2_settings_language_zh_hint else R.string.v2_settings_language_en_hint),
+                                leading = { Icon(painterResource(R.drawable.v2_languages), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                onClick = { onAppLanguageChange(language) },
+                            )
+                        }
                     }
+                    SettingsFormNote(stringResource(R.string.v2_settings_language_note))
                     Button(
-                        onClick = { onSave() },
-                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onSaveLanguage,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(15.dp),
                     ) {
                         Text(strings.common.actionSaveSettings)
                     }
@@ -1142,7 +1488,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
         SettingsSection.About -> {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    SettingsAboutPane(showHeading = showSectionHeading)
+                    SettingsAboutPane(
+                        updateChannel = updateChannel,
+                        onUpdateChannelChange = onUpdateChannelChange,
+                        showHeading = showSectionHeading,
+                    )
                 }
             }
         }
@@ -1150,7 +1500,240 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
         SettingsSection.Feedback -> {
             item { IssueFeedbackCard() }
         }
+
+        SettingsSection.Appearance -> item { SettingsAppearancePane { onSelectSection(it) } }
+        SettingsSection.Theme -> item { ThemeChoices() }
+        SettingsSection.Accent -> item { AccentChoices() }
     }
+}
+
+private fun AppearanceMode.label(): Int = when (this) {
+    AppearanceMode.System -> R.string.appearance_system
+    AppearanceMode.Light -> R.string.appearance_light
+    AppearanceMode.Dark -> R.string.appearance_dark
+}
+
+private fun AppearanceMode.description(): Int = when (this) {
+    AppearanceMode.System -> R.string.appearance_system_description
+    AppearanceMode.Light -> R.string.appearance_light_description
+    AppearanceMode.Dark -> R.string.appearance_dark_description
+}
+
+private fun AppearanceAccent.label(): Int = when (this) {
+    AppearanceAccent.Teal -> R.string.appearance_teal
+    AppearanceAccent.Blue -> R.string.appearance_blue
+    AppearanceAccent.Sand -> R.string.appearance_sand
+}
+
+@Composable
+private fun SettingsAppearancePane(onSelectSection: (SettingsSection) -> Unit) {
+    val appearance = LocalAppearance.current
+    val strings = vaultStrings()
+    val darkTheme = appearance.isDarkTheme()
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            SettingsSectionCard(
+                title = SettingsSection.Theme.title(strings),
+                supporting = stringResource(appearance.mode.description()),
+                icon = SettingsSection.Theme.icon(),
+                selected = false,
+                summary = stringResource(appearance.mode.label()),
+                onClick = { onSelectSection(SettingsSection.Theme) },
+                modifier = Modifier.testTag("appearance_open_theme"),
+            )
+            SettingsRowDivider(compact = false)
+            SettingsSectionCard(
+                title = SettingsSection.Accent.title(strings),
+                supporting = SettingsSection.Accent.listSupporting(),
+                icon = SettingsSection.Accent.icon(),
+                selected = false,
+                summary = stringResource(appearance.accent.label()),
+                summarySwatch = vaultAccentColors(appearance.accent, darkTheme).primary,
+                onClick = { onSelectSection(SettingsSection.Accent) },
+                modifier = Modifier.testTag("appearance_open_accent"),
+            )
+        }
+        Text(
+            text = stringResource(R.string.appearance_stock_color_note),
+            modifier = Modifier.fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(15.dp))
+                .padding(horizontal = 15.dp, vertical = 13.dp),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ThemeChoices() {
+    val appearance = LocalAppearance.current
+    val change = LocalOnAppearanceChange.current
+    Column(Modifier.selectableGroup()) {
+        AppearanceMode.entries.forEach { mode ->
+            val icon = when (mode) {
+                AppearanceMode.System -> R.drawable.v2_sun_moon
+                AppearanceMode.Light -> R.drawable.v2_sun
+                AppearanceMode.Dark -> R.drawable.v2_moon
+            }
+            AppearanceChoice(stringResource(mode.label()), appearance.mode == mode, "appearance_mode_${mode.name}",
+                supporting = stringResource(mode.description()),
+                leading = { Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                onClick = { change(appearance.copy(mode = mode)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccentChoices() {
+    val appearance = LocalAppearance.current
+    val change = LocalOnAppearanceChange.current
+    val darkTheme = appearance.isDarkTheme()
+    Column(Modifier.selectableGroup()) {
+        AppearanceAccent.entries.forEach { accent ->
+            val color = vaultAccentColors(accent, darkTheme).primary
+            val description = when (accent) {
+                AppearanceAccent.Teal -> R.string.appearance_teal_description
+                AppearanceAccent.Blue -> R.string.appearance_blue_description
+                AppearanceAccent.Sand -> R.string.appearance_sand_description
+            }
+            AppearanceChoice(stringResource(accent.label()), appearance.accent == accent, "appearance_accent_${accent.name}",
+                supporting = stringResource(description),
+                leading = { Box(Modifier.size(27.dp).background(color, CircleShape)) },
+                onClick = { change(appearance.copy(accent = accent)) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AppearanceChoice(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    supporting: String? = null,
+    enabled: Boolean = true,
+    leading: @Composable () -> Unit = {},
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    androidx.compose.material3.Surface(
+        shape = RoundedCornerShape(15.dp),
+        color = if (selected) colors.primaryContainer else colors.background,
+        contentColor = if (selected) colors.primary else colors.onSurface,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 65.dp).testTag(tag)
+                .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            leading()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.5.sp),
+                    fontWeight = FontWeight.Medium)
+                supporting?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                        color = colors.onSurfaceVariant)
+                }
+            }
+            if (selected) Icon(painterResource(R.drawable.v2_check), contentDescription = null, modifier = Modifier.size(21.dp))
+        }
+    }
+}
+
+@Composable
+internal fun SettingsFormSection(
+    title: String? = null,
+    supporting: String? = null,
+    content: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        title?.let { Text(it, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium) }
+        supporting?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        content()
+    }
+}
+
+@Composable
+internal fun SettingsTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    singleLine: Boolean = false,
+    minLines: Int = 1,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    isError: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    val colors = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(13.dp)
+    val labelStyle = MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        enabled = enabled,
+        readOnly = readOnly,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        keyboardOptions = keyboardOptions,
+        visualTransformation = visualTransformation,
+        interactionSource = interaction,
+        cursorBrush = SolidColor(colors.primary),
+        decorationBox = { input ->
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                CompositionLocalProvider(LocalTextStyle provides labelStyle) { label() }
+                Box(
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = if (minLines > 1) 92.dp else 49.dp)
+                        .background(colors.surface, shape)
+                        .border(1.dp, when {
+                            isError -> colors.error
+                            focused -> colors.primary
+                            else -> colors.outlineVariant
+                        }, shape)
+                        .padding(start = 12.dp, end = if (trailingIcon != null) 0.dp else 12.dp,
+                            top = if (trailingIcon != null) 0.dp else 12.dp,
+                            bottom = if (trailingIcon != null) 0.dp else 12.dp),
+                    contentAlignment = if (minLines > 1) Alignment.TopStart else Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty() && placeholder != null) {
+                        CompositionLocalProvider(LocalTextStyle provides labelStyle) { placeholder() }
+                    }
+                    if (trailingIcon == null) input() else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { input() }
+                            trailingIcon()
+                        }
+                    }
+                }
+                if (supportingText != null) {
+                    CompositionLocalProvider(
+                        LocalTextStyle provides labelStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    ) { supportingText() }
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -1159,19 +1742,24 @@ private fun SettingsToggleRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    compact: Boolean = false,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(
+            if (compact) Modifier.heightIn(min = 48.dp)
+                .toggleable(checked, role = Role.Checkbox, onValueChange = onCheckedChange)
+            else Modifier,
+        ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
             )
             Text(
@@ -1180,46 +1768,11 @@ private fun SettingsToggleRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
-    }
-}
-
-@Composable
-private fun SettingsChoiceRow(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.RadioButton, onClick = onClick),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (compact) {
+            Checkbox(checked = checked, onCheckedChange = null)
+        } else {
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
-        RadioButton(
-            selected = selected,
-            onClick = null,
-        )
     }
 }
 
@@ -1229,7 +1782,10 @@ private fun PhotoSyncSettings(configuration: SyncConfiguration) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val photos = remember(context) { com.componentvault.android.data.InventoryPhotoSync(context) }
-    var summary by remember { mutableStateOf("正在读取照片状态…") }
+    val loadingMessage = stringResource(R.string.v2_photo_cache_loading)
+    val clearFailure = stringResource(R.string.v2_photo_cache_clear_failed)
+    var summary by remember { mutableStateOf(loadingMessage) }
+    var clearing by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
     var revision by remember { mutableStateOf(0) }
     androidx.compose.runtime.DisposableEffect(context) {
@@ -1242,13 +1798,28 @@ private fun PhotoSyncSettings(configuration: SyncConfiguration) {
         summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { photos.summary(configured) }
         running = com.componentvault.android.data.InventoryPhotoSync.running.get()
     }
-    ValueBlock(label = "照片同步", value = summary)
-    OutlinedButton(enabled = !running, onClick = {
-        scope.launch {
-            summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { photos.clearDownloads(); photos.summary(configured) }.getOrElse { it.message ?: "缓存清理失败。" }
-            }
-        }
-    }) { Text("清理下载的照片缓存") }
-    Text("仅清理从服务器下载的副本，保留本机原始照片；下次同步可重新下载。", style = MaterialTheme.typography.bodySmall)
+    SettingsFormSection(title = stringResource(R.string.v2_photo_sync_title)) {
+        Text(summary, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium)
+        SettingsFormNote(stringResource(R.string.v2_photo_cache_hint))
+        SettingsSecondaryButton(
+            label = stringResource(if (clearing) R.string.v2_photo_cache_clearing else R.string.v2_photo_cache_clear),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !running && !clearing,
+            onClick = {
+                clearing = true
+                scope.launch {
+                    try {
+                        summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                photos.clearDownloads()
+                                photos.summary(configured)
+                            }.getOrElse { it.message ?: clearFailure }
+                        }
+                    } finally {
+                        clearing = false
+                    }
+                }
+            },
+        )
+    }
 }

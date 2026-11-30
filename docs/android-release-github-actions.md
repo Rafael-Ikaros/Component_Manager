@@ -3,15 +3,15 @@
 本仓库的 APK 发布由 `.github/workflows/release.yml` 负责。该工作流使用 Android Gradle Plugin 构建 `release` variant，
 校验 APK 包名和签名，再将 APK 上传为 Actions Artifact；提供 `release_tag` 时，还会将 APK 附加到 GitHub Release。
 
-## 1. 应用包名与上游并存
+## 1. 应用包名与上游兼容
 
 本分支 APK 的 Android `applicationId` 是：
 
 ```text
-com.bh2vsq.componentmanager
+com.componentvault.android
 ```
 
-上游版本使用 `com.componentvault.android`。Android 根据 `applicationId` 区分安装应用，因此两个 APK 可以同时安装。
+该包名与上游一致。覆盖安装还需要相同签名和满足版本号要求；本分支发布密钥不一定与上游相同。原独立包名 `com.bh2vsq.componentmanager` 的数据请先导出 PACK，再导入恢复后的应用。
 源码中的 Kotlin/Compose `namespace` 仍为 `com.componentvault.android`，它用于生成 `R`、`BuildConfig` 和源码引用；
 不需要为了更换安装身份而批量重命名 Kotlin package。
 
@@ -62,7 +62,7 @@ base64 -w 0 component-manager-bh2vsq-release.p12
 ```
 
 工作流会在临时 Runner 目录还原 keystore，构建后由 `apksigner verify` 检查签名，并验证 APK 的 package name 必须是
-`com.bh2vsq.componentmanager`。四个 Secrets 缺少任意一个都会失败，不会退回 Debug 签名 APK。
+`com.componentvault.android`。四个 Secrets 缺少任意一个都会失败，不会退回 Debug 签名 APK。
 
 ## 3. 发布方式
 
@@ -121,9 +121,9 @@ git push origin v1.2.3
 ## 5. 推荐的首次发布验收
 
 1. 先运行一次 `workflow_dispatch`，不填 `release_tag`，确认 Artifact 生成。
-2. 下载 APK，使用 Android Package Manager 验证安装包名为 `com.bh2vsq.componentmanager`。
-3. 在已安装上游版本的测试设备上安装，确认两个应用并存。
+2. 下载 APK，使用 Android Package Manager 验证安装包名为 `com.componentvault.android`。
+3. 在测试设备核对已安装上游版本的签名和 versionCode：同签名才能覆盖更新；不同签名应拒绝覆盖。旧独立包名版本可以保留用于 PACK 迁移。
 4. 配置并保管好签名密钥后，发布一个 dev Tag，确认应用内能检测并下载本仓库 Release。
 5. 用同一密钥发布更高版本，验证可覆盖升级且保留新应用的本地数据。
 
-注意：上述设备安装、并存和签名覆盖升级仍需在真实 Android 设备上实测；Workflow 的 APK 静态签名检查不能代替设备验收。
+注意：上述设备安装、PACK 迁移和签名覆盖升级仍需在真实 Android 设备上实测；Workflow 的 APK 静态签名检查不能代替设备验收。
