@@ -1,5 +1,7 @@
 package com.componentvault.android.ui.screen
 
+import androidx.activity.compose.BackHandler
+
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -84,6 +86,7 @@ internal fun ComponentVaultAppShell(
     onOpenMovementDetail: (String) -> Unit,
     onOpenSettingsHome: () -> Unit,
     onOpenSyncSettings: () -> Unit,
+    onOpenQuotePricingSettings: () -> Unit = {},
     selectedSettingsSection: SettingsSection?,
     onBackFromSettingsSection: () -> Unit,
     settingsContent: @Composable (PaddingValues) -> Unit,
@@ -134,6 +137,7 @@ internal fun ComponentVaultAppShell(
         onOpenMovementDetail = onOpenMovementDetail,
         onOpenSettingsHome = onOpenSettingsHome,
         onOpenSyncSettings = onOpenSyncSettings,
+        onOpenQuotePricingSettings = onOpenQuotePricingSettings,
         selectedSettingsSection = selectedSettingsSection,
         onBackFromSettingsSection = onBackFromSettingsSection,
         settingsContent = settingsContent,
@@ -188,6 +192,7 @@ internal fun ComponentVaultAppShellContent(
     onOpenMovementDetail: (String) -> Unit,
     onOpenSettingsHome: () -> Unit,
     onOpenSyncSettings: () -> Unit,
+    onOpenQuotePricingSettings: () -> Unit = {},
     selectedSettingsSection: SettingsSection? = null,
     onBackFromSettingsSection: () -> Unit = {},
     settingsContent: @Composable (PaddingValues) -> Unit = {},
@@ -205,13 +210,17 @@ internal fun ComponentVaultAppShellContent(
     }
     val effectiveSnackbarHostState = snackbarHostState ?: remember { SnackbarHostState() }
     val destinationStateHolder = rememberSaveableStateHolder()
-    val quoteDialogVisible = remember { mutableStateOf(false) }
+    val quotePageVisible = remember { mutableStateOf(false) }
+    BackHandler(enabled = quotePageVisible.value) { quotePageVisible.value = false }
 
     val topBar: @Composable () -> Unit = {
         TopAppBar(
-            title = { Text(title) },
+            title = { Text(if (quotePageVisible.value) "3D 打印报价计算器" else title,
+                style = if (quotePageVisible.value) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge) },
             navigationIcon = {
-                if (destination == InventoryDestination.Settings && selectedSettingsSection != null && !layoutMode.showsListDetail) {
+                if (quotePageVisible.value) {
+                    androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = false }) { Text(strings.common.actionBack) }
+                } else if (destination == InventoryDestination.Settings && selectedSettingsSection != null && !layoutMode.showsListDetail) {
                     androidx.compose.material3.TextButton(onClick = onBackFromSettingsSection) {
                         Text(strings.common.actionBack)
                     }
@@ -221,9 +230,9 @@ internal fun ComponentVaultAppShellContent(
                 containerColor = MaterialTheme.colorScheme.background,
             ),
             actions = {
-                if (destination == InventoryDestination.FilamentInventory) {
-                    androidx.compose.material3.TextButton(onClick = { quoteDialogVisible.value = true }) {
-                        Text("报价计算器")
+                if (destination == InventoryDestination.FilamentInventory && !quotePageVisible.value) {
+                    androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = true }) {
+                        Text("报价计算器", style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 if (uiState.isBusy) {
@@ -270,7 +279,7 @@ internal fun ComponentVaultAppShellContent(
                 val label = strings.shell.destinationLabel(item)
                 item(
                     selected = destination == item,
-                    onClick = { onDestinationChange(item) },
+                    onClick = { quotePageVisible.value = false; onDestinationChange(item) },
                     icon = { Icon(item.icon, contentDescription = label) },
                     label = { Text(label) },
                 )
@@ -287,7 +296,9 @@ internal fun ComponentVaultAppShellContent(
         ) { padding ->
             Box(Modifier.fillMaxSize().then(pageEntranceMotion(destination))) {
                 destinationStateHolder.SaveableStateProvider(destination.name) {
-                    ShellContent(
+                    if (quotePageVisible.value) {
+                        FilamentQuoteWorkspaceScreen(onOpenPricingSettings = { quotePageVisible.value = false; onOpenQuotePricingSettings() }, modifier = Modifier.padding(padding))
+                    } else ShellContent(
                         contentPadding = padding,
                         uiState = uiState,
                         destination = destination,
@@ -336,9 +347,6 @@ internal fun ComponentVaultAppShellContent(
                 }
             }
         }
-    }
-    if (quoteDialogVisible.value && destination == InventoryDestination.FilamentInventory) {
-        FilamentQuoteCalculatorDialog(onDismiss = { quoteDialogVisible.value = false })
     }
 }
 

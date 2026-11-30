@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.ListItem
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -247,6 +249,7 @@ internal fun filamentProgressTrackColor(spoolColor: Color): Color {
     return Color(red = r + offset, green = g + offset, blue = b + offset)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TypedInventoryScreen(
     contentPadding: PaddingValues,
@@ -610,12 +613,12 @@ internal fun TypedInventoryScreen(
             onPrint = {
                 onPrintTypedItemLabel(ComponentLabelSeed(
                     sku = item.sku?.takeIf(String::isNotBlank) ?: "FILAMENT-${item.id.takeLast(10)}",
-                    name = listOf(item.brand, item.material, item.color).filter(String::isNotBlank).joinToString(" ") + " · ${item.remaining}g",
+                    name = item.material.ifBlank { "3D 打印耗材" },
                     category = "耗材",
                     packageName = item.material,
                     location = groupPaths[item.groupId].orEmpty(),
-                    quantity = item.remaining.toBigDecimalOrNull()?.toInt() ?: 0,
-                    minStock = item.minimum.toBigDecimalOrNull()?.toInt() ?: 0,
+                    quantity = 0,
+                    minStock = 0,
                     brand = item.brand,
                     sourceLabel = "耗材库存",
                     rawPayload = "component-vault://typed-inventory/filament/${item.id}",
@@ -665,52 +668,44 @@ internal fun TypedInventoryScreen(
     }
 
     if (importChooserVisible) {
-        AlertDialog(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            shape = RoundedCornerShape(18.dp),
+        ModalBottomSheet(
             onDismissRequest = { importChooserVisible = false },
-            title = { Text("选择导入方式") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            importChooserVisible = false
-                            editingFilament = null
-                            editingPart = null
-                            editorVisible = true
-                        },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("手动导入", style = MaterialTheme.typography.titleMedium)
-                            Text("手动填写品牌、材料类型、颜色和每卷重量信息。", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            importChooserVisible = false
-                            rfidBatchVisible = true
-                        },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("RFID 批量识别导入", style = MaterialTheme.typography.titleMedium)
-                            Text("连续扫描多卷耗材，自动去重，支持逐卷编辑后统一入库。", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Text(
-                        "RFID 识别支持已实现协议的 Bambu Lab、Creality 兼容及 Snapmaker MIFARE Classic 标签；需要手机具备 MIFARE Classic 读取能力。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { importChooserVisible = false }) { Text("取消") } },
-        )
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text("选择导入方式", style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+                ListItem(
+                    headlineContent = { Text("手动导入") },
+                    supportingContent = { Text("手动填写品牌、材料类型、颜色和每卷重量信息。") },
+                    leadingContent = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        importChooserVisible = false
+                        editingFilament = null
+                        editingPart = null
+                        editorVisible = true
+                    },
+                )
+                ListItem(
+                    headlineContent = { Text("RFID 批量识别导入") },
+                    supportingContent = { Text("连续扫描多卷耗材，自动去重，逐卷编辑后统一入库。") },
+                    leadingContent = { Icon(Icons.Outlined.Inventory2, contentDescription = null) },
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        importChooserVisible = false
+                        rfidBatchVisible = true
+                    },
+                )
+                Text(
+                    "RFID 识别支持已实现协议的 Bambu Lab、Creality 兼容及 Snapmaker MIFARE Classic 标签。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                )
+            }
+        }
     }
 
     if (rfidBatchVisible) {

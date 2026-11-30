@@ -147,174 +147,75 @@ internal fun calculateSpoolQuote(
 }
 
 @Composable
-internal fun FilamentQuoteCalculatorDialog(onDismiss: () -> Unit) {
+internal fun FilamentQuotePricingSettingsPane() {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("filament_quote_calculator", Context.MODE_PRIVATE) }
     var config by remember { mutableStateOf(QuoteConfig.decode(prefs.getString("config", null))) }
-    var settingsVisible by remember { mutableStateOf(false) }
-    var grams by remember { mutableStateOf("100") }
-    var price by remember { mutableStateOf((config.fallbackMaterialPriceMilliYuanPerGram / 1000.0).toString()) }
-    var hours by remember { mutableStateOf("2") }
-    var model by remember { mutableStateOf("其他机型") }
-    var colorCount by remember { mutableStateOf("1") }
-    var plates by remember { mutableStateOf("1") }
-    var nozzleFactor by remember { mutableStateOf("1.0") }
-    var timeFactor by remember { mutableStateOf("1.0") }
-    var modelMenu by remember { mutableStateOf(false) }
-    val result = remember(config, grams, price, hours, model, colorCount, plates, nozzleFactor, timeFactor) {
-        runCatching {
-            calculateSpoolQuote(
-                config, grams.toDouble(), price.toDouble() * 1000.0, hours.toDouble(), model,
-                colorCount.toInt(), plates.toInt(), nozzleFactor.toDouble(), timeFactor.toDouble(),
-            )
-        }.getOrNull()
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("3D 打印报价计算器") },
-        text = {
-            Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(grams, { grams = it }, label = { Text("耗材重量（g）") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(price, { price = it }, label = { Text("材料单价（元/g）") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-                OutlinedTextField(hours, { hours = it }, label = { Text("预计打印时间（小时）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        OutlinedButton(onClick = { modelMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("打印机：$model") }
-                        DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
-                            (config.devicePowerWatts.keys.toList() + "其他机型").forEach { choice ->
-                                DropdownMenuItem(text = { Text(choice) }, onClick = { model = choice; modelMenu = false })
-                            }
-                        }
-                    }
-                    OutlinedTextField(colorCount, { colorCount = it }, label = { Text("颜色数") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(plates, { plates = it }, label = { Text("打印盘数") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(nozzleFactor, { nozzleFactor = it }, label = { Text("喷嘴倍率") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(timeFactor, { timeFactor = it }, label = { Text("时间倍率") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-                TextButton(onClick = { settingsVisible = true }) { Text("报价参数设置") }
-                if (result == null) {
-                    Text("请检查输入：数值必须有效且不能为负数。", color = MaterialTheme.colorScheme.error)
-                } else {
-                    Text("报价明细", style = MaterialTheme.typography.titleMedium)
-                    QuoteLine("材料成本", result.material)
-                    QuoteLine("电费", result.electricity)
-                    QuoteLine("设备折旧", result.depreciation)
-                    QuoteLine("多色损耗", result.multicolor)
-                    QuoteLine("加价后生产费用", result.markedUp)
-                    QuoteLine("服务费", result.service)
-                    QuoteLine("运费", result.shipping)
-                    QuoteLine("其他附加费用", result.extra)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("建议报价", style = MaterialTheme.typography.titleLarge)
-                        Text(formatYuan(result.total), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Text("机型功率 ${config.power(model)}W · 电价 ${formatYuan(config.electricityCentsPerKwh)}/kWh · 加价倍率 ${config.markup}x", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
-        confirmButton = { Button(onClick = onDismiss) { Text("完成") } },
-    )
-    if (settingsVisible) {
-        FilamentQuoteSettingsDialog(
-            current = config,
-            onDismiss = { settingsVisible = false },
-            onSave = { updated ->
-                val previousDefault = config.fallbackMaterialPriceMilliYuanPerGram / 1000.0
-                if (price.toDoubleOrNull() == previousDefault) {
-                    price = (updated.fallbackMaterialPriceMilliYuanPerGram / 1000.0).toString()
-                }
-                config = updated
-                prefs.edit().putString("config", updated.encode()).apply()
-                settingsVisible = false
-            },
-        )
-    }
-}
-
-@Composable
-private fun QuoteLine(label: String, cents: Long) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Text(formatYuan(cents), style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun FilamentQuoteSettingsDialog(current: QuoteConfig, onDismiss: () -> Unit, onSave: (QuoteConfig) -> Unit) {
-    var electricity by remember { mutableStateOf((current.electricityCentsPerKwh / 100.0).toString()) }
-    var service by remember { mutableStateOf((current.serviceCents / 100.0).toString()) }
-    var shipping by remember { mutableStateOf((current.shippingCents / 100.0).toString()) }
-    var waste by remember { mutableStateOf((current.multicolorWaste * 100).toString()) }
-    var multiFee by remember { mutableStateOf((current.multicolorSurchargeCents / 100.0).toString()) }
-    var markup by remember { mutableStateOf(current.markup.toString()) }
-    var minimum by remember { mutableStateOf((current.minimumOrderCents / 100.0).toString()) }
-    var rounding by remember { mutableStateOf((current.roundingCents / 100.0).toString()) }
-    var material by remember { mutableStateOf((current.fallbackMaterialPriceMilliYuanPerGram / 1000.0).toString()) }
-    var power by remember { mutableStateOf(current.defaultPowerWatts.toString()) }
-    var depreciation by remember { mutableStateOf((current.defaultDepreciationCentsPerHour / 100.0).toString()) }
-    var fees by remember { mutableStateOf(current.otherFees.joinToString("\n") { "${it.name}|${it.cents / 100.0}|${it.unit.name}|${it.target.name}" }) }
+    var defaultNozzle by remember { mutableStateOf(prefs.getString("nozzle_multiplier", "1.0") ?: "1.0") }
+    var defaultPrinter by remember { mutableStateOf(prefs.getString("default_printer", "A1") ?: "A1") }
+    var defaultTime by remember { mutableStateOf(prefs.getString("time_multiplier", "1.0") ?: "1.0") }
+    var prices by remember { mutableStateOf(prefs.getString("material_prices", "PLA Basic=0.067\nPETG Basic=0.067\nABS=0.067\nTPU=0.12") ?: "") }
+    var powers by remember { mutableStateOf(config.devicePowerWatts.entries.joinToString("\n") { "${it.key}=${it.value}" }) }
+    var electricity by remember { mutableStateOf((config.electricityCentsPerKwh / 100.0).toString()) }
+    var service by remember { mutableStateOf((config.serviceCents / 100.0).toString()) }
+    var depreciation by remember { mutableStateOf((config.defaultDepreciationCentsPerHour / 100.0).toString()) }
+    var markup by remember { mutableStateOf(config.markup.toString()) }
+    var waste by remember { mutableStateOf((config.multicolorWaste * 100).toString()) }
+    var multiFee by remember { mutableStateOf((config.multicolorSurchargeCents / 100.0).toString()) }
+    var minimum by remember { mutableStateOf((config.minimumOrderCents / 100.0).toString()) }
+    var rounding by remember { mutableStateOf((config.roundingCents / 100.0).toString()) }
+    var feeRows by remember { mutableStateOf(config.otherFees.joinToString("\n") { "${it.name}|${it.cents / 100.0}|${it.unit.name}|${it.target.name}" }) }
+    var materialDefault by remember { mutableStateOf((config.fallbackMaterialPriceMilliYuanPerGram / 1000.0).toString()) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("报价参数设置") },
-        text = {
-            Column(Modifier.heightIn(max = 580.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("金额按人民币元输入，系统内部使用分。每行附加费用格式：名称|金额(元)|ORDER/PLATE/SECOND|QUOTE/COST/BOTH。", style = MaterialTheme.typography.bodySmall)
-                listOf(
-                    QuoteSettingField("电价（元/kWh）", electricity) { electricity = it },
-                    QuoteSettingField("服务费（元/单）", service) { service = it },
-                    QuoteSettingField("运费（元/单）", shipping) { shipping = it },
-                    QuoteSettingField("多色材料损耗（%）", waste) { waste = it },
-                    QuoteSettingField("多色固定附加费（元）", multiFee) { multiFee = it },
-                    QuoteSettingField("报价加价倍率", markup) { markup = it },
-                    QuoteSettingField("最低订单价（元）", minimum) { minimum = it },
-                    QuoteSettingField("取整步长（元，0=不取整）", rounding) { rounding = it },
-                    QuoteSettingField("默认材料价格（元/g）", material) { material = it },
-                    QuoteSettingField("默认功率（W）", power) { power = it },
-                    QuoteSettingField("默认折旧（元/h）", depreciation) { depreciation = it },
-                ).forEach { field ->
-                    OutlinedTextField(
-                        value = field.value,
-                        onValueChange = field.onValueChange,
-                        label = { Text(field.label) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("材料单价", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(prices, { prices = it }, Modifier.fillMaxWidth(), label = { Text("每行：材料类型=元/g") }, minLines = 4)
+        Text("打印机与倍率", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(powers, { powers = it }, Modifier.fillMaxWidth(), label = { Text("打印机功率，每行：型号=W") }, minLines = 4)
+        OutlinedTextField(defaultPrinter, { defaultPrinter = it }, Modifier.fillMaxWidth(), label = { Text("默认打印机型号") }, singleLine = true)
+        OutlinedTextField(defaultNozzle, { defaultNozzle = it }, Modifier.fillMaxWidth(), label = { Text("默认喷嘴倍率") }, singleLine = true)
+        OutlinedTextField(defaultTime, { defaultTime = it }, Modifier.fillMaxWidth(), label = { Text("默认时间倍率") }, singleLine = true)
+        Text("报价参数", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(electricity, { electricity = it }, Modifier.fillMaxWidth(), label = { Text("电价（元/kWh）") }, singleLine = true)
+        OutlinedTextField(service, { service = it }, Modifier.fillMaxWidth(), label = { Text("服务费（元/单）") }, singleLine = true)
+        OutlinedTextField(depreciation, { depreciation = it }, Modifier.fillMaxWidth(), label = { Text("设备折旧（元/h）") }, singleLine = true)
+        OutlinedTextField(markup, { markup = it }, Modifier.fillMaxWidth(), label = { Text("报价加价倍率") }, singleLine = true)
+        OutlinedTextField(waste, { waste = it }, Modifier.fillMaxWidth(), label = { Text("多色材料损耗（%）") }, singleLine = true)
+        OutlinedTextField(multiFee, { multiFee = it }, Modifier.fillMaxWidth(), label = { Text("多色固定费用（元）") }, singleLine = true)
+        OutlinedTextField(minimum, { minimum = it }, Modifier.fillMaxWidth(), label = { Text("最低订单价（元）") }, singleLine = true)
+        OutlinedTextField(rounding, { rounding = it }, Modifier.fillMaxWidth(), label = { Text("报价取整步长（元，0=不取整）") }, singleLine = true)
+        OutlinedTextField(feeRows, { feeRows = it }, Modifier.fillMaxWidth(), label = { Text("预设附加费用：名称|金额|ORDER/PLATE/SECOND|QUOTE/COST/BOTH") }, minLines = 3)
+        OutlinedTextField(materialDefault, { materialDefault = it }, Modifier.fillMaxWidth(), label = { Text("未配置材料默认单价（元/g）") }, singleLine = true)
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        Button(onClick = {
+            runCatching {
+                val newPowers = powers.lineSequence().filter(String::isNotBlank).associate { line ->
+                    val p = line.split('='); require(p.size == 2 && p[0].isNotBlank()); p[0].trim() to p[1].trim().toInt().also { require(it > 0) }
                 }
-                OutlinedTextField(fees, { fees = it }, label = { Text("其他附加费用（每行一项）") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                runCatching {
-                    fun cents(raw: String) = (raw.toBigDecimal() * BigDecimal(100)).setScale(0, RoundingMode.HALF_UP).longValueExact()
-                    val feeRows = fees.lineSequence().filter(String::isNotBlank).map { line ->
-                        val parts = line.split('|')
-                        require(parts.size == 4) { "附加费用格式不正确：$line" }
-                        QuoteFee(parts[0].trim(), FeeUnit.valueOf(parts[2].trim().uppercase(Locale.ROOT)), cents(parts[1].trim()), FeeTarget.valueOf(parts[3].trim().uppercase(Locale.ROOT)))
-                    }.toList()
-                    val materialMilliYuan = (material.toBigDecimal() * BigDecimal(1000)).setScale(0, RoundingMode.HALF_UP).longValueExact()
-                    val newConfig = current.copy(
-                        electricityCentsPerKwh = cents(electricity), serviceCents = cents(service), shippingCents = cents(shipping),
-                        multicolorWaste = waste.toDouble() / 100.0, multicolorSurchargeCents = cents(multiFee), markup = markup.toDouble(),
-                        minimumOrderCents = cents(minimum), roundingCents = cents(rounding), fallbackMaterialPriceMilliYuanPerGram = materialMilliYuan,
-                        defaultPowerWatts = power.toInt(), defaultDepreciationCentsPerHour = cents(depreciation), otherFees = feeRows,
-                    )
-                    require(newConfig.electricityCentsPerKwh >= 0 && newConfig.serviceCents >= 0 && newConfig.shippingCents >= 0 &&
-                        newConfig.multicolorWaste >= 0 && newConfig.markup > 0 && newConfig.minimumOrderCents >= 0 &&
-                        newConfig.roundingCents >= 0 && newConfig.defaultPowerWatts > 0 && newConfig.defaultDepreciationCentsPerHour >= 0 &&
-                        newConfig.fallbackMaterialPriceMilliYuanPerGram >= 0 && newConfig.otherFees.all { it.cents >= 0 && it.name.isNotBlank() })
-                    onSave(newConfig)
-                }.onFailure { error = it.message ?: "配置无效。" }
-            }) { Text("保存参数") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+                val newPrices = prices.lineSequence().filter(String::isNotBlank).associate { line ->
+                    val p = line.split('='); require(p.size == 2 && p[0].isNotBlank()); p[0].trim() to p[1].trim().toBigDecimal().also { require(it >= BigDecimal.ZERO) }.toPlainString()
+                }
+                val cents: (String) -> Long = { raw -> (raw.toBigDecimal() * BigDecimal(100)).toLong() }
+                val newFees = feeRows.lineSequence().filter(String::isNotBlank).map { line ->
+                    val p = line.split('|'); require(p.size == 4 && p[0].isNotBlank())
+                    QuoteFee(p[0].trim(), FeeUnit.valueOf(p[2].trim().uppercase(Locale.ROOT)), cents(p[1].trim()), FeeTarget.valueOf(p[3].trim().uppercase(Locale.ROOT)))
+                }.toList()
+                val updated = config.copy(
+                    electricityCentsPerKwh = cents(electricity), serviceCents = cents(service),
+                    defaultDepreciationCentsPerHour = cents(depreciation), markup = markup.toDouble(),
+                    multicolorWaste = waste.toDouble() / 100.0, multicolorSurchargeCents = cents(multiFee),
+                    minimumOrderCents = cents(minimum), roundingCents = cents(rounding), otherFees = newFees,
+                    fallbackMaterialPriceMilliYuanPerGram = (materialDefault.toBigDecimal() * BigDecimal(1000)).toLong(),
+                    devicePowerWatts = newPowers,
+                )
+                require(updated.electricityCentsPerKwh >= 0 && updated.serviceCents >= 0 && updated.markup > 0 &&
+                    updated.multicolorWaste >= 0 && updated.minimumOrderCents >= 0 && updated.roundingCents >= 0 &&
+                    updated.otherFees.all { it.cents >= 0 })
+                require(defaultNozzle.toDouble() > 0 && defaultTime.toDouble() > 0)
+                prefs.edit().putString("config", updated.encode()).putString("default_printer", defaultPrinter)
+                    .putString("nozzle_multiplier", defaultNozzle).putString("time_multiplier", defaultTime).putString("material_prices", newPrices.entries.joinToString("\n") { "${it.key}=${it.value}" }).apply()
+                config = updated; error = "参数已保存。"
+            }.onFailure { error = it.message ?: "参数格式错误。" }
+        }, Modifier.fillMaxWidth()) { Text("保存报价参数") }
+    }
 }
-
-private fun formatYuan(cents: Long): String = "¥" + String.format(Locale.ROOT, "%.2f", cents / 100.0)

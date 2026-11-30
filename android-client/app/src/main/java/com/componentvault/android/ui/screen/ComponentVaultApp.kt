@@ -702,6 +702,7 @@ fun ComponentVaultApp(
                         onOpenMovementDetail = ::openCompactMovementDetail,
                         onOpenSettingsHome = { openSettingsRoute() },
                         onOpenSyncSettings = { openSettingsRoute(SettingsSection.Sync) },
+                        onOpenQuotePricingSettings = { openSettingsRoute(SettingsSection.QuotePricing) },
                         selectedSettingsSection = selectedSettingsSection,
                         onBackFromSettingsSection = { selectedSettingsSectionName = null },
                         settingsContent = { padding ->

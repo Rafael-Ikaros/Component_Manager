@@ -242,11 +242,16 @@ internal object M1ComponentLabelRenderer {
                 }
             }
         }
+        val labelLines = if (seed.sourceLabel == "耗材库存") {
+            listOf(seed.brand.orEmpty(), seed.name).filter(String::isNotBlank)
+        } else {
+            listOf(seed.name.ifBlank { seed.model.orEmpty().ifBlank { seed.sku } }, seed.sku,
+                "${seed.packageName}  QTY ${seed.quantity}")
+        }
         LabelTextRenderer.draw(
             canvas,
             textBounds,
-            listOf(seed.name.ifBlank { seed.model.orEmpty().ifBlank { seed.sku } }, seed.sku,
-                "${seed.packageName}  QTY ${seed.quantity}"),
+            labelLines,
             ellipsize = true,
             maxTextDots = LegacyMaxTextDots,
         )

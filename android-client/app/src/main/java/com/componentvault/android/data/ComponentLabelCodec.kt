@@ -38,6 +38,12 @@ internal object ComponentLabelCodec {
             return null
         }
 
+        if (seed.sourceLabel == "耗材库存") {
+            val id = seed.rawPayload?.takeIf(String::isNotBlank)
+                ?: "component-vault://filament/${seed.sku}"
+            return ComponentQrPayload(rawValue = id, mode = ComponentLabelPayloadMode.StandardWarehouse)
+        }
+
         val payload = WarehouseLabelPayload(
             sku = seed.sku,
             name = seed.name,
