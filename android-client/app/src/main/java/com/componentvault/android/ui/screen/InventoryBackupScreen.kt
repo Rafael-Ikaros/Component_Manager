@@ -165,7 +165,9 @@ internal fun InventoryBackupScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmPackReplace = false
-                    openPack.launch(arrayOf("application/vnd.component-vault.pack+zip", "application/zip"))
+                    // Document providers may report .pack as octet-stream or an unknown MIME.
+                    // Validate the archive contents in restore(), rather than filtering by MIME.
+                    openPack.launch(arrayOf("*/*"))
                 }) { Text("继续选择文件") }
             },
             dismissButton = { TextButton(onClick = { confirmPackReplace = false }) { Text("取消") } },
@@ -268,13 +270,14 @@ internal fun InventoryBackupScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("导出 PACK") }
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        RadioButton(selected = packRestoreMode == "merge", onClick = { packRestoreMode = "merge" })
+                        RadioButton(selected = packRestoreMode == "merge", onClick = { packRestoreMode = "merge" },
+                            modifier = Modifier.testTag("pack_restore_merge"))
                         Text("合并导入")
                         RadioButton(selected = packRestoreMode == "replace", onClick = { packRestoreMode = "replace" })
                         Text("完整恢复")
                     }
                     OutlinedButton(
-                        onClick = { if (packRestoreMode == "replace") confirmPackReplace = true else openPack.launch(arrayOf("application/vnd.component-vault.pack+zip", "application/zip")) },
+                        onClick = { if (packRestoreMode == "replace") confirmPackReplace = true else openPack.launch(arrayOf("*/*")) },
                         enabled = !packBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("选择 PACK 并导入") }

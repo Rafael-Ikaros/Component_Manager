@@ -261,12 +261,12 @@ internal fun ComponentVaultAppShellContent(
 
     val topBar: @Composable () -> Unit = {
         VaultScreenHeader(
-            title = if (quotePageVisible.value) "3D 打印报价计算器" else title,
+            title = if (quotePageVisible.value) androidx.compose.ui.res.stringResource(R.string.quote_calculator_title) else title,
             caption = caption.takeUnless { quotePageVisible.value },
             onBack = if (quotePageVisible.value) ({ quotePageVisible.value = false }) else onBackFromSettingsSection.takeIf { settingsDetail != null },
             actions = {
                 if (destination == InventoryDestination.FilamentInventory && !quotePageVisible.value) {
-                    androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = true }) { Text("报价计算器") }
+                    androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = true }) { Text(androidx.compose.ui.res.stringResource(R.string.quote_calculator_action)) }
                 }
                 if (uiState.isBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             },
@@ -440,7 +440,7 @@ internal fun VaultScreenHeader(
 }
 
 @Composable
-private fun VaultBottomNavigation(
+internal fun VaultBottomNavigation(
     destination: InventoryDestination,
     onDestinationChange: (InventoryDestination) -> Unit,
 ) {
@@ -454,9 +454,15 @@ private fun VaultBottomNavigation(
         InventoryDestination.entries.forEach { item ->
             val selected = destination == item
             val label = strings.shell.destinationLabel(item)
+            val compactLabel = androidx.compose.ui.res.stringResource(when (item) {
+                InventoryDestination.Inventory -> R.string.navigation_component
+                InventoryDestination.FilamentInventory -> R.string.navigation_filament
+                InventoryDestination.PartsInventory -> R.string.navigation_parts
+                else -> item.labelResId
+            })
             val tint = if (selected) colors.primary else colors.onSurfaceVariant
             Column(
-                Modifier.weight(1f).heightIn(min = 55.dp)
+                Modifier.weight(if (item == InventoryDestination.Inventory) 1.35f else 1f).heightIn(min = 55.dp)
                     .selectable(selected, role = Role.Tab, onClick = { onDestinationChange(item) })
                     .semantics { contentDescription = label },
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -478,8 +484,7 @@ private fun VaultBottomNavigation(
                     }
                     Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
                 }
-                Text(label, color = tint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                CompactNavigationLabel(compactLabel, tint)
             }
         }
     }
@@ -620,5 +625,22 @@ private fun ShellContent(
         )
 
         InventoryDestination.Settings -> settingsContent(contentPadding)
+    }
+}
+
+/** Fit the short label to each tab, including six-tab phone layouts. */
+@Composable
+private fun CompactNavigationLabel(label: String, tint: androidx.compose.ui.graphics.Color) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val availableWidth = with(density) { maxWidth.toPx() }.toInt() - 1
+        var fontSize = 12f
+        while (fontSize > 1f && measurer.measure(label, style = style.copy(fontSize = fontSize.sp), softWrap = false).size.width > availableWidth) {
+            fontSize -= 0.25f
+        }
+        Text(label, color = tint, style = style.copy(fontSize = fontSize.sp),
+            maxLines = 1, softWrap = false, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }

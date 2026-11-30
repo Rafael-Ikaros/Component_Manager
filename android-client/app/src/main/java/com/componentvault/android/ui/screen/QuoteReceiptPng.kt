@@ -1,5 +1,7 @@
 package com.componentvault.android.ui.screen
 
+import com.componentvault.android.R
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -51,8 +53,8 @@ internal object QuoteReceiptStego {
     private const val HEADER_BYTES = 12
     const val MAX_PAYLOAD_BYTES = 512 * 1024
 
-    fun embed(pixels: IntArray, payload: ByteArray) {
-        require(payload.isNotEmpty() && payload.size <= MAX_PAYLOAD_BYTES) { "报价凭证隐写数据过大。" }
+    fun embed(pixels: IntArray, payload: ByteArray, text: FeatureText? = null) {
+        require(payload.isNotEmpty() && payload.size <= MAX_PAYLOAD_BYTES) { text?.get(R.string.feature_receipt_watermark_data_is_too_large_316) ?: "Receipt watermark data is too large." }
         val framed = ByteBuffer.allocate(HEADER_BYTES + payload.size)
             .order(ByteOrder.BIG_ENDIAN)
             .put(MAGIC)
@@ -60,7 +62,7 @@ internal object QuoteReceiptStego {
             .put(payload)
             .array()
         require(framed.size.toLong() * 8L <= pixels.size.toLong() * 3L) {
-            "报价单内容过多，无法完整写入隐写水印。请减少项目集中的报价单数量后分批导出。"
+            text?.get(R.string.feature_too_many_quotes_for_one_watermark_export_the_project_in_smaller_ba_317) ?: "Too many quotes for one watermark. Export the project in smaller batches."
         }
         var bitIndex = 0
         for (byte in framed) {
@@ -139,7 +141,7 @@ internal object QuoteReceiptPng {
     private const val MAX_INPUT_BYTES = 32 * 1024 * 1024
     private const val MAX_IMAGE_PIXELS = 8_000_000L
 
-    private sealed interface Block {
+    internal sealed interface Block {
         data class Paragraph(
             val text: String,
             val style: TextStyle = TextStyle.BODY,
@@ -159,7 +161,7 @@ internal object QuoteReceiptPng {
         data object Divider : Block
     }
 
-    private enum class TextStyle(val size: Float, val bold: Boolean, val color: Int, val lineHeight: Int) {
+    internal enum class TextStyle(val size: Float, val bold: Boolean, val color: Int, val lineHeight: Int) {
         BRAND(28f, true, Color.rgb(95, 95, 95), 40),
         TITLE(52f, true, Color.BLACK, 68),
         SUBTITLE(27f, false, Color.DKGRAY, 40),
@@ -171,9 +173,9 @@ internal object QuoteReceiptPng {
         FOOTER(22f, false, Color.DKGRAY, 34),
     }
 
-    fun createSigned(documentJson: String): Bitmap {
+    fun createSigned(documentJson: String, text: FeatureText): Bitmap {
         val document = JSONObject(documentJson)
-        val bitmap = renderBase(document)
+        val bitmap = renderBase(document, text)
         try {
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
@@ -199,7 +201,7 @@ internal object QuoteReceiptPng {
                 .put("signature", Base64.encodeToString(signature, Base64.NO_WRAP))
                 .toString()
                 .toByteArray(StandardCharsets.UTF_8)
-            QuoteReceiptStego.embed(pixels, envelope)
+            QuoteReceiptStego.embed(pixels, envelope, text)
             bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             return bitmap
         } catch (error: Throwable) {
@@ -208,7 +210,7 @@ internal object QuoteReceiptPng {
         }
     }
 
-    fun verifyPng(input: InputStream): QuoteReceiptVerification {
+    fun verifyPng(input: InputStream, text: FeatureText): QuoteReceiptVerification {
         val bytes = try {
             input.use { stream ->
                 val output = ByteArrayOutputStream()
@@ -219,14 +221,14 @@ internal object QuoteReceiptPng {
                     if (read < 0) break
                     total += read
                     if (total > MAX_INPUT_BYTES) {
-                        return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = "图片文件超过 32 MB，已拒绝读取。")
+                        return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = text.get(R.string.feature_image_exceeds_32_mb_and_was_not_read_318))
                     }
                     output.write(buffer, 0, read)
                 }
                 output.toByteArray()
             }
         } catch (error: Exception) {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = "无法读取图片：${error.message ?: "未知错误"}")
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = text.get(R.string.feature_cannot_read_image_value_319, error.message ?: text.get(R.string.feature_unknown_error_227)))
         }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -234,39 +236,39 @@ internal object QuoteReceiptPng {
         val width = bounds.outWidth
         val height = bounds.outHeight
         if (width <= 0 || height <= 0 || width.toLong() * height.toLong() > MAX_IMAGE_PIXELS) {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = "图片格式无效或尺寸过大。请导入原始 PNG 报价凭证。")
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = text.get(R.string.feature_invalid_or_oversized_image_import_the_original_png_receipt_320))
         }
         val bitmap = BitmapFactory.decodeByteArray(
             bytes, 0, bytes.size,
             BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inMutable = false },
-        ) ?: return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = "图片无法解码。")
+        ) ?: return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = text.get(R.string.feature_cannot_decode_image_321))
 
         return try {
-            verifyBitmap(bitmap)
+            verifyBitmap(bitmap, text)
         } finally {
             bitmap.recycle()
         }
     }
 
-    private fun verifyBitmap(bitmap: Bitmap): QuoteReceiptVerification {
+    private fun verifyBitmap(bitmap: Bitmap, text: FeatureText): QuoteReceiptVerification {
         if (bitmap.width.toLong() * bitmap.height.toLong() > MAX_IMAGE_PIXELS) {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = "图片尺寸超过校验上限。")
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.INVALID_IMAGE, message = text.get(R.string.feature_image_exceeds_the_verification_size_limit_322))
         }
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         val envelopeBytes = QuoteReceiptStego.extract(pixels)
-            ?: return QuoteReceiptVerification(QuoteReceiptVerificationStatus.NOT_A_RECEIPT, message = "未发现有效的报价单隐写水印。请导入软件导出的原始 PNG 文件。")
+            ?: return QuoteReceiptVerification(QuoteReceiptVerificationStatus.NOT_A_RECEIPT, message = text.get(R.string.feature_no_valid_receipt_watermark_found_import_the_original_exported_png_323))
         val envelope = runCatching { JSONObject(String(envelopeBytes, StandardCharsets.UTF_8)) }.getOrElse {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, message = "报价凭证的隐写数据无法解析，文件可能已损坏或被修改。")
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, message = text.get(R.string.feature_cannot_parse_the_watermark_the_receipt_may_be_damaged_or_modified_324))
         }
         if (envelope.optInt("version") != 1 || envelope.optInt("width") != bitmap.width || envelope.optInt("height") != bitmap.height) {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, message = "报价凭证版本或图像尺寸不匹配。")
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, message = text.get(R.string.feature_receipt_version_or_image_dimensions_do_not_match_325))
         }
         val body = envelope.optString("body")
         val expectedFingerprint = envelope.optString("imageSha256")
         val actualFingerprint = QuoteReceiptStego.fingerprint(bitmap.width, bitmap.height, pixels)
         val document = runCatching { JSONObject(body) }.getOrElse {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, message = "报价凭证内容无法解析。")
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, message = text.get(R.string.feature_cannot_parse_receipt_contents_326))
         }
         val ids = document.optJSONArray("quoteIds").toStringList()
         val bodyQuotes = document.optJSONArray("quotes").objects()
@@ -274,14 +276,14 @@ internal object QuoteReceiptPng {
         val projectName = document.optString("projectName")
         val projectId = document.optString("projectId")
         if (document.optInt("schema") != 1 || ids.isEmpty() || ids != bodyIds) {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, ids, projectName, "报价单隐写数据的结构或编号列表无效。", projectId)
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, ids, projectName, text.get(R.string.feature_invalid_receipt_structure_or_quote_ids_327), projectId)
         }
         if (!expectedFingerprint.equals(actualFingerprint, ignoreCase = true)) {
             return QuoteReceiptVerification(
                 QuoteReceiptVerificationStatus.TAMPERED,
                 ids,
                 projectName,
-                "图像像素校验失败：凭证画面与导出时不一致，文件内容可能已被编辑、裁剪、缩放或转换。",
+                text.get(R.string.feature_pixel_verification_failed_the_receipt_may_have_been_edited_cropped_328),
                 projectId,
             )
         }
@@ -289,15 +291,15 @@ internal object QuoteReceiptPng {
             QuoteReceiptVerificationStatus.KEY_UNAVAILABLE,
             ids,
             projectName,
-            "图像像素未发生变化，但本机没有对应的签名密钥。凭证可能由其他设备/安装实例生成，或原应用密钥已丢失。",
+            text.get(R.string.feature_image_pixels_are_unchanged_but_this_installation_has_no_matching_s_329),
             projectId,
         )
         val suppliedSignature = runCatching { Base64.decode(envelope.optString("signature"), Base64.DEFAULT) }.getOrNull()
-            ?: return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, ids, projectName, "签名字段无效。", projectId)
+            ?: return QuoteReceiptVerification(QuoteReceiptVerificationStatus.TAMPERED, ids, projectName, text.get(R.string.feature_invalid_signature_field_330), projectId)
         val expectedSignature = runCatching {
             hmac(key, signatureInput(bitmap.width, bitmap.height, expectedFingerprint, body))
         }.getOrElse {
-            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.KEY_UNAVAILABLE, ids, projectName, "无法访问本机报价凭证密钥：${it.message ?: "未知错误"}", projectId)
+            return QuoteReceiptVerification(QuoteReceiptVerificationStatus.KEY_UNAVAILABLE, ids, projectName, text.get(R.string.feature_cannot_access_the_receipt_signing_key_value_331, it.message ?: text.get(R.string.feature_unknown_error_227)), projectId)
         }
         val validSignature = MessageDigest.isEqual(expectedSignature, suppliedSignature)
         if (!validSignature) {
@@ -305,7 +307,7 @@ internal object QuoteReceiptPng {
                 QuoteReceiptVerificationStatus.TAMPERED,
                 ids,
                 projectName,
-                "签名校验失败：内容可能被篡改，也可能由另一台设备或另一安装实例生成。",
+                text.get(R.string.feature_signature_verification_failed_the_receipt_may_be_modified_or_from__332),
                 projectId,
             )
         }
@@ -313,24 +315,24 @@ internal object QuoteReceiptPng {
             QuoteReceiptVerificationStatus.VALID,
             ids,
             projectName,
-            "报价凭证验证通过，未发现篡改。",
+            text.get(R.string.feature_receipt_verified_no_modification_detected_333),
             projectId,
         )
     }
 
-    private fun renderBase(document: JSONObject): Bitmap {
-        val blocks = buildBlocks(document)
+    internal fun renderBase(document: JSONObject, text: FeatureText): Bitmap {
+        val blocks = buildBlocks(document, text)
         val left = 76f
         val right = IMAGE_WIDTH - 76f
         val contentWidth = right - left
         val heights = blocks.map { block -> blockHeight(block, contentWidth) }
         val verticalPadding = 86
         val height = (verticalPadding + heights.sum() + 86).coerceAtLeast(1_600)
-        require(IMAGE_WIDTH.toLong() * height.toLong() <= MAX_IMAGE_PIXELS) { "项目内容太多，单张 PNG 报价凭证超过尺寸限制；请拆分项目集后分别导出。" }
+        require(IMAGE_WIDTH.toLong() * height.toLong() <= MAX_IMAGE_PIXELS) { text.get(R.string.feature_project_is_too_large_for_one_png_split_it_into_smaller_projects_an_334) }
         val bitmap = Bitmap.createBitmap(IMAGE_WIDTH, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
-        drawWatermark(canvas, document, height)
+        drawWatermark(canvas, document, height, text)
 
         var y = 68f
         blocks.forEachIndexed { index, block ->
@@ -387,7 +389,7 @@ internal object QuoteReceiptPng {
         return bitmap
     }
 
-    private fun buildBlocks(document: JSONObject): List<Block> {
+    internal fun buildBlocks(document: JSONObject, text: FeatureText): List<Block> {
         val quotes = document.optJSONArray("quotes").objects()
         val ids = document.optJSONArray("quoteIds").toStringList()
         val projectName = document.optString("projectName")
@@ -396,30 +398,30 @@ internal object QuoteReceiptPng {
         val generatedAt = document.optLong("generatedAt")
         val blocks = mutableListOf<Block>()
         blocks += Block.Paragraph("COMPONENT VAULT", TextStyle.BRAND, centered = true, gapAfter = 8)
-        blocks += Block.Paragraph("3D 打印报价凭证", TextStyle.TITLE, centered = true, gapAfter = 4)
+        blocks += Block.Paragraph(text.get(R.string.feature_3d_print_quote_receipt_335), TextStyle.TITLE, centered = true, gapAfter = 4)
         blocks += Block.Divider
         if (projectName.isNotBlank()) {
-            blocks += Block.Row("项目集", projectName, strong = true)
-            if (projectNote.isNotBlank()) blocks += Block.Paragraph("项目备注：$projectNote", TextStyle.SMALL, gapAfter = 8)
+            blocks += Block.Row(text.get(R.string.feature_project_292), projectName, strong = true)
+            if (projectNote.isNotBlank()) blocks += Block.Paragraph(text.get(R.string.feature_project_note_value_336, projectNote), TextStyle.SMALL, gapAfter = 8)
         }
         if (projectId.isNotBlank()) {
-            blocks += Block.Paragraph("项目集编号", TextStyle.SECTION, gapBefore = 10, gapAfter = 4)
+            blocks += Block.Paragraph(text.get(R.string.feature_project_id_337), TextStyle.SECTION, gapBefore = 10, gapAfter = 4)
             blocks += Block.Paragraph(projectId, TextStyle.IDS, gapAfter = 8)
         } else {
-            blocks += Block.Paragraph("报价单号", TextStyle.SECTION, gapBefore = 10, gapAfter = 4)
+            blocks += Block.Paragraph(text.get(R.string.feature_quote_id_338), TextStyle.SECTION, gapBefore = 10, gapAfter = 4)
             blocks += Block.Paragraph(ids.joinToString("  ·  "), TextStyle.IDS, gapAfter = 8)
         }
-        blocks += Block.Row("生成时间", formatTime(generatedAt))
+        blocks += Block.Row(text.get(R.string.feature_generated_at_339), formatTime(generatedAt, text))
         blocks += Block.Divider
 
-        blocks += Block.Paragraph("打印参数", TextStyle.SECTION, gapAfter = 8)
+        blocks += Block.Paragraph(text.get(R.string.feature_print_parameters_273), TextStyle.SECTION, gapAfter = 8)
         val materials = linkedMapOf<String, Double>()
         var totalGrams = 0.0
         var totalHours = 0.0
         var totalPlates = 0
         var multicolorCount = 0
         quotes.forEach { quote ->
-            val material = quote.optString("material", "未注明")
+            val material = quote.optString("material", text.get(R.string.feature_unspecified_340))
             val grams = quote.optString("grams").toDoubleOrNull() ?: 0.0
             materials[material] = (materials[material] ?: 0.0) + grams
             totalGrams += grams
@@ -427,32 +429,32 @@ internal object QuoteReceiptPng {
             totalPlates += quote.optString("plates").toIntOrNull() ?: 0
             if (quote.optBoolean("multicolor")) multicolorCount++
         }
-        materials.forEach { (material, grams) -> blocks += Block.Row("$material 用量", "${formatNumber(grams)} g") }
-        blocks += Block.Row("耗材总量", "${formatNumber(totalGrams)} g", strong = true)
-        blocks += Block.Row("总打印时间", "${formatNumber(totalHours)} 小时")
-        blocks += Block.Row("打印盘数", "$totalPlates 盘")
-        blocks += Block.Row("多色打印", when {
-            multicolorCount == 0 -> "否"
-            multicolorCount == quotes.size -> "全部为多色"
-            else -> "包含多色（$multicolorCount/${quotes.size} 单）"
+        materials.forEach { (material, grams) -> blocks += Block.Row(text.get(R.string.feature_value_usage_341, material), "${formatNumber(grams)} g") }
+        blocks += Block.Row(text.get(R.string.feature_total_filament_342), "${formatNumber(totalGrams)} g", strong = true)
+        blocks += Block.Row(text.get(R.string.feature_total_print_time_276), text.get(R.string.feature_value_hours_277, formatNumber(totalHours)))
+        blocks += Block.Row(text.get(R.string.feature_print_plates_238), text.get(R.string.feature_value_plates_343, totalPlates))
+        blocks += Block.Row(text.get(R.string.feature_multicolor_printing_278), when {
+            multicolorCount == 0 -> text.get(R.string.feature_no_280)
+            multicolorCount == quotes.size -> text.get(R.string.feature_all_multicolor_344)
+            else -> text.get(R.string.feature_includes_multicolor_value_value_quotes_345, multicolorCount, quotes.size)
         })
         blocks += Block.Divider
 
-        blocks += Block.Paragraph("费用明细（人民币）", TextStyle.SECTION, gapAfter = 8)
+        blocks += Block.Paragraph(text.get(R.string.feature_cost_breakdown_cny_346), TextStyle.SECTION, gapAfter = 8)
         val allBreakdownsAvailable = quotes.isNotEmpty() && quotes.all { it.optBoolean("breakdownAvailable") }
         fun sum(field: String): Long = quotes.sumOf { it.optLong(field) }
         if (allBreakdownsAvailable) {
-            blocks += Block.Paragraph("生产成本构成（已计入生产费用小计，不重复计价）", TextStyle.SMALL, gapAfter = 4)
-            blocks += Block.Row("材料成本", money(sum("materialCents")))
-            blocks += Block.Row("电费", money(sum("electricityCents")))
-            blocks += Block.Row("设备折旧", money(sum("depreciationCents")))
-            blocks += Block.Row("多色损耗及附加", money(sum("multicolorCents")))
-            blocks += Block.Row("生产费用小计（含上述成本与加价）", money(sum("markedUpCents")), strong = true, gapBefore = 8)
-            blocks += Block.Row("服务费", money(sum("serviceCents")))
+            blocks += Block.Paragraph(text.get(R.string.feature_production_costs_included_in_the_subtotal_not_charged_twice_347), TextStyle.SMALL, gapAfter = 4)
+            blocks += Block.Row(text.get(R.string.feature_material_cost_282), money(sum("materialCents")))
+            blocks += Block.Row(text.get(R.string.feature_electricity_283), money(sum("electricityCents")))
+            blocks += Block.Row(text.get(R.string.feature_depreciation_284), money(sum("depreciationCents")))
+            blocks += Block.Row(text.get(R.string.feature_multicolor_waste_and_fees_285), money(sum("multicolorCents")))
+            blocks += Block.Row(text.get(R.string.feature_production_subtotal_costs_plus_markup_348), money(sum("markedUpCents")), strong = true, gapBefore = 8)
+            blocks += Block.Row(text.get(R.string.feature_service_fee_287), money(sum("serviceCents")))
             // Shipping (including custom rows explicitly named 运费) is represented exactly once.
             val shippingExtrasCents = quotes.sumOf { quote ->
                 quote.optJSONArray("extras").objects()
-                    .filter { it.optString("title").trim().equals("运费", true) || it.optString("title").trim().equals("手动运费", true) }
+                    .filter { isReceiptShippingFee(it.optString("title")) }
                     .sumOf { extra -> runCatching { (BigDecimal(extra.optString("amount")) * BigDecimal(100)).toLong() }.getOrDefault(0L) }
             }
             val shippingTotal = sum("shippingCents") + shippingExtrasCents
@@ -460,7 +462,7 @@ internal object QuoteReceiptPng {
             val namedManualExtras = allManualExtras
                 .filter { extra ->
                     val name = extra.optString("title").trim()
-                    name.isNotBlank() && !name.equals("运费", true) && !name.equals("手动运费", true)
+                    name.isNotBlank() && !isReceiptShippingFee(name)
                 }
                 .groupBy { it.optString("title").trim() }
                 .toSortedMap()
@@ -468,19 +470,19 @@ internal object QuoteReceiptPng {
                 rows.sumOf { extra -> runCatching { (BigDecimal(extra.optString("amount")) * BigDecimal(100)).toLong() }.getOrDefault(0L) }
             }
             val unallocatedPresetFees = (sum("extraCents") - shippingExtrasCents - manualExtrasTotal).coerceAtLeast(0L)
-            blocks += Block.Row("运费", money(shippingTotal))
+            blocks += Block.Row(text.get(R.string.feature_shipping_214), money(shippingTotal))
             namedManualExtras.forEach { (name, rows) ->
                 val amount = rows.sumOf { extra -> runCatching { (BigDecimal(extra.optString("amount")) * BigDecimal(100)).toLong() }.getOrDefault(0L) }
                 blocks += Block.Row(name, money(amount))
             }
-            if (unallocatedPresetFees > 0L) blocks += Block.Row("预设附加费用（未拆分）", money(unallocatedPresetFees))
+            if (unallocatedPresetFees > 0L) blocks += Block.Row(text.get(R.string.feature_preset_fees_not_itemized_349), money(unallocatedPresetFees))
             val subtotal = sum("markedUpCents") + sum("serviceCents") + shippingTotal + manualExtrasTotal + unallocatedPresetFees
             val adjustment = sum("total") - subtotal
-            if (adjustment != 0L) blocks += Block.Row("最低价 / 取整调整", money(adjustment))
+            if (adjustment != 0L) blocks += Block.Row(text.get(R.string.feature_minimum_price_rounding_adjustment_350), money(adjustment))
         }
         blocks += Block.Divider
-        blocks += Block.Row("报价单合计", money(quotes.sumOf { it.optLong("total") }), strong = true, gapBefore = 8, largeValue = true)
-        blocks += Block.Paragraph("备注", TextStyle.SECTION, gapBefore = 14, gapAfter = 4)
+        blocks += Block.Row(text.get(R.string.feature_quote_total_351), money(quotes.sumOf { it.optLong("total") }), strong = true, gapBefore = 8, largeValue = true)
+        blocks += Block.Paragraph(text.get(R.string.feature_note_166), TextStyle.SECTION, gapBefore = 14, gapAfter = 4)
         val notes = quotes.mapNotNull { quote ->
             quote.optString("note").trim().takeIf(String::isNotBlank)?.let { "${quote.optString("id")}: $it" }
         }
@@ -525,6 +527,10 @@ internal object QuoteReceiptPng {
             } else {
                 while (remaining.isNotEmpty()) {
                     var count = paint.breakText(remaining, true, maxWidth, null).coerceAtLeast(1)
+                    if (count < remaining.length) {
+                        val wordBoundary = remaining.lastIndexOf(' ', count)
+                        if (wordBoundary > count / 3) count = wordBoundary
+                    }
                     if (count < remaining.length && count > 0 && remaining[count - 1].isHighSurrogate()) count--
                     if (count <= 0) count = 1
                     result += remaining.substring(0, count).trimEnd()
@@ -535,10 +541,10 @@ internal object QuoteReceiptPng {
         return result
     }
 
-    private fun drawWatermark(canvas: Canvas, document: JSONObject, height: Int) {
+    private fun drawWatermark(canvas: Canvas, document: JSONObject, height: Int, text: FeatureText) {
         val ids = document.optJSONArray("quoteIds").toStringList()
         val projectId = document.optString("projectId")
-        val watermarkText = if (projectId.isNotBlank()) "项目集编号 $projectId" else "报价单号 ${ids.take(4).joinToString(" · ")}${if (ids.size > 4) " · +${ids.size - 4}" else ""}"
+        val watermarkText = if (projectId.isNotBlank()) text.get(R.string.feature_project_id_value_352, projectId) else text.get(R.string.feature_quote_id_valuevalue_353, ids.take(4).joinToString(" · "), if (ids.size > 4) " · +${ids.size - 4}" else "")
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(42, 80, 80, 80)
             textSize = 48f
@@ -591,7 +597,10 @@ internal object QuoteReceiptPng {
         }
     }
 
-    private fun formatTime(timestamp: Long): String = if (timestamp <= 0L) "时间未知" else
+    private fun isReceiptShippingFee(title: String): Boolean =
+        title.trim().lowercase(Locale.ROOT) in setOf("运费", "手动运费", "shipping", "manual shipping")
+
+    private fun formatTime(timestamp: Long, text: FeatureText): String = if (timestamp <= 0L) text.get(R.string.feature_unknown_time_213) else
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date(timestamp))
 
     private fun formatNumber(value: Double): String = if (!value.isFinite()) "0" else

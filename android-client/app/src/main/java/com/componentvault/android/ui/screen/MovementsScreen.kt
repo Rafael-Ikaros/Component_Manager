@@ -817,7 +817,7 @@ private fun MovementDetailPane(
             SettingsStatusRow(stringResource(R.string.movement_detail_paid), movement.purchaseAmount ?: unknown)
             SettingsStatusRow(stringResource(R.string.movement_detail_valuation), movement.costAmount ?: unknown)
             SettingsStatusRow(strings.movements.detailHappenedAt, formatShortLocalTimestamp(movement.happenedAt))
-            SettingsStatusRow(strings.common.fieldReason, movement.reason.ifBlank { strings.common.labelNoReasonRecorded })
+            SettingsStatusRow(strings.common.fieldReason, rememberFeatureText().displayStockReason(movement.reason).ifBlank { strings.common.labelNoReasonRecorded })
             SettingsStatusRow(strings.common.fieldNote, movement.note.ifBlank { strings.common.labelNoNote })
             Text(
                 strings.movements.updatedAt(formatShortLocalTimestamp(movement.updatedAt)),
@@ -852,7 +852,7 @@ private fun RecordsEmpty(onOpenInventory: (() -> Unit)?) {
 
 @Composable
 private fun movementRecordQuantity(movement: StockMovementRecord): String =
-    movement.typedQuantityLabel ?: if (movement.movementType.equals("transfer", ignoreCase = true)) {
+    rememberFeatureText().movementQuantity(movement) ?: if (movement.movementType.equals("transfer", ignoreCase = true)) {
         stringResource(R.string.v2_log_transfer, movement.quantity)
     } else {
         formatMovementQuantity(movement.quantityChange)
@@ -873,7 +873,7 @@ internal fun VaultMovementLogRow(
     val source = movement.locationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty()
     val destination = movement.destinationLocationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty()
     val location = listOf(source, destination).filter { it.isNotBlank() }.joinToString(" → ")
-    val reason = movement.reason.ifBlank { strings.common.labelNoReasonRecorded }
+    val reason = rememberFeatureText().displayStockReason(movement.reason).ifBlank { strings.common.labelNoReasonRecorded }
     val quantity = movementRecordQuantity(movement)
     Surface(color = if (selected) colors.primaryContainer else colors.background) {
         Column(Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))) {
@@ -900,7 +900,7 @@ internal fun VaultMovementLogRow(
                     }
                     Text(listOf(timestamp, location).filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    val remarks = listOf(movement.reason, movement.note).filter { it.isNotBlank() }.joinToString(" · ")
+                    val remarks = listOf(reason, movement.note).filter { it.isNotBlank() }.joinToString(" · ")
                     if (remarks.isNotEmpty()) Text(remarks, style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {

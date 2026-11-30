@@ -35,7 +35,7 @@ data class StockMovementRecord(
             if (inventoryType == "component") return null
             val raw = quantityText ?: return null
             val parsed = raw.toBigDecimalOrNull() ?: return "$raw ${quantityUnit.orEmpty()}".trim()
-            if (movementType.equals("adjustment", ignoreCase = true) && parsed.compareTo(java.math.BigDecimal.ZERO) == 0 && reason.contains("转移")) {
+            if (movementType.equals("adjustment", ignoreCase = true) && parsed.compareTo(java.math.BigDecimal.ZERO) == 0 && (reason.contains("转移") || reason.contains("category transfer", ignoreCase = true))) {
                 return "分类转移"
             }
             val signed = when (movementType.lowercase(java.util.Locale.ROOT)) {

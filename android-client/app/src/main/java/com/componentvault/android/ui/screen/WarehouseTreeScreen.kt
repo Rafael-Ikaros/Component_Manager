@@ -1,5 +1,7 @@
 package com.componentvault.android.ui.screen
 
+import com.componentvault.android.R
+
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +63,7 @@ internal fun WarehouseTreeScreen(
     onInventoryChanged: () -> Unit = {},
     onManageStorageLocations: (() -> Unit)? = null,
 ) {
+    val text = rememberFeatureText()
     val context = LocalContext.current
     val helper = remember { InventoryDatabaseHelper(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -111,12 +114,12 @@ internal fun WarehouseTreeScreen(
                         helper.writableDatabase.endTransaction()
                     }
                 }
-                operationMessage = "仓库树已更新。"
+                operationMessage = text.get(R.string.feature_warehouse_tree_updated_413)
                 failed = false
                 refresh++
                 onInventoryChanged()
             } catch (error: Exception) {
-                operationMessage = error.message ?: "仓库树操作失败。"
+                operationMessage = error.message ?: text.get(R.string.feature_warehouse_tree_operation_failed_414)
                 failed = true
             } finally {
                 busy = false
@@ -131,7 +134,7 @@ internal fun WarehouseTreeScreen(
             groups.countDepth(node) in 0..1
     }
 
-    SecondaryPageScaffold(title = "仓库树管理", onBack = onDismiss, navigationEnabled = !busy) { padding ->
+    SecondaryPageScaffold(title = text.get(R.string.feature_warehouse_categories_415), onBack = onDismiss, navigationEnabled = !busy) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
@@ -139,9 +142,9 @@ internal fun WarehouseTreeScreen(
                     name = ""
                     parentId = "lcsc-component-library"
                     editorVisible = true
-                }, enabled = !busy) { Text("添加分类") }
+                }, enabled = !busy) { Text(text.get(R.string.feature_add_category_416)) }
                 onManageStorageLocations?.let { action ->
-                    OutlinedButton(onClick = action, enabled = !busy) { Text("存放库位") }
+                    OutlinedButton(onClick = action, enabled = !busy) { Text(text.get(R.string.feature_storage_locations_417)) }
                 }
             }
             operationMessage?.let {
@@ -172,20 +175,20 @@ internal fun WarehouseTreeScreen(
                                     enabled = hasChildren,
                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                 ) { Text(if (!hasChildren) "·" else if (node.id in expandedNodeIds) "▾" else "▸") }
-                                Text(node.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                Text(if (node.source == "builtin") text.displayGroupPath(node.name) else node.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                                 TextButton(
                                     onClick = {
                                         val path = groups.pathOf(node).joinToString(" / ")
                                         onPrintLabel(node.id, path)
                                     },
                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                ) { Text("标签") }
+                                ) { Text(text.get(R.string.feature_label_418)) }
                                 if (!isRoot) {
                                     TextButton(
                                         onClick = { editActionsTarget = node },
                                         enabled = !busy,
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                    ) { Text("编辑") }
+                                    ) { Text(text.get(R.string.feature_edit_397)) }
                                 }
                             }
                         }
@@ -198,14 +201,14 @@ internal fun WarehouseTreeScreen(
     if (editorVisible) {
         AlertDialog(
             onDismissRequest = { if (!busy) editorVisible = false },
-            title = { Text(if (editing == null) "添加仓库分类" else "重命名分类") },
+            title = { Text(if (editing == null) text.get(R.string.feature_add_warehouse_category_419) else text.get(R.string.feature_rename_category_420)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("分类名称") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(text.get(R.string.feature_category_name_123)) }, singleLine = true)
                     if (editing == null) {
                         Box {
                             OutlinedButton(onClick = { parentMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                                Text(groups.firstOrNull { it.id == parentId }?.let { "添加到：${it.name}" } ?: "选择上级分类")
+                                Text(groups.firstOrNull { it.id == parentId }?.let { text.get(R.string.feature_add_under_value_421, if (it.source == "builtin") text.displayGroupPath(it.name) else it.name) } ?: text.get(R.string.feature_select_parent_category_422))
                             }
                             DropdownMenu(expanded = parentMenu, onDismissRequest = { parentMenu = false }) {
                                 availableParents.forEach { parent ->
@@ -336,7 +339,7 @@ internal fun WarehouseTreeScreen(
                     } else {
                         val parent = groups.firstOrNull { it.id == parentId }
                         if (parent == null) {
-                            operationMessage = "请选择有效的上级分类。"
+                            operationMessage = text.get(R.string.feature_select_a_valid_parent_category_423)
                             failed = true
                         } else {
                             val type = if (parent.type == "component") "component" else "misc"
@@ -358,32 +361,32 @@ internal fun WarehouseTreeScreen(
                         }
                     }
                     editorVisible = false
-                }) { Text("保存") }
+                }) { Text(text.get(R.string.feature_save_117)) }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { editorVisible = false }) { Text("取消") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { editorVisible = false }) { Text(text.get(R.string.feature_cancel_119)) } },
         )
     }
 
     editActionsTarget?.let { node ->
         AlertDialog(
             onDismissRequest = { if (!busy) editActionsTarget = null },
-            title = { Text("编辑分类") },
-            text = { Text("${node.name}\n选择要执行的操作。") },
+            title = { Text(text.get(R.string.feature_edit_category_424)) },
+            text = { Text(text.get(R.string.feature_value_nchoose_an_action_425, node.name)) },
             confirmButton = {
                 TextButton(onClick = {
                     editing = node
                     name = node.name
                     editorVisible = true
                     editActionsTarget = null
-                }) { Text("重命名") }
+                }) { Text(text.get(R.string.feature_rename_426)) }
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(enabled = !busy, onClick = {
                         deleteTarget = node
                         editActionsTarget = null
-                    }) { Text("删除") }
-                    TextButton(onClick = { editActionsTarget = null }) { Text("取消") }
+                    }) { Text(text.get(R.string.feature_delete_188)) }
+                    TextButton(onClick = { editActionsTarget = null }) { Text(text.get(R.string.feature_cancel_119)) }
                 }
             },
         )
@@ -392,8 +395,8 @@ internal fun WarehouseTreeScreen(
     deleteTarget?.let { node ->
         AlertDialog(
             onDismissRequest = { if (!busy) deleteTarget = null },
-            title = { Text("删除分类") },
-            text = { Text("确定删除“${node.name}”吗？分类下存在子分类或库存记录时不能删除。") },
+            title = { Text(text.get(R.string.feature_delete_category_427)) },
+            text = { Text(text.get(R.string.feature_delete_value_categories_with_children_or_inventory_cannot_be_delet_428, node.name)) },
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {
                     val now = utcNow()
@@ -405,15 +408,15 @@ internal fun WarehouseTreeScreen(
                                 "(SELECT COUNT(*) FROM misc_inventory WHERE group_id=? AND deleted=0)",
                             arrayOf(node.id, node.id, node.id, node.id),
                         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-                        check(usage == 0) { "分类仍包含子分类或库存记录，请先调整库存归属。" }
+                        check(usage == 0) { text.get(R.string.feature_category_still_contains_children_or_inventory_reassign_them_first_429) }
                         db.execSQL("UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, node.id))
                         db.execSQL("UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, node.id))
                         enqueueEntity(db, "inventory_group", node.id, now)
                     }
                     deleteTarget = null
-                }) { Text("删除") }
+                }) { Text(text.get(R.string.feature_delete_188)) }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { deleteTarget = null }) { Text("取消") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { deleteTarget = null }) { Text(text.get(R.string.feature_cancel_119)) } },
         )
     }
 }

@@ -1,5 +1,7 @@
 package com.componentvault.android.ui.screen
 
+import com.componentvault.android.R
+
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -112,12 +114,13 @@ internal data class QuoteResult(
 internal fun calculateSpoolQuote(
     config: QuoteConfig, grams: Double, pricePerGramMilliYuan: Double, hours: Double, model: String,
     colorCount: Int, plates: Int, nozzleMultiplier: Double, timeMultiplier: Double,
+    text: FeatureText? = null,
 ): QuoteResult {
     require(grams.isFinite() && pricePerGramMilliYuan.isFinite() && hours.isFinite() &&
-        nozzleMultiplier.isFinite() && timeMultiplier.isFinite()) { "输入必须为有效有限数值。" }
-    require(grams >= 0 && pricePerGramMilliYuan >= 0 && hours >= 0) { "重量、单价和打印时间不能为负数。" }
+        nozzleMultiplier.isFinite() && timeMultiplier.isFinite()) { (text?.get(R.string.feature_inputs_must_be_valid_finite_numbers_189) ?: "Inputs must be valid finite numbers.") }
+    require(grams >= 0 && pricePerGramMilliYuan >= 0 && hours >= 0) { (text?.get(R.string.feature_weight_unit_price_and_print_time_must_not_be_negative_190) ?: "Weight, unit price and print time must not be negative.") }
     require(colorCount >= 1 && plates >= 1 && nozzleMultiplier > 0 && timeMultiplier > 0) {
-        "颜色数、打印盘数和倍率必须大于零。"
+        (text?.get(R.string.feature_color_count_plate_count_and_multipliers_must_be_positive_191) ?: "Color count, plate count and multipliers must be positive.")
     }
     val material = grams * pricePerGramMilliYuan / 10.0
     val seconds = hours * 3600.0
@@ -148,6 +151,7 @@ internal fun calculateSpoolQuote(
 
 @Composable
 internal fun FilamentQuotePricingSettingsPane() {
+    val text = rememberFeatureText()
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("filament_quote_calculator", Context.MODE_PRIVATE) }
     var config by remember { mutableStateOf(QuoteConfig.decode(prefs.getString("config", null))) }
@@ -168,24 +172,24 @@ internal fun FilamentQuotePricingSettingsPane() {
     var materialDefault by remember { mutableStateOf((config.fallbackMaterialPriceMilliYuanPerGram / 1000.0).toString()) }
     var error by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("材料单价", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(prices, { prices = it }, Modifier.fillMaxWidth(), label = { Text("每行：材料类型=元/g") }, minLines = 4)
-        Text("打印机与倍率", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(powers, { powers = it }, Modifier.fillMaxWidth(), label = { Text("打印机功率，每行：型号=W") }, minLines = 4)
-        OutlinedTextField(defaultPrinter, { defaultPrinter = it }, Modifier.fillMaxWidth(), label = { Text("默认打印机型号") }, singleLine = true)
-        OutlinedTextField(defaultNozzle, { defaultNozzle = it }, Modifier.fillMaxWidth(), label = { Text("默认喷嘴倍率") }, singleLine = true)
-        OutlinedTextField(defaultTime, { defaultTime = it }, Modifier.fillMaxWidth(), label = { Text("默认时间倍率") }, singleLine = true)
-        Text("报价参数", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(electricity, { electricity = it }, Modifier.fillMaxWidth(), label = { Text("电价（元/kWh）") }, singleLine = true)
-        OutlinedTextField(service, { service = it }, Modifier.fillMaxWidth(), label = { Text("服务费（元/单）") }, singleLine = true)
-        OutlinedTextField(depreciation, { depreciation = it }, Modifier.fillMaxWidth(), label = { Text("设备折旧（元/h）") }, singleLine = true)
-        OutlinedTextField(markup, { markup = it }, Modifier.fillMaxWidth(), label = { Text("报价加价倍率") }, singleLine = true)
-        OutlinedTextField(waste, { waste = it }, Modifier.fillMaxWidth(), label = { Text("多色材料损耗（%）") }, singleLine = true)
-        OutlinedTextField(multiFee, { multiFee = it }, Modifier.fillMaxWidth(), label = { Text("多色固定费用（元）") }, singleLine = true)
-        OutlinedTextField(minimum, { minimum = it }, Modifier.fillMaxWidth(), label = { Text("最低订单价（元）") }, singleLine = true)
-        OutlinedTextField(rounding, { rounding = it }, Modifier.fillMaxWidth(), label = { Text("报价取整步长（元，0=不取整）") }, singleLine = true)
-        OutlinedTextField(feeRows, { feeRows = it }, Modifier.fillMaxWidth(), label = { Text("预设附加费用：名称|金额|ORDER/PLATE/SECOND|QUOTE/COST/BOTH") }, minLines = 3)
-        OutlinedTextField(materialDefault, { materialDefault = it }, Modifier.fillMaxWidth(), label = { Text("未配置材料默认单价（元/g）") }, singleLine = true)
+        Text(text.get(R.string.feature_material_prices_192), style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(prices, { prices = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_one_per_line_material_cny_g_193)) }, minLines = 4)
+        Text(text.get(R.string.feature_printers_and_multipliers_194), style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(powers, { powers = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_printer_power_one_per_line_model_w_195)) }, minLines = 4)
+        OutlinedTextField(defaultPrinter, { defaultPrinter = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_printer_model_196)) }, singleLine = true)
+        OutlinedTextField(defaultNozzle, { defaultNozzle = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_nozzle_multiplier_197)) }, singleLine = true)
+        OutlinedTextField(defaultTime, { defaultTime = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_time_multiplier_198)) }, singleLine = true)
+        Text(text.get(R.string.feature_quote_settings_199), style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(electricity, { electricity = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_electricity_rate_cny_kwh_200)) }, singleLine = true)
+        OutlinedTextField(service, { service = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_service_fee_cny_order_201)) }, singleLine = true)
+        OutlinedTextField(depreciation, { depreciation = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_depreciation_cny_h_202)) }, singleLine = true)
+        OutlinedTextField(markup, { markup = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_markup_multiplier_203)) }, singleLine = true)
+        OutlinedTextField(waste, { waste = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_multicolor_waste_204)) }, singleLine = true)
+        OutlinedTextField(multiFee, { multiFee = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_fixed_multicolor_fee_cny_205)) }, singleLine = true)
+        OutlinedTextField(minimum, { minimum = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_minimum_order_price_cny_206)) }, singleLine = true)
+        OutlinedTextField(rounding, { rounding = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_rounding_increment_cny_0_none_207)) }, singleLine = true)
+        OutlinedTextField(feeRows, { feeRows = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_preset_fees_name_amount_order_plate_second_quote_cost_both_208)) }, minLines = 3)
+        OutlinedTextField(materialDefault, { materialDefault = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_material_price_cny_g_209)) }, singleLine = true)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         Button(onClick = {
             runCatching {
@@ -214,8 +218,8 @@ internal fun FilamentQuotePricingSettingsPane() {
                 require(defaultNozzle.toDouble() > 0 && defaultTime.toDouble() > 0)
                 prefs.edit().putString("config", updated.encode()).putString("default_printer", defaultPrinter)
                     .putString("nozzle_multiplier", defaultNozzle).putString("time_multiplier", defaultTime).putString("material_prices", newPrices.entries.joinToString("\n") { "${it.key}=${it.value}" }).apply()
-                config = updated; error = "参数已保存。"
-            }.onFailure { error = it.message ?: "参数格式错误。" }
-        }, Modifier.fillMaxWidth()) { Text("保存报价参数") }
+                config = updated; error = text.get(R.string.feature_settings_saved_210)
+            }.onFailure { error = it.message ?: text.get(R.string.feature_invalid_settings_format_211) }
+        }, Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_save_quote_settings_212)) }
     }
 }

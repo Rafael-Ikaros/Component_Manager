@@ -29,6 +29,9 @@ data class FilamentRfidData(
  * It never writes to a tag or modifies an existing spool record.
  */
 object FilamentRfidReader {
+    class MissingUid : IllegalArgumentException()
+    class UnsupportedTag : IllegalArgumentException()
+    class UnrecognizedFormat : IllegalArgumentException()
     private val bambuSalt = hex("9A759CF2C4F7CAFF222CB9769B41BC96")
     private val bambuInfoA = "RFID-A\u0000".toByteArray(Charsets.US_ASCII)
     private val snapSaltA = "Snapmaker_qwertyuiop[,.;]".toByteArray(Charsets.US_ASCII)
@@ -38,15 +41,15 @@ object FilamentRfidReader {
     private val crealityWeights = mapOf("0330" to 1000, "0247" to 750, "0198" to 600, "0165" to 500, "0082" to 250)
 
     fun read(tag: Tag, materialCatalogJson: String? = null): FilamentRfidData {
-        val uid = tag.id ?: error("RFID 标签没有 UID。")
+        val uid = tag.id ?: throw MissingUid()
         val uidHex = uid.toHex()
-        val mifare = MifareClassic.get(tag) ?: error("该标签不是受支持的 MIFARE Classic 类型；当前不支持任意 NFC/RFID 标签。")
+        val mifare = MifareClassic.get(tag) ?: throw UnsupportedTag()
         try {
             mifare.connect()
             readCreality(mifare, uid, uidHex, materialCatalogJson)?.let { return it }
             readBambu(mifare, uid, uidHex)?.let { return it }
             readSnapmaker(mifare, uid, uidHex)?.let { return it }
-            error("未能识别该耗材 RFID。当前支持拓竹 Bambu Lab、创想兼容耗材标签和快造 Snapmaker 的已知 MIFARE Classic 标签格式。")
+            throw UnrecognizedFormat()
         } finally {
             runCatching { mifare.close() }
         }

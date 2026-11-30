@@ -1,5 +1,7 @@
 package com.componentvault.android.ui.screen
 
+import com.componentvault.android.R
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.widget.Toast
@@ -191,11 +193,12 @@ private fun newQuoteId(): String = "Q-${SimpleDateFormat("yyyyMMdd-HHmmss", Loca
 
 private fun money(cents: Long): String = "¥${"%.2f".format(Locale.ROOT, cents / 100.0)}"
 
-private fun quoteTimestamp(timestamp: Long): String = if (timestamp <= 0L) "时间未知" else
+private fun quoteTimestamp(timestamp: Long, text: FeatureText): String = if (timestamp <= 0L) text.get(R.string.feature_unknown_time_213) else
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(timestamp))
 
 private fun QuoteExtra.isShippingFee(): Boolean = title.trim().equals("运费", ignoreCase = true) ||
-    title.trim().equals("手动运费", ignoreCase = true)
+    title.trim().equals("手动运费", ignoreCase = true) ||
+    title.trim().equals("Shipping", ignoreCase = true) || title.trim().equals("Manual shipping", ignoreCase = true)
 
 private fun QuoteExtra.amountCentsOrZero(): Long = runCatching {
     (amount.toBigDecimal() * BigDecimal(100)).toLong()
@@ -205,14 +208,15 @@ private fun StoredQuote.receiptShippingCents(): Long = shippingCents + extras.fi
 
 private fun StoredQuote.receiptOtherCents(): Long = (extraCents - extras.filter(QuoteExtra::isShippingFee).sumOf(QuoteExtra::amountCentsOrZero)).coerceAtLeast(0L)
 
-private fun quoteExtrasSummary(extras: List<QuoteExtra>): String = extras
+private fun quoteExtrasSummary(extras: List<QuoteExtra>, text: FeatureText): String = extras
     .filter { it.title.isNotBlank() && !it.isShippingFee() }
-    .joinToString("；") { "${it.title}: ${it.amount}元" }
-    .ifBlank { "无" }
+    .joinToString(if (text.languageTag.startsWith("zh")) "；" else "; ") { text.get(R.string.feature_value_cny_value_216, it.title, it.amount) }
+    .ifBlank { text.get(R.string.feature_none_217) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
+    val text = rememberFeatureText()
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("filament_quote_calculator", Context.MODE_PRIVATE) }
     val initialWorkspace = remember(prefs) { loadQuoteWorkspace(prefs) }
@@ -269,15 +273,15 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法创建 PNG 文件。")
+                    val output = context.contentResolver.openOutputStream(uri, "wt") ?: error(text.get(R.string.feature_could_not_create_png_file_218))
                     output.use { stream ->
-                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) { "PNG 编码失败。" }
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) { text.get(R.string.feature_png_encoding_failed_219) }
                     }
                 }
             }.onSuccess {
-                Toast.makeText(context, "报价凭证 PNG 已导出。", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, text.get(R.string.feature_png_quote_receipt_exported_220), Toast.LENGTH_SHORT).show()
             }.onFailure {
-                Toast.makeText(context, "导出失败：${it.message ?: "无法写入文件"}", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, text.get(R.string.feature_export_failed_value_222, it.message ?: text.get(R.string.feature_could_not_write_file_221)), Toast.LENGTH_LONG).show()
             }
             bitmap.recycle()
             receiptBusy = false
@@ -289,13 +293,13 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
             scope.launch {
                 val result = runCatching {
                     withContext(Dispatchers.IO) {
-                        val input = context.contentResolver.openInputStream(uri) ?: error("无法读取所选 PNG 文件。")
-                        QuoteReceiptPng.verifyPng(input)
+                        val input = context.contentResolver.openInputStream(uri) ?: error(text.get(R.string.feature_could_not_read_selected_png_223))
+                        QuoteReceiptPng.verifyPng(input, text)
                     }
                 }.getOrElse {
                     QuoteReceiptVerification(
                         QuoteReceiptVerificationStatus.INVALID_IMAGE,
-                        message = "报价凭证校验失败：${it.message ?: "无法读取图片"}",
+                        message = text.get(R.string.feature_receipt_verification_failed_value_225, it.message ?: text.get(R.string.feature_could_not_read_image_224)),
                     )
                 }
                 verificationResult = result
@@ -317,21 +321,21 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
     fun requestReceipt(fileName: String, quotesToExport: List<StoredQuote>, projectSet: QuoteProjectSet?) {
         if (receiptBusy) return
         if (quotesToExport.isEmpty()) {
-            Toast.makeText(context, "没有可导出的报价单。", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, text.get(R.string.feature_no_quotes_to_export_226), Toast.LENGTH_SHORT).show()
             return
         }
         receiptBusy = true
         scope.launch {
             runCatching {
                 withContext(Dispatchers.Default) {
-                    QuoteReceiptPng.createSigned(buildQuoteReceiptDocument(quotesToExport, projectSet).toString())
+                    QuoteReceiptPng.createSigned(buildQuoteReceiptDocument(quotesToExport, projectSet, text).toString(), text)
                 }
             }.onSuccess { bitmap ->
                 pendingReceiptBitmap = bitmap
                 receiptPicker.launch(fileName)
             }.onFailure { error ->
                 receiptBusy = false
-                Toast.makeText(context, "报价凭证生成失败：${error.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, text.get(R.string.feature_could_not_create_receipt_value_228, error.message ?: text.get(R.string.feature_unknown_error_227)), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -360,19 +364,19 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
         val result = try {
             val price = materialPrices[material]?.toDoubleOrNull() ?: config.fallbackMaterialPriceMilliYuanPerGram / 1000.0
             val userShipping = (shipping.toBigDecimal() * BigDecimal(100)).toLong()
-            require(userShipping >= 0) { "运费不能为负数。" }
+            require(userShipping >= 0) { text.get(R.string.feature_shipping_must_not_be_negative_229) }
             val customFees = extras.filter { it.title.isNotBlank() }.map { fee ->
                 val cents = (fee.amount.toBigDecimal() * BigDecimal(100)).toLong()
-                require(cents >= 0) { "附加费用不能为负数。" }
+                require(cents >= 0) { text.get(R.string.feature_extra_fees_must_not_be_negative_230) }
                 QuoteFee(fee.title.trim(), FeeUnit.ORDER, cents, FeeTarget.QUOTE)
             }
             calculateSpoolQuote(
                 config.copy(shippingCents = userShipping, otherFees = config.otherFees + customFees),
                 grams.toDouble(), price * 1000.0, hours.toDouble(), defaultPrinter,
-                if (multicolor) 2 else 1, plates.toInt(), nozzleMultiplier, timeMultiplier,
+                if (multicolor) 2 else 1, plates.toInt(), nozzleMultiplier, timeMultiplier, text,
             )
         } catch (error: Exception) {
-            Toast.makeText(context, error.message ?: "报价参数有误。", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, error.message ?: text.get(R.string.feature_invalid_quote_inputs_231), Toast.LENGTH_SHORT).show()
             return
         }
         val existing = editingQuoteId?.let { id -> quotes.firstOrNull { it.id == id } }
@@ -416,16 +420,16 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
         runCatching {
             val unitPrice = materialPrices[material]?.toDoubleOrNull() ?: config.fallbackMaterialPriceMilliYuanPerGram / 1000.0
             val userShipping = (shipping.toBigDecimal() * BigDecimal(100)).toLong()
-            require(userShipping >= 0) { "运费不能为负数。" }
+            require(userShipping >= 0) { text.get(R.string.feature_shipping_must_not_be_negative_229) }
             val customFees = extras.filter { it.title.isNotBlank() }.map { fee ->
                 val cents = (fee.amount.toBigDecimal() * BigDecimal(100)).toLong()
-                require(cents >= 0) { "附加费用不能为负数。" }
+                require(cents >= 0) { text.get(R.string.feature_extra_fees_must_not_be_negative_230) }
                 QuoteFee(fee.title.trim(), FeeUnit.ORDER, cents, FeeTarget.QUOTE)
             }
             calculateSpoolQuote(
                 config.copy(shippingCents = userShipping, otherFees = config.otherFees + customFees),
                 grams.toDouble(), unitPrice * 1000.0, hours.toDouble(), defaultPrinter,
-                if (multicolor) 2 else 1, plates.toInt(), nozzleMultiplier, timeMultiplier,
+                if (multicolor) 2 else 1, plates.toInt(), nozzleMultiplier, timeMultiplier, text,
             )
         }.getOrNull()
     }
@@ -446,9 +450,9 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
         when (page) {
             QuoteWorkspacePage.Calculator -> {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("报价输入", style = MaterialTheme.typography.titleMedium)
+                    Text(text.get(R.string.feature_quote_inputs_232), style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { page = QuoteWorkspacePage.Storage }) {
-                        Text("报价单存储箱 (${quotes.size})")
+                        Text(text.get(R.string.feature_saved_quotes_value_233, quotes.size))
                     }
                 }
                 Column(
@@ -461,7 +465,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             onValueChange = {},
                             modifier = Modifier.menuAnchor().fillMaxWidth(),
                             readOnly = true,
-                            label = { Text("使用耗材类型") },
+                            label = { Text(text.get(R.string.feature_material_type_234)) },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(materialMenu) },
                         )
                         ExposedDropdownMenu(expanded = materialMenu, onDismissRequest = { materialMenu = false }) {
@@ -470,38 +474,38 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             }
                         }
                     }
-                    OutlinedTextField(grams, { grams = it }, Modifier.fillMaxWidth(), label = { Text("使用耗材量（g）") }, singleLine = true)
-                    OutlinedTextField(hours, { hours = it }, Modifier.fillMaxWidth(), label = { Text("总打印时间（小时）") }, singleLine = true)
+                    OutlinedTextField(grams, { grams = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_filament_usage_g_235)) }, singleLine = true)
+                    OutlinedTextField(hours, { hours = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_total_print_time_hours_236)) }, singleLine = true)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("是否多色打印")
+                        Text(text.get(R.string.feature_multicolor_printing_237))
                         Switch(checked = multicolor, onCheckedChange = { multicolor = it })
                     }
-                    OutlinedTextField(plates, { plates = it }, Modifier.fillMaxWidth(), label = { Text("打印盘数") }, singleLine = true)
-                    OutlinedTextField(shipping, { shipping = it }, Modifier.fillMaxWidth(), label = { Text("运费（元，手动输入）") }, singleLine = true)
-                    Text("其他附加费用", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(plates, { plates = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_print_plates_238)) }, singleLine = true)
+                    OutlinedTextField(shipping, { shipping = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_shipping_cny_manual_239)) }, singleLine = true)
+                    Text(text.get(R.string.feature_extra_fees_240), style = MaterialTheme.typography.titleSmall)
                     extras.forEachIndexed { index, fee ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = fee.title,
                                 onValueChange = { value -> extras = extras.toMutableList().also { it[index] = fee.copy(title = value) } },
                                 modifier = Modifier.weight(1f),
-                                label = { Text("费用事项") }, singleLine = true,
+                                label = { Text(text.get(R.string.feature_fee_description_241)) }, singleLine = true,
                             )
                             OutlinedTextField(
                                 value = fee.amount,
                                 onValueChange = { value -> extras = extras.toMutableList().also { it[index] = fee.copy(amount = value) } },
                                 modifier = Modifier.weight(0.8f),
-                                label = { Text("金额（元）") }, singleLine = true,
+                                label = { Text(text.get(R.string.feature_amount_cny_242)) }, singleLine = true,
                             )
-                            TextButton(onClick = { extras = extras.filterIndexed { itemIndex, _ -> itemIndex != index } }) { Text("移除") }
+                            TextButton(onClick = { extras = extras.filterIndexed { itemIndex, _ -> itemIndex != index } }) { Text(text.get(R.string.feature_remove_243)) }
                         }
                     }
-                    TextButton(onClick = { extras = extras + QuoteExtra("", "0") }) { Text("添加费用事项") }
-                    OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("报价单备注") }, minLines = 2)
+                    TextButton(onClick = { extras = extras + QuoteExtra("", "0") }) { Text(text.get(R.string.feature_add_fee_244)) }
+                    OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_quote_note_245)) }, minLines = 2)
                     calculatedResult?.let { result ->
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("建议报价", style = MaterialTheme.typography.labelLarge)
+                                Text(text.get(R.string.feature_suggested_quote_246), style = MaterialTheme.typography.labelLarge)
                                 Text(money(result.total), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
                             }
                         }
@@ -509,10 +513,10 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { storeQuote("draft") }, Modifier.weight(1f), enabled = calculatedResult != null) {
-                        Text(if (editingQuoteId == null) "存为草稿" else "更新草稿")
+                        Text(if (editingQuoteId == null) text.get(R.string.feature_save_draft_247) else text.get(R.string.feature_update_draft_248))
                     }
                     Button(onClick = { storeQuote("final") }, Modifier.weight(1f), enabled = calculatedResult != null) {
-                        Text("固化存储")
+                        Text(text.get(R.string.feature_finalize_and_save_249))
                     }
                 }
             }
@@ -520,12 +524,12 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
             QuoteWorkspacePage.Storage -> {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("报价单存储箱", style = MaterialTheme.typography.titleLarge)
+                        Text(text.get(R.string.feature_saved_quotes_250), style = MaterialTheme.typography.titleLarge)
                     }
                     TextButton(onClick = {
                         detailReturnPage = QuoteWorkspacePage.Storage
                         page = QuoteWorkspacePage.Calculator
-                    }) { Text("返回计算器") }
+                    }) { Text(text.get(R.string.feature_back_to_calculator_251)) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -536,18 +540,18 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             showCreateProjectDialog = true
                         },
                         modifier = Modifier.weight(1f),
-                    ) { Text("新建项目集") }
+                    ) { Text(text.get(R.string.feature_new_project_252)) }
                     OutlinedButton(
                         onClick = { receiptImporter.launch(arrayOf("image/png")) },
                         modifier = Modifier.weight(1f),
                         enabled = !receiptBusy,
-                    ) { Text(if (receiptBusy) "正在校验…" else "导入 PNG 凭证校验") }
+                    ) { Text(if (receiptBusy) text.get(R.string.feature_verifying_253) else text.get(R.string.feature_import_png_to_verify_254)) }
                 }
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("搜索报价单或项目集") },
+                    label = { Text(text.get(R.string.feature_search_quotes_or_projects_255)) },
                     singleLine = true,
                 )
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -565,7 +569,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         quote.groupId.isBlank() && (search.isBlank() || quote.id.contains(search, true) || quote.note.contains(search, true) || quote.material.contains(search, true))
                     }
                     if (filteredQuotes.isEmpty() && search.isNotBlank()) {
-                        item { Text("没有找到匹配的报价单。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                        item { Text(text.get(R.string.feature_no_matching_quotes_256), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
                     }
                     items(filteredQuotes, key = { it.id }) { quote ->
                         QuoteRecordCard(
@@ -585,21 +589,21 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
             QuoteWorkspacePage.Project -> {
                 val currentProject = projectSets.firstOrNull { it.id == selectedProjectId }
                 if (currentProject == null) {
-                    Text("项目集不存在或已删除。")
-                    TextButton(onClick = { page = QuoteWorkspacePage.Storage }) { Text("返回存储箱") }
+                    Text(text.get(R.string.feature_project_not_found_or_deleted_257))
+                    TextButton(onClick = { page = QuoteWorkspacePage.Storage }) { Text(text.get(R.string.feature_back_to_saved_quotes_258)) }
                 } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("项目集详情", style = MaterialTheme.typography.titleLarge)
+                            Text(text.get(R.string.feature_project_details_259), style = MaterialTheme.typography.titleLarge)
                             Text(currentProject.name, style = MaterialTheme.typography.titleMedium)
                             Text(currentProject.id, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (currentProject.readOnly) Text("只读", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            if (currentProject.readOnly) Text(text.get(R.string.feature_read_only_260), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         }
-                        TextButton(onClick = { page = QuoteWorkspacePage.Storage }) { Text("返回") }
+                        TextButton(onClick = { page = QuoteWorkspacePage.Storage }) { Text(text.get(R.string.feature_back_155)) }
                     }
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("项目备注", style = MaterialTheme.typography.labelLarge)
+                            Text(text.get(R.string.feature_project_note_261), style = MaterialTheme.typography.labelLarge)
                             if (currentProject.note.isNotBlank()) Text(currentProject.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -609,15 +613,15 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             projectNameDraft = currentProject.name
                             projectNoteDraft = currentProject.note
                             showCreateProjectDialog = true
-                        }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text("编辑项目集") }
-                        OutlinedButton(onClick = { showAddQuotesDialog = true }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text("添加报价单") }
+                        }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text(text.get(R.string.feature_edit_project_262)) }
+                        OutlinedButton(onClick = { showAddQuotesDialog = true }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text(text.get(R.string.feature_add_quotes_263)) }
                     }
                     if (!currentProject.readOnly) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
                                 projectSets = projectSets.map { if (it.id == currentProject.id) it.copy(readOnly = true) else it }
                                 persist()
-                            }) { Text("设为只读") }
+                            }) { Text(text.get(R.string.feature_make_read_only_264)) }
                         }
                     }
                     val projectQuotes = quotes.filter { it.groupId == currentProject.id }
@@ -625,15 +629,15 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         Button(
                             onClick = {
                                 requestReceipt(
-                                    "${safeExportName(currentProject.name)}-合并报价凭证.png",
+                                    text.get(R.string.feature_value_combined_quote_receipt_png_265, safeExportName(currentProject.name)),
                                     projectQuotes,
                                     currentProject,
                                 )
                             },
                             modifier = Modifier.weight(1f),
                             enabled = projectQuotes.isNotEmpty() && !receiptBusy,
-                        ) { Text(if (receiptBusy) "正在生成…" else "导出合并报价单 PNG") }
-                        TextButton(onClick = { showDeleteProjectConfirm = true }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text("删除项目集") }
+                        ) { Text(if (receiptBusy) text.get(R.string.feature_generating_266) else text.get(R.string.feature_export_combined_png_267)) }
+                        TextButton(onClick = { showDeleteProjectConfirm = true }, modifier = Modifier.weight(1f), enabled = !currentProject.readOnly) { Text(text.get(R.string.feature_delete_project_268)) }
                     }
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(projectQuotes, key = { it.id }) { quote ->
@@ -654,56 +658,56 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
 
             QuoteWorkspacePage.Detail -> {
                 if (selectedQuote == null) {
-                    Text("报价单不存在或已删除。")
-                    TextButton(onClick = { page = detailReturnPage }) { Text("返回") }
+                    Text(text.get(R.string.feature_quote_not_found_or_deleted_269))
+                    TextButton(onClick = { page = detailReturnPage }) { Text(text.get(R.string.feature_back_155)) }
                 } else {
                     val quote = selectedQuote
                     val quoteProject = projectSets.firstOrNull { it.id == quote.groupId }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("报价单详情", style = MaterialTheme.typography.titleLarge)
+                            Text(text.get(R.string.feature_quote_details_270), style = MaterialTheme.typography.titleLarge)
                             Text(quote.id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        TextButton(onClick = { page = detailReturnPage }) { Text("返回") }
+                        TextButton(onClick = { page = detailReturnPage }) { Text(text.get(R.string.feature_back_155)) }
                     }
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(if (quote.status == "final") "只读" else "草稿", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                        Text(quoteTimestamp(quote.createdAt), style = MaterialTheme.typography.bodySmall)
+                                        Text(if (quote.status == "final") text.get(R.string.feature_read_only_260) else text.get(R.string.feature_draft_271), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        Text(quoteTimestamp(quote.createdAt, text), style = MaterialTheme.typography.bodySmall)
                                     }
-                                    Text("总报价 ${money(quote.totalCents)}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                    Text(text.get(R.string.feature_total_quote_value_272, money(quote.totalCents)), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                                     if (quote.note.isNotBlank()) Text(quote.note)
                                 }
                             }
                         }
-                        item { QuoteDetailSection(title = "打印参数") {
-                            QuoteDetailRow("耗材类型", quote.material)
-                            QuoteDetailRow("耗材用量", "${quote.grams} g")
-                            QuoteDetailRow("总打印时间", "${quote.hours} 小时")
-                            QuoteDetailRow("打印盘数", quote.plates)
-                            QuoteDetailRow("多色打印", if (quote.multicolor) "是" else "否")
+                        item { QuoteDetailSection(title = text.get(R.string.feature_print_parameters_273)) {
+                            QuoteDetailRow(text.get(R.string.feature_material_type_274), quote.material)
+                            QuoteDetailRow(text.get(R.string.feature_filament_usage_275), "${quote.grams} g")
+                            QuoteDetailRow(text.get(R.string.feature_total_print_time_276), text.get(R.string.feature_value_hours_277, quote.hours))
+                            QuoteDetailRow(text.get(R.string.feature_print_plates_238), quote.plates)
+                            QuoteDetailRow(text.get(R.string.feature_multicolor_printing_278), if (quote.multicolor) text.get(R.string.feature_yes_279) else text.get(R.string.feature_no_280))
                         } }
-                        item { QuoteDetailSection(title = "费用明细") {
+                        item { QuoteDetailSection(title = text.get(R.string.feature_cost_breakdown_281)) {
                             if (quote.breakdownAvailable) {
-                                QuoteDetailRow("材料成本", money(quote.materialCents))
-                                QuoteDetailRow("电费", money(quote.electricityCents))
-                                QuoteDetailRow("设备折旧", money(quote.depreciationCents))
-                                QuoteDetailRow("多色损耗及附加", money(quote.multicolorCents))
-                                QuoteDetailRow("加价后生产费用", money(quote.markedUpCents))
-                                QuoteDetailRow("服务费", money(quote.serviceCents))
-                                QuoteDetailRow("运费", money(quote.receiptShippingCents()))
-                                QuoteDetailRow("其他费用", money(quote.receiptOtherCents()))
+                                QuoteDetailRow(text.get(R.string.feature_material_cost_282), money(quote.materialCents))
+                                QuoteDetailRow(text.get(R.string.feature_electricity_283), money(quote.electricityCents))
+                                QuoteDetailRow(text.get(R.string.feature_depreciation_284), money(quote.depreciationCents))
+                                QuoteDetailRow(text.get(R.string.feature_multicolor_waste_and_fees_285), money(quote.multicolorCents))
+                                QuoteDetailRow(text.get(R.string.feature_production_price_after_markup_286), money(quote.markedUpCents))
+                                QuoteDetailRow(text.get(R.string.feature_service_fee_287), money(quote.serviceCents))
+                                QuoteDetailRow(text.get(R.string.feature_shipping_214), money(quote.receiptShippingCents()))
+                                QuoteDetailRow(text.get(R.string.feature_other_fees_288), money(quote.receiptOtherCents()))
                             }
                             Divider()
-                            QuoteDetailRow("合计", money(quote.totalCents), emphasized = true)
-                            QuoteDetailRow("自定义附加项", quoteExtrasSummary(quote.extras))
+                            QuoteDetailRow(text.get(R.string.feature_total_289), money(quote.totalCents), emphasized = true)
+                            QuoteDetailRow(text.get(R.string.feature_custom_fees_290), quoteExtrasSummary(quote.extras, text))
                         } }
-                        item { QuoteDetailSection(title = "项目归档") {
-                            QuoteDetailRow("项目集", quoteProject?.name ?: "未归档")
-                            if (quoteProject?.note?.isNotBlank() == true) QuoteDetailRow("项目备注", quoteProject.note)
+                        item { QuoteDetailSection(title = text.get(R.string.feature_project_filing_291)) {
+                            QuoteDetailRow(text.get(R.string.feature_project_292), quoteProject?.name ?: text.get(R.string.feature_unfiled_293))
+                            if (quoteProject?.note?.isNotBlank() == true) QuoteDetailRow(text.get(R.string.feature_project_note_261), quoteProject.note)
                         } }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -711,13 +715,13 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             onClick = { requestReceipt("${safeExportName(quote.id)}.png", listOf(quote), quoteProject) },
                             modifier = Modifier.weight(1f),
                             enabled = !receiptBusy,
-                        ) { Text(if (receiptBusy) "正在生成…" else "导出 PNG 凭证") }
+                        ) { Text(if (receiptBusy) text.get(R.string.feature_generating_266) else text.get(R.string.feature_export_png_receipt_294)) }
                         if (quote.status != "final" && quoteProject?.readOnly != true) {
-                            OutlinedButton(onClick = { editDraft(quote) }, modifier = Modifier.weight(1f)) { Text("编辑草稿") }
+                            OutlinedButton(onClick = { editDraft(quote) }, modifier = Modifier.weight(1f)) { Text(text.get(R.string.feature_edit_draft_295)) }
                             Button(onClick = {
                                 quotes = quotes.map { if (it.id == quote.id) it.copy(status = "final") else it }
                                 persist()
-                            }, modifier = Modifier.weight(1f)) { Text("固化为只读") }
+                            }, modifier = Modifier.weight(1f)) { Text(text.get(R.string.feature_finalize_as_read_only_296)) }
                         }
                     }
                     if (quoteProject?.readOnly != true) TextButton(onClick = {
@@ -725,7 +729,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         persist()
                         page = detailReturnPage
                         selectedQuoteId = ""
-                    }, modifier = Modifier.align(Alignment.End)) { Text("删除报价单") }
+                    }, modifier = Modifier.align(Alignment.End)) { Text(text.get(R.string.feature_delete_quote_297)) }
                 }
             }
         }
@@ -734,11 +738,11 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
     if (showCreateProjectDialog) {
         AlertDialog(
             onDismissRequest = { showCreateProjectDialog = false },
-            title = { Text(if (editingProjectId == null) "新建项目集" else "编辑项目集") },
+            title = { Text(if (editingProjectId == null) text.get(R.string.feature_new_project_252) else text.get(R.string.feature_edit_project_262)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(projectNameDraft, { projectNameDraft = it }, label = { Text("项目集名称") }, singleLine = true)
-                    OutlinedTextField(projectNoteDraft, { projectNoteDraft = it }, label = { Text("项目备注") }, minLines = 3)
+                    OutlinedTextField(projectNameDraft, { projectNameDraft = it }, label = { Text(text.get(R.string.feature_project_name_298)) }, singleLine = true)
+                    OutlinedTextField(projectNoteDraft, { projectNoteDraft = it }, label = { Text(text.get(R.string.feature_project_note_261)) }, minLines = 3)
                 }
             },
             confirmButton = {
@@ -751,17 +755,17 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                     }
                     persist()
                     showCreateProjectDialog = false
-                }) { Text("保存") }
+                }) { Text(text.get(R.string.feature_save_117)) }
             },
-            dismissButton = { TextButton(onClick = { showCreateProjectDialog = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { showCreateProjectDialog = false }) { Text(text.get(R.string.feature_cancel_119)) } },
         )
     }
 
     if (showDeleteProjectConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteProjectConfirm = false },
-            title = { Text("删除项目集？") },
-            text = { Text("删除项目集不会删除其中的报价单；这些报价单将变为未归档状态。") },
+            title = { Text(text.get(R.string.feature_delete_project_299)) },
+            text = { Text(text.get(R.string.feature_quotes_in_this_project_will_be_kept_and_become_unfiled_300)) },
             confirmButton = {
                 TextButton(onClick = {
                     projectSets = projectSets.filterNot { it.id == selectedProjectId }
@@ -770,9 +774,9 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                     showDeleteProjectConfirm = false
                     page = QuoteWorkspacePage.Storage
                     selectedProjectId = ""
-                }) { Text("删除项目集") }
+                }) { Text(text.get(R.string.feature_delete_project_268)) }
             },
-            dismissButton = { TextButton(onClick = { showDeleteProjectConfirm = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { showDeleteProjectConfirm = false }) { Text(text.get(R.string.feature_cancel_119)) } },
         )
     }
 
@@ -781,10 +785,10 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
         val movableQuotes = quotes.filter { it.groupId != currentGroupId }
         AlertDialog(
             onDismissRequest = { showAddQuotesDialog = false },
-            title = { Text("添加报价单到项目集") },
+            title = { Text(text.get(R.string.feature_add_quotes_to_project_301)) },
             text = {
                 if (movableQuotes.isEmpty()) {
-                    Text("没有可添加的报价单。")
+                    Text(text.get(R.string.feature_no_quotes_available_to_add_302))
                 } else {
                     LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(movableQuotes, key = { it.id }) { quote ->
@@ -798,24 +802,24 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(quote.id, fontWeight = FontWeight.Medium)
                                     Text("${quote.note.ifBlank { quote.material }} · ${money(quote.totalCents)}", style = MaterialTheme.typography.bodySmall)
-                                    Text("当前归档：${projectSets.firstOrNull { it.id == quote.groupId }?.name ?: "未归档"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(text.get(R.string.feature_current_project_value_303, projectSets.firstOrNull { it.id == quote.groupId }?.name ?: text.get(R.string.feature_unfiled_293)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showAddQuotesDialog = false }) { Text("完成") } },
+            confirmButton = { TextButton(onClick = { showAddQuotesDialog = false }) { Text(text.get(R.string.feature_done_304)) } },
         )
     }
 
     verificationResult?.let { result ->
         val title = when (result.status) {
-            QuoteReceiptVerificationStatus.VALID -> "报价凭证有效"
-            QuoteReceiptVerificationStatus.TAMPERED -> "报价凭证校验失败"
-            QuoteReceiptVerificationStatus.NOT_A_RECEIPT -> "未识别报价凭证"
-            QuoteReceiptVerificationStatus.KEY_UNAVAILABLE -> "无法验证签名"
-            QuoteReceiptVerificationStatus.INVALID_IMAGE -> "图片无法校验"
+            QuoteReceiptVerificationStatus.VALID -> text.get(R.string.feature_valid_quote_receipt_305)
+            QuoteReceiptVerificationStatus.TAMPERED -> text.get(R.string.feature_receipt_verification_failed_306)
+            QuoteReceiptVerificationStatus.NOT_A_RECEIPT -> text.get(R.string.feature_not_a_quote_receipt_307)
+            QuoteReceiptVerificationStatus.KEY_UNAVAILABLE -> text.get(R.string.feature_cannot_verify_signature_308)
+            QuoteReceiptVerificationStatus.INVALID_IMAGE -> text.get(R.string.feature_cannot_verify_image_309)
         }
         AlertDialog(
             onDismissRequest = { verificationResult = null },
@@ -823,15 +827,15 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(result.message)
-                    if (result.projectName.isNotBlank()) Text("项目集：${result.projectName}")
-                    if (result.projectId.isNotBlank()) Text("项目集编号：${result.projectId}")
+                    if (result.projectName.isNotBlank()) Text(text.get(R.string.feature_project_value_310, result.projectName))
+                    if (result.projectId.isNotBlank()) Text(text.get(R.string.feature_project_id_value_311, result.projectId))
                     if (result.quoteIds.isNotEmpty()) {
-                        Text("报价单编号")
+                        Text(text.get(R.string.feature_quote_ids_312))
                         Text(result.quoteIds.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { verificationResult = null }) { Text("关闭") } },
+            confirmButton = { TextButton(onClick = { verificationResult = null }) { Text(text.get(R.string.feature_close_313)) } },
         )
     }
 }
@@ -842,6 +846,7 @@ private fun QuoteProjectSetCard(
     quoteCount: Int,
     onClick: () -> Unit,
 ) {
+    val text = rememberFeatureText()
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("📁", style = MaterialTheme.typography.headlineSmall)
@@ -852,8 +857,8 @@ private fun QuoteProjectSetCard(
                 if (projectSet.note.isNotBlank()) Text(projectSet.note, maxLines = 2, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
-                if (projectSet.readOnly) Text("只读", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                Text("$quoteCount 单", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (projectSet.readOnly) Text(text.get(R.string.feature_read_only_260), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(text.get(R.string.feature_value_quotes_314, quoteCount), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -868,20 +873,21 @@ private fun QuoteRecordCard(
     onMoveToProject: (String) -> Unit,
     canMove: Boolean = true,
 ) {
+    val text = rememberFeatureText()
     var menuExpanded by remember(quote.id) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(quote.id, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                Text(if (quote.status == "final") "只读" else "草稿", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                Text(if (quote.status == "final") text.get(R.string.feature_read_only_260) else text.get(R.string.feature_draft_271), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
             }
             if (quote.note.isNotBlank()) Text(quote.note, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("${quote.material} · ${quote.grams}g · ${money(quote.totalCents)}", style = MaterialTheme.typography.bodySmall)
                 Box {
-                    if (canMove) TextButton(onClick = { menuExpanded = true }) { Text("归档") }
+                    if (canMove) TextButton(onClick = { menuExpanded = true }) { Text(text.get(R.string.feature_file_315)) }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(text = { Text("未归档") }, onClick = { onMoveToProject(""); menuExpanded = false })
+                        DropdownMenuItem(text = { Text(text.get(R.string.feature_unfiled_293)) }, onClick = { onMoveToProject(""); menuExpanded = false })
                         projectSets.filterNot { it.readOnly }.forEach { set ->
                             DropdownMenuItem(text = { Text(set.name) }, onClick = { onMoveToProject(set.id); menuExpanded = false })
                         }
@@ -894,6 +900,7 @@ private fun QuoteRecordCard(
 
 @Composable
 private fun QuoteDetailSection(title: String, content: @Composable () -> Unit) {
+    val text = rememberFeatureText()
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -904,6 +911,7 @@ private fun QuoteDetailSection(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun QuoteDetailRow(label: String, value: String, emphasized: Boolean = false) {
+    val text = rememberFeatureText()
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
@@ -911,8 +919,8 @@ private fun QuoteDetailRow(label: String, value: String, emphasized: Boolean = f
     }
 }
 
-private fun buildQuoteReceiptDocument(quotes: List<StoredQuote>, projectSet: QuoteProjectSet?): JSONObject {
-    require(quotes.isNotEmpty()) { "没有可导出的报价单。" }
+private fun buildQuoteReceiptDocument(quotes: List<StoredQuote>, projectSet: QuoteProjectSet?, text: FeatureText): JSONObject {
+    require(quotes.isNotEmpty()) { text.get(R.string.feature_no_quotes_to_export_226) }
     val orderedQuotes = quotes.sortedWith(compareBy<StoredQuote> { it.createdAt }.thenBy { it.id })
     val quoteArray = JSONArray()
     orderedQuotes.forEach { quote ->
@@ -948,6 +956,7 @@ private fun buildQuoteReceiptDocument(quotes: List<StoredQuote>, projectSet: Quo
     val quoteIds = JSONArray().also { array -> orderedQuotes.forEach { array.put(it.id) } }
     return JSONObject().apply {
         put("schema", 1)
+        put("language", text.languageTag)
         put("kind", if (orderedQuotes.size > 1) "project-merged" else "single")
         put("generatedAt", System.currentTimeMillis())
         put("projectId", projectSet?.id.orEmpty())

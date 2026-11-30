@@ -27,7 +27,7 @@ internal enum class SettingsSection {
 internal fun SettingsSection.title(strings: ComponentVaultStrings): String = when (this) {
     SettingsSection.Sync -> stringResource(R.string.appearance_sync_title)
     SettingsSection.ImportAndOcr -> stringResource(R.string.appearance_import_title)
-    SettingsSection.QuotePricing -> "3D 打印报价参数"
+    SettingsSection.QuotePricing -> stringResource(R.string.quote_pricing_title)
     SettingsSection.App -> strings.settings.languageTitle
     SettingsSection.Feedback -> stringResource(R.string.feedback_title)
     SettingsSection.About -> stringResource(R.string.appearance_about_updates)
@@ -46,7 +46,7 @@ internal fun SettingsSection.caption(): String? = when (this) {
 
 @Composable
 internal fun SettingsSection.listSupporting(): String = if (this == SettingsSection.QuotePricing) {
-    "材料单价、打印机功率与报价成本"
+    stringResource(R.string.quote_pricing_description)
 } else stringResource(
     when (this) {
         SettingsSection.Sync -> R.string.appearance_sync_hint

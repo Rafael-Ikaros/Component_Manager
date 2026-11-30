@@ -742,7 +742,7 @@ internal fun MovementTypePill(movementType: String) {
 
 @Composable
 internal fun MovementQuantityPill(movement: StockMovementRecord) {
-    val text = movement.typedQuantityLabel ?: formatMovementQuantity(movement.quantityChange)
+    val text = rememberFeatureText().movementQuantity(movement) ?: formatMovementQuantity(movement.quantityChange)
     val colors = when (movement.movementType.lowercase()) {
         "inbound" -> androidx.compose.material3.AssistChipDefaults.assistChipColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,

@@ -146,7 +146,7 @@ internal fun OverviewContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    Text(if (item.inventoryType == "filament") "耗材" else "零件",
+                    Text(androidx.compose.ui.res.stringResource(if (item.inventoryType == "filament") com.componentvault.android.R.string.feature_filament_21 else com.componentvault.android.R.string.feature_parts_23),
                         style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
                 Text("${item.quantity} ${item.unit} / ${item.minimum} ${item.unit}",

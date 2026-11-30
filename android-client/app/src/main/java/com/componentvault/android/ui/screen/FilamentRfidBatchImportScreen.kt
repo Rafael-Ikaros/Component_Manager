@@ -1,5 +1,7 @@
 package com.componentvault.android.ui.screen
 
+import com.componentvault.android.R
+
 import android.content.Context
 import android.content.ContextWrapper
 import android.nfc.NfcAdapter
@@ -105,6 +107,7 @@ internal fun FilamentRfidBatchImportScreen(
     onDismiss: () -> Unit,
     onImport: (List<FilamentRfidBatchDraft>, (String?) -> Unit) -> Unit,
 ) {
+    val text = rememberFeatureText()
     val context = LocalContext.current
     val activity = remember(context) { context.findNfcHostActivity() }
     val nfcAdapter = remember(context) { NfcAdapter.getDefaultAdapter(context) }
@@ -125,7 +128,7 @@ internal fun FilamentRfidBatchImportScreen(
     var scanningEnabled by remember { mutableStateOf(true) }
     var isReading by remember { mutableStateOf(false) }
     var drafts by remember { mutableStateOf<List<FilamentRfidBatchDraft>>(emptyList()) }
-    var status by remember { mutableStateOf("请将耗材卷芯上的 RFID 标签贴近手机背部 NFC 感应区。") }
+    var status by remember(text) { mutableStateOf(text.get(R.string.feature_hold_the_spool_rfid_tag_near_the_nfc_reader_on_the_back_of_your_ph_354)) }
     var lastError by remember { mutableStateOf("") }
     var duplicateCount by remember { mutableIntStateOf(0) }
     var failedCount by remember { mutableIntStateOf(0) }
@@ -133,27 +136,27 @@ internal fun FilamentRfidBatchImportScreen(
     var confirmingClear by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
 
-    DisposableEffect(scanningEnabled, nfcAdapter, activity, reader) {
+    DisposableEffect(scanningEnabled, nfcAdapter, activity, reader, text) {
         if (scanningEnabled && nfcAdapter != null && activity != null && nfcAdapter.isEnabled) {
             val callback = NfcAdapter.ReaderCallback { tag ->
                 val uid = tag.id?.joinToString("") { "%02X".format(Locale.ROOT, it.toInt() and 0xff) }.orEmpty()
                 when (gate.tryStart(uid, SystemClock.elapsedRealtime())) {
                     FilamentRfidScanGate.Decision.DUPLICATE -> mainHandler.post {
                         duplicateCount++
-                        status = "重复标签已自动去重：$uid"
+                        status = text.get(R.string.feature_duplicate_tag_skipped_value_355, uid)
                     }
                     FilamentRfidScanGate.Decision.BUSY -> mainHandler.post {
-                        status = "上一卷 RFID 仍在读取，请保持标签稳定；读取完成后再扫描下一卷。"
+                        status = text.get(R.string.feature_still_reading_the_previous_spool_hold_it_steady_and_wait_before_sc_356)
                     }
                     FilamentRfidScanGate.Decision.COOLDOWN -> mainHandler.post {
-                        status = "扫描保护中，请稍候并移开当前耗材卷后再扫描下一卷。"
+                        status = text.get(R.string.feature_scan_protection_active_wait_and_move_the_current_spool_away_before_357)
                     }
                     FilamentRfidScanGate.Decision.INVALID_UID -> mainHandler.post {
                         failedCount++
-                        status = "标签未提供有效 UID，请调整标签位置后重试。"
+                        status = text.get(R.string.feature_no_valid_uid_reposition_the_tag_and_try_again_358)
                     }
                     FilamentRfidScanGate.Decision.ACCEPTED -> {
-                        mainHandler.post { isReading = true; status = "正在读取标签 $uid……"; lastError = "" }
+                        mainHandler.post { isReading = true; status = text.get(R.string.feature_reading_tag_value_359, uid); lastError = "" }
                         reader.execute {
                             val result = runCatching { FilamentRfidReader.read(tag, catalogJson) }
                             mainHandler.post {
@@ -166,17 +169,22 @@ internal fun FilamentRfidBatchImportScreen(
                                         val currentUids = existingUids
                                         if (normalizedUid in currentUids || drafts.any { it.tagUid.equals(normalizedUid, true) }) {
                                             duplicateCount++
-                                            status = "重复标签已自动跳过：$normalizedUid"
+                                            status = text.get(R.string.feature_duplicate_tag_skipped_value_360, normalizedUid)
                                             gate.finish(uid, success = true)
                                         } else {
                                             drafts = drafts + FilamentRfidBatchDraft.from(data)
-                                            status = "识别成功：${data.brand} · ${data.material} · ${data.initialWeightGrams}g。请移开当前卷，再扫描下一卷。"
+                                            status = text.get(R.string.feature_recognized_value_value_value_g_move_this_spool_away_and_scan_the_n_361, data.brand, data.material, data.initialWeightGrams)
                                             gate.finish(uid, success = true)
                                         }
                                     }.onFailure { error ->
                                         failedCount++
-                                        lastError = error.message ?: "RFID 识别失败。"
-                                        status = "本次读取未成功。请调整标签与手机 NFC 区域的位置，保持稳定后重试。"
+                                        lastError = when (error) {
+                                            is FilamentRfidReader.MissingUid -> text.get(R.string.rfid_missing_uid)
+                                            is FilamentRfidReader.UnsupportedTag -> text.get(R.string.rfid_tag_not_supported)
+                                            is FilamentRfidReader.UnrecognizedFormat -> text.get(R.string.rfid_format_not_recognized)
+                                            else -> error.message ?: text.get(R.string.feature_rfid_recognition_failed_362)
+                                        }
+                                        status = text.get(R.string.feature_reading_failed_reposition_the_tag_near_the_nfc_reader_hold_it_stea_363)
                                         gate.finish(uid, success = false)
                                     }
                                 }
@@ -193,18 +201,18 @@ internal fun FilamentRfidBatchImportScreen(
                     null,
                 )
             }.onFailure {
-                status = "无法启动 NFC 读取：${it.message ?: "未知错误"}"
+                status = text.get(R.string.feature_cannot_start_nfc_reader_value_364, it.message ?: text.get(R.string.feature_unknown_error_227))
             }
         } else if (scanningEnabled) {
             status = when {
-                nfcAdapter == null -> "当前设备没有 NFC 硬件。"
-                !nfcAdapter.isEnabled -> "NFC 尚未开启，请在系统设置中开启 NFC 后重试。"
-                activity == null -> "无法获取当前 Activity，不能启动 NFC 读取。"
-                else -> "当前设备无法启动 NFC Reader Mode。"
+                nfcAdapter == null -> text.get(R.string.feature_this_device_has_no_nfc_hardware_365)
+                !nfcAdapter.isEnabled -> text.get(R.string.feature_nfc_is_off_enable_it_in_system_settings_and_retry_366)
+                activity == null -> text.get(R.string.feature_cannot_access_the_current_activity_to_start_nfc_367)
+                else -> text.get(R.string.feature_nfc_reader_mode_is_unavailable_368)
             }
         } else {
             isReading = false
-            status = "扫描已暂停。可以编辑已识别记录，或重新开始扫描。"
+            status = text.get(R.string.feature_scanning_paused_edit_recognized_records_or_resume_scanning_369)
         }
         onDispose {
             if (activity != null && nfcAdapter != null) runCatching { nfcAdapter.disableReaderMode(activity) }
@@ -232,15 +240,15 @@ internal fun FilamentRfidBatchImportScreen(
                     TopAppBar(
                         title = {
                             Column {
-                                Text("RFID 批量导入")
-                                Text("逐卷扫描 · 自动去重 · 批量入库", style = MaterialTheme.typography.labelSmall,
+                                Text(text.get(R.string.feature_batch_rfid_import_370))
+                                Text(text.get(R.string.feature_scan_spools_skip_duplicates_import_together_371), style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         },
-                        navigationIcon = { TextButton(onClick = onDismiss, enabled = !importing) { Text("返回") } },
+                        navigationIcon = { TextButton(onClick = onDismiss, enabled = !importing) { Text(text.get(R.string.feature_back_155)) } },
                         actions = {
                             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                                Text("已扫描 ${drafts.size} 卷", modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                Text(text.get(R.string.feature_value_spools_scanned_372, drafts.size), modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     style = MaterialTheme.typography.labelMedium)
                             }
                         },
@@ -253,21 +261,21 @@ internal fun FilamentRfidBatchImportScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            OutlinedButton(onClick = onDismiss, enabled = !importing, modifier = Modifier.weight(1f)) { Text("取消") }
+                            OutlinedButton(onClick = onDismiss, enabled = !importing, modifier = Modifier.weight(1f)) { Text(text.get(R.string.feature_cancel_119)) }
                             Button(
                                 onClick = {
                                     if (!importing && !isReading) {
                                         importing = true
                                         scanningEnabled = false
                                         lastError = ""
-                                        status = "正在保存扫描清单……"
+                                        status = text.get(R.string.feature_saving_scan_list_373)
                                         onImport(drafts) { error ->
                                             if (error == null) {
                                                 onDismiss()
                                             } else {
                                                 importing = false
                                                 lastError = error
-                                                status = "批量入库失败，扫描清单已保留。请修正后重试。"
+                                                status = text.get(R.string.feature_batch_import_failed_the_scan_list_was_kept_correct_it_and_retry_374)
                                             }
                                         }
                                     }
@@ -276,9 +284,9 @@ internal fun FilamentRfidBatchImportScreen(
                                 modifier = Modifier.weight(1.5f),
                             ) {
                                 Text(when {
-                                    importing -> "正在入库…"
-                                    isReading -> "正在读取标签…"
-                                    else -> "导入 ${drafts.size} 卷耗材"
+                                    importing -> text.get(R.string.feature_importing_375)
+                                    isReading -> text.get(R.string.feature_reading_tag_376)
+                                    else -> text.get(R.string.feature_import_value_spools_377, drafts.size)
                                 })
                             }
                         }
@@ -300,50 +308,50 @@ internal fun FilamentRfidBatchImportScreen(
                                 ))
                                 Text(
                                     when {
-                                        importing -> "正在批量入库"
-                                        !scanningEnabled -> "扫描已暂停"
-                                        isReading -> "正在读取标签"
-                                        nfcAdapter == null -> "设备不支持 NFC"
-                                        !nfcAdapter.isEnabled -> "NFC 未开启"
-                                        else -> "等待 RFID 标签"
+                                        importing -> text.get(R.string.feature_importing_batch_378)
+                                        !scanningEnabled -> text.get(R.string.feature_scanning_paused_379)
+                                        isReading -> text.get(R.string.feature_reading_tag_380)
+                                        nfcAdapter == null -> text.get(R.string.feature_nfc_not_supported_381)
+                                        !nfcAdapter.isEnabled -> text.get(R.string.feature_nfc_is_off_382)
+                                        else -> text.get(R.string.feature_waiting_for_rfid_tag_383)
                                     },
                                     fontWeight = FontWeight.SemiBold,
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Spacer(Modifier.weight(1f))
-                                Text("成功 ${drafts.size} · 重复 $duplicateCount · 失败 $failedCount", style = MaterialTheme.typography.labelSmall)
+                                Text(text.get(R.string.feature_success_value_duplicates_value_failed_value_384, drafts.size, duplicateCount, failedCount), style = MaterialTheme.typography.labelSmall)
                             }
                             Text(status, style = MaterialTheme.typography.bodyMedium)
                             if (lastError.isNotBlank()) {
                                 Text(lastError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                             }
                             Text(
-                                "识别成功后会自动加入下方清单。重复 UID 会跳过；读取失败不会记为已扫描，可在稍候后再次贴近重试。读取过程只读，不会改写标签。",
+                                text.get(R.string.feature_recognized_spools_are_added_below_duplicate_uids_are_skipped_faile_385),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { scanningEnabled = !scanningEnabled }) {
-                                    Text(if (scanningEnabled) "暂停扫描" else "继续扫描")
+                                    Text(if (scanningEnabled) text.get(R.string.feature_pause_scanning_386) else text.get(R.string.feature_resume_scanning_387))
                                 }
                                 OutlinedButton(onClick = { confirmingClear = true }, enabled = drafts.isNotEmpty() && !isReading && !importing) {
-                                    Text("清空清单")
+                                    Text(text.get(R.string.feature_clear_list_388))
                                 }
                             }
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("已扫描的耗材卷", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(text.get(R.string.feature_scanned_spools_389), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
-                        Text("点击记录可编辑", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text.get(R.string.feature_tap_a_record_to_edit_390), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
                     if (drafts.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("尚未扫描到耗材卷", style = MaterialTheme.typography.titleMedium)
-                                Text("将第一卷耗材的 RFID 标签贴近手机背部 NFC 感应区。", style = MaterialTheme.typography.bodySmall,
+                                Text(text.get(R.string.feature_no_spools_scanned_yet_391), style = MaterialTheme.typography.titleMedium)
+                                Text(text.get(R.string.feature_hold_the_first_spool_s_rfid_tag_near_the_nfc_reader_on_the_back_of_392), style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -384,16 +392,16 @@ internal fun FilamentRfidBatchImportScreen(
     if (confirmingClear) {
         AlertDialog(
             onDismissRequest = { confirmingClear = false },
-            title = { Text("清空扫描清单？") },
-            text = { Text("这只会清除当前尚未入库的扫描结果，不会影响已经存在的耗材库存。") },
+            title = { Text(text.get(R.string.feature_clear_scan_list_393)) },
+            text = { Text(text.get(R.string.feature_this_only_clears_scanned_records_that_have_not_been_imported_exist_394)) },
             confirmButton = {
                 TextButton(onClick = {
                     drafts = emptyList()
                     gate.clearSuccessful(existingTagUids)
                     confirmingClear = false
-                }) { Text("清空") }
+                }) { Text(text.get(R.string.feature_clear_395)) }
             },
-            dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text("保留") } },
+            dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text(text.get(R.string.feature_keep_396)) } },
         )
     }
 }
@@ -404,6 +412,7 @@ private fun FilamentRfidBatchRow(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val text = rememberFeatureText()
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -427,8 +436,8 @@ private fun FilamentRfidBatchRow(
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("编辑") }
-                TextButton(onClick = onRemove, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("移除") }
+                TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text(text.get(R.string.feature_edit_397)) }
+                TextButton(onClick = onRemove, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text(text.get(R.string.feature_remove_243)) }
             }
         }
     }
@@ -440,6 +449,7 @@ private fun FilamentRfidBatchEditDialog(
     onDismiss: () -> Unit,
     onSave: (FilamentRfidBatchDraft) -> Unit,
 ) {
+    val text = rememberFeatureText()
     var brand by remember(draft.tagUid) { mutableStateOf(draft.brand) }
     var material by remember(draft.tagUid) { mutableStateOf(draft.material) }
     var colorName by remember(draft.tagUid) { mutableStateOf(draft.colorName) }
@@ -455,44 +465,44 @@ private fun FilamentRfidBatchEditDialog(
     var error by remember(draft.tagUid) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑耗材信息") },
+        title = { Text(text.get(R.string.feature_edit_filament_398)) },
         text = {
             Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text("RFID UID：${draft.tagUid}", style = MaterialTheme.typography.labelSmall)
-                OutlinedTextField(brand, { brand = it }, label = { Text("品牌") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(material, { material = it }, label = { Text("材料类型") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(colorName, { colorName = it }, label = { Text("颜色名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(colorHex, { colorHex = it }, label = { Text("主颜色 HEX") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(colorStops, { colorStops = it }, label = { Text("多色 HEX（逗号分隔，可选）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(initialWeight, { initialWeight = it }, label = { Text("初始净重（g）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(remainingWeight, { remainingWeight = it }, label = { Text("当前余量（g）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(diameter, { diameter = it }, label = { Text("线径（mm）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(sku, { sku = it }, label = { Text("耗材编号") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(spoolWeight, { spoolWeight = it }, label = { Text("空卷重量（g，可选）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(minStock, { minStock = it }, label = { Text("最低余量（g）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(note, { note = it }, label = { Text("备注") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(brand, { brand = it }, label = { Text(text.get(R.string.feature_brand_158)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(material, { material = it }, label = { Text(text.get(R.string.feature_material_type_399)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(colorName, { colorName = it }, label = { Text(text.get(R.string.feature_color_name_82)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(colorHex, { colorHex = it }, label = { Text(text.get(R.string.feature_primary_hex_color_400)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(colorStops, { colorStops = it }, label = { Text(text.get(R.string.feature_multicolor_hex_comma_separated_optional_401)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(initialWeight, { initialWeight = it }, label = { Text(text.get(R.string.feature_initial_net_weight_g_89)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(remainingWeight, { remainingWeight = it }, label = { Text(text.get(R.string.feature_remaining_weight_g_90)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(diameter, { diameter = it }, label = { Text(text.get(R.string.feature_diameter_mm_91)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(sku, { sku = it }, label = { Text(text.get(R.string.feature_filament_id_165)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(spoolWeight, { spoolWeight = it }, label = { Text(text.get(R.string.feature_empty_spool_weight_g_optional_93)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(minStock, { minStock = it }, label = { Text(text.get(R.string.feature_minimum_remaining_weight_g_94)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(note, { note = it }, label = { Text(text.get(R.string.feature_note_166)) }, modifier = Modifier.fillMaxWidth())
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
             Button(onClick = {
                 runCatching {
-                    require(brand.isNotBlank()) { "品牌不能为空。" }
-                    require(material.isNotBlank()) { "材料类型不能为空。" }
-                    require(colorName.isNotBlank()) { "颜色名称不能为空。" }
+                    require(brand.isNotBlank()) { text.get(R.string.feature_brand_must_not_be_empty_402) }
+                    require(material.isNotBlank()) { text.get(R.string.feature_material_must_not_be_empty_403) }
+                    require(colorName.isNotBlank()) { text.get(R.string.feature_color_name_must_not_be_empty_404) }
                     val normalizedHex = colorHex.trim().uppercase(Locale.ROOT)
-                    require(normalizedHex.matches(Regex("^#[0-9A-F]{6}$"))) { "主颜色必须是 #RRGGBB 格式。" }
+                    require(normalizedHex.matches(Regex("^#[0-9A-F]{6}$"))) { text.get(R.string.feature_primary_color_must_use_rrggbb_405) }
                     val parsedStops = colorStops.split(',', '，').map(String::trim).filter(String::isNotBlank)
                         .map { it.uppercase(Locale.ROOT) }
                     val stops = if (parsedStops.size > 1) parsedStops else listOf(normalizedHex)
-                    require(stops.size <= 5 && stops.all { it.matches(Regex("^#[0-9A-F]{6}$")) }) { "多色 HEX 最多 5 个，且必须使用 #RRGGBB 格式。" }
+                    require(stops.size <= 5 && stops.all { it.matches(Regex("^#[0-9A-F]{6}$")) }) { text.get(R.string.feature_use_up_to_five_colors_in_rrggbb_format_406) }
                     val initial = initialWeight.toBigDecimalOrNull()
                     val remaining = remainingWeight.toBigDecimalOrNull()
-                    require(initial != null && initial > java.math.BigDecimal.ZERO) { "初始净重必须大于零。" }
-                    require(remaining != null && remaining >= java.math.BigDecimal.ZERO && remaining <= initial) { "当前余量必须在 0 到初始净重之间。" }
-                    require(diameter.toBigDecimalOrNull()?.let { it > java.math.BigDecimal.ZERO } == true) { "线径必须大于零。" }
-                    require(spoolWeight.isBlank() || spoolWeight.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) { "空卷重量必须是非负数。" }
-                    require(minStock.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) { "最低余量必须是非负数。" }
+                    require(initial != null && initial > java.math.BigDecimal.ZERO) { text.get(R.string.feature_initial_net_weight_must_be_positive_407) }
+                    require(remaining != null && remaining >= java.math.BigDecimal.ZERO && remaining <= initial) { text.get(R.string.feature_remaining_weight_must_be_between_zero_and_the_initial_net_weight_408) }
+                    require(diameter.toBigDecimalOrNull()?.let { it > java.math.BigDecimal.ZERO } == true) { text.get(R.string.feature_diameter_must_be_greater_than_zero_112) }
+                    require(spoolWeight.isBlank() || spoolWeight.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) { text.get(R.string.feature_empty_spool_weight_must_not_be_negative_409) }
+                    require(minStock.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) { text.get(R.string.feature_minimum_remaining_weight_must_not_be_negative_410) }
                     draft.copy(
                         brand = brand.trim(), material = material.trim(), colorName = colorName.trim(),
                         colorHex = stops.firstOrNull() ?: normalizedHex, colorStops = stops,
@@ -501,10 +511,10 @@ private fun FilamentRfidBatchEditDialog(
                         diameter = diameter.trim(), sku = sku.trim(), spoolWeight = spoolWeight.trim(),
                         minStock = minStock.trim(), note = note.trim(),
                     )
-                }.onSuccess(onSave).onFailure { error = it.message ?: "请检查耗材信息。" }
-            }) { Text("保存修改") }
+                }.onSuccess(onSave).onFailure { error = it.message ?: text.get(R.string.feature_check_the_filament_information_411) }
+            }) { Text(text.get(R.string.feature_save_changes_412)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(text.get(R.string.feature_cancel_119)) } },
     )
 }
 
