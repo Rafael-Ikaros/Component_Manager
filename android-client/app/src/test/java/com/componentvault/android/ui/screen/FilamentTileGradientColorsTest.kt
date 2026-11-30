@@ -49,10 +49,13 @@ class FilamentTileGradientColorsTest {
     }
 
     @Test
-    fun progressTrackUsesADarkComplementaryColor() {
-        val track = filamentProgressTrackColor(Color(0xFFFF8800))
-        assertTrue(track.luminance() < 0.1f)
-        assertTrue(track != Color(0xFFFF8800))
+    fun progressTrackSwitchesLuminanceAgainstDarkAndLightSpools() {
+        val lightTrackForDarkSpool = filamentProgressTrackColor(Color(0xFF111111))
+        val darkTrackForLightSpool = filamentProgressTrackColor(Color(0xFFFF8800))
+        assertTrue(lightTrackForDarkSpool.luminance() > 0.7f)
+        assertTrue(darkTrackForLightSpool.luminance() < 0.1f)
+        assertTrue(lightTrackForDarkSpool != Color(0xFF111111))
+        assertTrue(darkTrackForLightSpool != Color(0xFFFF8800))
     }
 
     @Test

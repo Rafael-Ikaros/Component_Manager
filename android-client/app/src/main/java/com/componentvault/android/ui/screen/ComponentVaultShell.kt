@@ -297,7 +297,7 @@ internal fun ComponentVaultAppShellContent(
             Box(Modifier.fillMaxSize().then(pageEntranceMotion(destination))) {
                 destinationStateHolder.SaveableStateProvider(destination.name) {
                     if (quotePageVisible.value) {
-                        FilamentQuoteWorkspaceScreen(onOpenPricingSettings = { quotePageVisible.value = false; onOpenQuotePricingSettings() }, modifier = Modifier.padding(padding))
+                        FilamentQuoteWorkspaceScreen(modifier = Modifier.padding(padding))
                     } else ShellContent(
                         contentPadding = padding,
                         uiState = uiState,

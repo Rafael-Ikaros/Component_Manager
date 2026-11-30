@@ -103,7 +103,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
-import kotlin.math.abs
 import org.json.JSONArray
 import java.util.Locale
 
@@ -206,48 +205,13 @@ internal fun filamentRemainingFraction(remainingWeight: String, initialWeight: S
         ?.coerceIn(0f, 1f)
 }.getOrNull()
 
-/** A dark, hue-opposed track keeps the spool-colored fill legible.
- * This is intentionally implemented with Compose color channels rather than
- * android.graphics.Color so the calculation is deterministic in local JVM tests. */
-internal fun filamentProgressTrackColor(spoolColor: Color): Color {
-    val red = spoolColor.red
-    val green = spoolColor.green
-    val blue = spoolColor.blue
-    val maximum = maxOf(red, green, blue)
-    val minimum = minOf(red, green, blue)
-    val chroma = maximum - minimum
-
-    var hue = when {
-        chroma <= 0.000001f -> 0f
-        maximum == red -> 60f * (((green - blue) / chroma) % 6f)
-        maximum == green -> 60f * (((blue - red) / chroma) + 2f)
-        else -> 60f * (((red - green) / chroma) + 4f)
-    }
-    if (hue < 0f) hue += 360f
-
-    val sourceSaturation = if (maximum <= 0.000001f) 0f else chroma / maximum
-    val saturation = if (sourceSaturation < 0.08f) {
-        0.18f
-    } else {
-        (sourceSaturation * 0.72f).coerceIn(0.30f, 0.78f)
-    }
-    val value = 0.12f
-    val complementaryHue = (hue + 180f) % 360f
-    val outputChroma = value * saturation
-    val hueSection = complementaryHue / 60f
-    val secondary = outputChroma * (1f - abs((hueSection % 2f) - 1f))
-    val offset = value - outputChroma
-
-    val (r, g, b) = when {
-        complementaryHue < 60f -> Triple(outputChroma, secondary, 0f)
-        complementaryHue < 120f -> Triple(secondary, outputChroma, 0f)
-        complementaryHue < 180f -> Triple(0f, outputChroma, secondary)
-        complementaryHue < 240f -> Triple(0f, secondary, outputChroma)
-        complementaryHue < 300f -> Triple(secondary, 0f, outputChroma)
-        else -> Triple(outputChroma, 0f, secondary)
-    }
-    return Color(red = r + offset, green = g + offset, blue = b + offset)
-}
+/**
+ * Neutral gauge tracks switch luminance against the representative spool color.
+ * The actual position is separately marked with a double-stroke indicator, so
+ * a dark or mixed-color filament can never disappear into its background.
+ */
+internal fun filamentProgressTrackColor(spoolColor: Color): Color =
+    if (spoolColor.luminance() < 0.38f) Color(0xFFDCE1E8) else Color(0xFF343B45)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1337,8 +1301,8 @@ private fun FilamentTile(
                 blue = safeColors.map { it.blue }.average().toFloat(),
             )
         }
-        val frameColor = remember(representativeColor) { filamentProgressTrackColor(representativeColor) }
-        val labelColor = if (tileColors.map { it.luminance() }.average() > 0.52) Color(0xFF202124) else Color.White
+        val infoBackground = MaterialTheme.colorScheme.surfaceVariant
+        val infoText = MaterialTheme.colorScheme.onSurfaceVariant
         val remainingPercent = filamentRemainingPercentage(item.remaining, item.initial)
         val remainingFraction = filamentRemainingFraction(item.remaining, item.initial)
         val low = runCatching {
@@ -1350,34 +1314,38 @@ private fun FilamentTile(
                 onLongClick = { menu = true },
             ),
             shape = RoundedCornerShape(11.dp),
-            colors = CardDefaults.cardColors(containerColor = frameColor),
-            border = androidx.compose.foundation.BorderStroke(1.dp, frameColor.copy(alpha = 0.95f)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(
                 Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(8.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Left information field and right gauge share one dark, high-contrast
-                // outer color-card frame; the colored spool swatch no longer floats alone.
+                // Keep the filament's true color as a dedicated swatch instead of
+                // placing text directly on top of a potentially dark gradient.
+                Box(
+                    Modifier.width(13.dp).fillMaxHeight()
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Brush.verticalGradient(safeColors)),
+                )
                 Column(
                     Modifier.weight(1f).fillMaxHeight()
-                        .background(Brush.horizontalGradient(safeColors))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                        .background(infoBackground)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(item.material, color = labelColor, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                    Text(item.color, color = labelColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text(item.material, color = infoText, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text(item.color, color = infoText, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(remainingPercent, color = labelColor, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        if (low) Text("低库存", color = labelColor, style = MaterialTheme.typography.labelSmall)
+                        Text(remainingPercent, color = infoText, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        if (low) Text("低库存", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 FilamentRemainingIndicator(
                     fraction = remainingFraction,
                     colors = safeColors,
-                    modifier = Modifier.width(18.dp).fillMaxHeight()
-                        .padding(start = 1.dp, end = 1.dp),
+                    modifier = Modifier.width(20.dp).fillMaxHeight().padding(start = 2.dp, end = 1.dp),
                 )
             }
         }
@@ -1387,7 +1355,10 @@ private fun FilamentTile(
     }
 }
 
-/** Compact vertical gauge: no numeric labels, only five coarse tick marks. */
+/**
+ * Vertical remaining-weight gauge. The neutral track contrasts with the spool
+ * color, and a white marker with a dark outline identifies the exact fill edge.
+ */
 @Composable
 private fun FilamentRemainingIndicator(
     fraction: Float?,
@@ -1405,11 +1376,7 @@ private fun FilamentRemainingIndicator(
     val trackColor = remember(representativeColor) { filamentProgressTrackColor(representativeColor) }
     Canvas(modifier.background(trackColor).padding(horizontal = 3.dp, vertical = 5.dp)) {
         val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-        drawRoundRect(
-            color = Color(0xFF080A0D),
-            size = Size(size.width, size.height),
-            cornerRadius = radius,
-        )
+        drawRoundRect(color = trackColor, size = Size(size.width, size.height), cornerRadius = radius)
         val visibleFraction = fraction?.coerceIn(0f, 1f) ?: 0f
         val filledHeight = size.height * visibleFraction
         if (filledHeight > 0f) {
@@ -1420,21 +1387,26 @@ private fun FilamentRemainingIndicator(
                 cornerRadius = radius,
             )
         }
-        // 100%, 75%, 50%, 25%, 0% — visible ticks, without distracting text.
-        for (index in 0..4) {
-            val y = size.height * (index / 4f)
+        if (fraction != null) {
+            val markerY = (size.height - filledHeight).coerceIn(1.dp.toPx(), size.height - 1.dp.toPx())
             drawLine(
-                color = Color.White.copy(alpha = 0.96f),
-                start = Offset(-1.dp.toPx(), y),
-                end = Offset(size.width + 1.dp.toPx(), y),
-                strokeWidth = 2.1.dp.toPx(),
+                color = Color(0xFF111318),
+                start = Offset(-1.dp.toPx(), markerY),
+                end = Offset(size.width + 1.dp.toPx(), markerY),
+                strokeWidth = 4.dp.toPx(),
+            )
+            drawLine(
+                color = Color.White,
+                start = Offset(-1.dp.toPx(), markerY),
+                end = Offset(size.width + 1.dp.toPx(), markerY),
+                strokeWidth = 2.dp.toPx(),
             )
         }
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.6f),
+            color = Color(0xFF111318),
             size = Size(size.width, size.height),
             cornerRadius = radius,
-            style = Stroke(width = 0.8.dp.toPx()),
+            style = Stroke(width = 1.dp.toPx()),
         )
     }
 }
