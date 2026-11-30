@@ -35,6 +35,12 @@ import kotlin.math.ceil
 import kotlin.math.roundToLong
 
 internal enum class FeeUnit { ORDER, PLATE, SECOND }
+
+private data class QuoteSettingField(
+    val label: String,
+    val value: String,
+    val onValueChange: (String) -> Unit,
+)
 internal enum class FeeTarget { COST, QUOTE, BOTH }
 internal data class QuoteFee(val name: String, val unit: FeeUnit, val cents: Long, val target: FeeTarget)
 internal data class QuoteConfig(
@@ -259,14 +265,25 @@ private fun FilamentQuoteSettingsDialog(current: QuoteConfig, onDismiss: () -> U
             Column(Modifier.heightIn(max = 580.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text("金额按人民币元输入，系统内部使用分。每行附加费用格式：名称|金额(元)|ORDER/PLATE/SECOND|QUOTE/COST/BOTH。", style = MaterialTheme.typography.bodySmall)
                 listOf(
-                    Triple("电价（元/kWh）", electricity) { electricity = it }, Triple("服务费（元/单）", service) { service = it },
-                    Triple("运费（元/单）", shipping) { shipping = it }, Triple("多色材料损耗（%）", waste) { waste = it },
-                    Triple("多色固定附加费（元）", multiFee) { multiFee = it }, Triple("报价加价倍率", markup) { markup = it },
-                    Triple("最低订单价（元）", minimum) { minimum = it }, Triple("取整步长（元，0=不取整）", rounding) { rounding = it },
-                    Triple("默认材料价格（元/g）", material) { material = it }, Triple("默认功率（W）", power) { power = it },
-                    Triple("默认折旧（元/h）", depreciation) { depreciation = it },
-                ).forEach { (label, value, setter) ->
-                    OutlinedTextField(value, setter, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    QuoteSettingField("电价（元/kWh）", electricity) { electricity = it },
+                    QuoteSettingField("服务费（元/单）", service) { service = it },
+                    QuoteSettingField("运费（元/单）", shipping) { shipping = it },
+                    QuoteSettingField("多色材料损耗（%）", waste) { waste = it },
+                    QuoteSettingField("多色固定附加费（元）", multiFee) { multiFee = it },
+                    QuoteSettingField("报价加价倍率", markup) { markup = it },
+                    QuoteSettingField("最低订单价（元）", minimum) { minimum = it },
+                    QuoteSettingField("取整步长（元，0=不取整）", rounding) { rounding = it },
+                    QuoteSettingField("默认材料价格（元/g）", material) { material = it },
+                    QuoteSettingField("默认功率（W）", power) { power = it },
+                    QuoteSettingField("默认折旧（元/h）", depreciation) { depreciation = it },
+                ).forEach { field ->
+                    OutlinedTextField(
+                        value = field.value,
+                        onValueChange = field.onValueChange,
+                        label = { Text(field.label) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
                 }
                 OutlinedTextField(fees, { fees = it }, label = { Text("其他附加费用（每行一项）") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
