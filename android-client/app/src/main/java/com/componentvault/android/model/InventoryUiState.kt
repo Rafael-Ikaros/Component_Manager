@@ -15,6 +15,7 @@ data class InventoryUiState(
         lastSyncedAt = "",
         lastSyncMessage = "",
     ),
+    val inventoryTransferReview: InventoryTransferReview? = null,
     val isBusy: Boolean = false,
     val statusMessage: String = "",
 )

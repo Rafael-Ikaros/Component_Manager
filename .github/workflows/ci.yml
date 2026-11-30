@@ -257,6 +257,8 @@ jobs:
           --tests 'com.componentvault.android.ui.screen.InventoryBackupPickerUiTest'
           --tests 'com.componentvault.android.ui.screen.FeatureLocalizationTest'
           --tests 'com.componentvault.android.ui.screen.FeatureLanguageUiTest'
+          --tests 'com.componentvault.android.data.InventoryDirectionalTransferTest'
+          --tests 'com.componentvault.android.ui.screen.InventoryTransferUiTest'
           --tests 'com.componentvault.android.ui.screen.BatchCodeImportUiTest'
           --tests 'com.componentvault.android.ui.screen.UiScreenshotTest'
           --tests 'com.componentvault.android.data.SettingsConnectionTest'

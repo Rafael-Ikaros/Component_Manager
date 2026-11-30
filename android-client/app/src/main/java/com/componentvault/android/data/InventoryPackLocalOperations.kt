@@ -24,10 +24,10 @@ internal class InventoryPackLocalOperations(
     private val context: Context,
     private val database: InventoryDatabaseHelper,
 ) {
-    fun export(uri: Uri) {
+    fun export(uri: Uri, inventoryOnly: Boolean = false) {
         val db = database.readableDatabase
         val tables = linkedMapOf<String, ByteArray>()
-        val bomSnapshot = BomPresetStore(java.io.File(context.filesDir, "bom-presets.json")).backupSnapshot()
+        val bomSnapshot = if (inventoryOnly) emptyList<JSONObject>() else BomPresetStore(java.io.File(context.filesDir, "bom-presets.json")).backupSnapshot()
         val bomAndroidChoices = JSONArray().apply {
             bomSnapshot.forEach { record ->
                 record.optJSONObject("_android_legacy_choices")?.let { choices ->
@@ -36,11 +36,11 @@ internal class InventoryPackLocalOperations(
             }
         }
         TABLES.forEach { table ->
-            val rows = if (table == "bom_presets") {
+            val rows = if (inventoryOnly && table == "bom_presets") emptyList() else if (table == "bom_presets") {
                 // Keep the shared PACK v1 table schema server-compatible. Android-only
                 // legacy choice metadata is stored in a separate optional ZIP entry.
                 bomSnapshot.map { record -> JSONObject(record.toString()).apply { remove("_android_legacy_choices") }.let(::jsonObjectToMap) }
-            } else readRows(db, table)
+            } else readRows(db, table).map { row -> if (inventoryOnly && table == "components") row - "base_updated_at" else row }
             tables[table] = canonicalJson(rows).toByteArray(Charsets.UTF_8)
         }
 
@@ -69,7 +69,7 @@ internal class InventoryPackLocalOperations(
             tableManifest.put(table, JSONObject().put("count", rows.length())
                 .put("sha256", sha256(tables.getValue(table))))
         }
-        val quoteConfig = context.getSharedPreferences("filament_quote_calculator", Context.MODE_PRIVATE)
+        val quoteConfig = if (inventoryOnly) null else context.getSharedPreferences("filament_quote_calculator", Context.MODE_PRIVATE)
             .getString("config", null)
         val quoteConfigBytes = quoteConfig?.let { JSONObject().put("config", it).toString().toByteArray(Charsets.UTF_8) }
         val androidExtensions = JSONObject()
@@ -109,7 +109,7 @@ internal class InventoryPackLocalOperations(
     }
 
     /** mode=replace restores the exact local snapshot; mode=merge upserts records by primary key. */
-    fun restore(uri: Uri, mode: String): RestoreResult {
+    fun restore(uri: Uri, mode: String, inventoryOnly: Boolean = false, expectedLocalRevision: String? = null): RestoreResult {
         require(mode == "merge" || mode == "replace") { "不支持的 PACK 恢复模式。" }
         val archiveBytes = context.contentResolver.openInputStream(uri)?.use { input ->
             val out = ByteArrayOutputStream()
@@ -132,13 +132,33 @@ internal class InventoryPackLocalOperations(
         try {
             db.beginTransaction()
             try {
+                if (expectedLocalRevision != null) check(InventoryDirectionalTransfer.localState(db).getString("revision") == expectedLocalRevision) { context.getString(com.componentvault.android.R.string.transfer_changed) }
                 if (mode == "replace") {
                     DELETE_ORDER.forEach { table -> db.delete(table, null, null) }
                     db.delete("sync_queue", null, null)
                 }
+                val eligibleComponents = parsed.tables.getValue("components").filter { row ->
+                    !inventoryOnly || mode == "replace" || shouldApplyRow(db, "components", row)
+                }.map { it["id"].toString() }.toSet()
+                if (inventoryOnly) {
+                    eligibleComponents.forEach { id ->
+                        db.execSQL("UPDATE components SET deleted=1 WHERE id=?", arrayOf(id))
+                        db.delete("component_allocations", "component_id=?", arrayOf(id))
+                    }
+                }
                 INSERT_ORDER.forEach { table ->
-                    val rows = parsed.tables.getValue(table)
-                    rows.forEach { row -> upsert(db, table, row) }
+                    val rows = parsed.tables.getValue(table).filter { row ->
+                        !inventoryOnly || when (table) {
+                            "components" -> row["id"].toString() in eligibleComponents
+                            "component_allocations" -> row["component_id"].toString() in eligibleComponents
+                            else -> mode == "replace" || shouldApplyRow(db, table, row)
+                        }
+                    }
+                    rows.forEach { row ->
+                        val incoming = if (inventoryOnly && table == "components") row + ("base_updated_at" to row["updated_at"]) else row
+                        upsert(db, table, incoming)
+                        if (inventoryOnly) removeTransferredQueueEntry(db, table, row)
+                    }
                     restoredRows += rows.size
                 }
                 // Older PACK files may predate the current RFID brand/material presets.
@@ -152,25 +172,59 @@ internal class InventoryPackLocalOperations(
             db.setForeignKeyConstraintsEnabled(true)
         }
         // BOM presets are stored in their own atomic JSON file rather than SQLite.
-        if (mode == "replace") {
+        if (!inventoryOnly && mode == "replace") {
             BomPresetStore(java.io.File(context.filesDir, "bom-presets.json"))
                 .restoreBackupSnapshot(parsed.tables.getValue("bom_presets").map { JSONObject(it) })
-        } else {
+        } else if (!inventoryOnly) {
             val store = BomPresetStore(java.io.File(context.filesDir, "bom-presets.json"))
             val current = store.backupSnapshot().associateBy { it.optString("id") }.toMutableMap()
             parsed.tables.getValue("bom_presets").map(::JSONObject).forEach { current[it.optString("id")] = it }
             store.restoreBackupSnapshot(current.values.toList())
         }
         val imageStore = InventoryImageStore(context)
-        if (mode == "replace") imageStore.clearLocalImages()
+        if (!inventoryOnly && mode == "replace") imageStore.clearLocalImages()
         parsed.photos.forEach { (key, bytes) ->
             require(imageStore.persist(bytes).substringAfter('：') == key) { "照片资源标识不匹配：$key" }
         }
+        if (!inventoryOnly) {
         val quotePreferences = context.getSharedPreferences("filament_quote_calculator", Context.MODE_PRIVATE).edit()
         if (parsed.quoteConfig != null) quotePreferences.putString("config", parsed.quoteConfig)
         else if (mode == "replace") quotePreferences.remove("config")
         quotePreferences.apply()
+        }
         return RestoreResult(restoredRows + parsed.tables.getValue("bom_presets").size, parsed.photos.size, mode)
+    }
+
+
+    private fun shouldApplyRow(db: SQLiteDatabase, table: String, row: Map<String, Any?>): Boolean {
+        val incoming = row["updated_at"]?.toString() ?: return true
+        val keys = PRIMARY_KEYS.getValue(table)
+        return db.rawQuery("SELECT updated_at FROM $table WHERE " + keys.joinToString(" AND ") { "$it=?" },
+            keys.map { row[it].toString() }.toTypedArray()).use { cursor ->
+            !cursor.moveToFirst() || SyncProtocol.isRemoteAtLeastAsNew(cursor.getString(0), incoming)
+        }
+    }
+
+    private fun removeTransferredQueueEntry(db: SQLiteDatabase, table: String, row: Map<String, Any?>) {
+        val type = when (table) {
+            "components" -> "component"
+            "stock_movements" -> "stock_movement"
+            "storage_locations" -> "storage_location"
+            "inventory_groups" -> "inventory_group"
+            "inventory_group_rules" -> "inventory_group_rule"
+            "component_group_assignments" -> "component_group_assignment"
+            "filament_inventory" -> "filament"
+            "misc_inventory" -> "misc_item"
+            "typed_inventory_movements" -> "typed_inventory_movement"
+            else -> return
+        }
+        val id = row[if (table == "component_group_assignments") "component_id" else "id"].toString()
+        val incoming = row["updated_at"]?.toString() ?: return
+        db.rawQuery("SELECT entity_updated_at FROM sync_queue WHERE entity_type=? AND entity_id=?", arrayOf(type, id)).use { cursor ->
+            if (cursor.moveToFirst() && SyncProtocol.isRemoteAtLeastAsNew(cursor.getString(0), incoming)) {
+                db.delete("sync_queue", "entity_type=? AND entity_id=?", arrayOf(type, id))
+            }
+        }
     }
 
     private fun parseArchive(bytes: ByteArray): ParsedPack {

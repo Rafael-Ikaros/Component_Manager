@@ -35,7 +35,68 @@ internal class InventorySyncService(
     private var activeGeneration: Int? = null
     @Volatile private var syncContext: kotlin.coroutines.CoroutineContext? = null
 
+    private val directionalTransfer = InventoryDirectionalTransfer(appContext, databaseHelper, preferences, syncConfigurationLock,
+        { com.componentvault.android.model.SyncConfiguration(
+            deviceId = preferences.getString(InventoryPreferenceKeys.DEVICE_ID, "").orEmpty(),
+            serverBaseUrl = preferences.getString(InventoryPreferenceKeys.SERVER_BASE_URL, "").orEmpty(),
+            apiToken = preferences.getString(InventoryPreferenceKeys.API_TOKEN, "").orEmpty(),
+            externalServerBaseUrl = preferences.getString(InventoryPreferenceKeys.EXTERNAL_SERVER_BASE_URL, "").orEmpty(),
+            autoSyncEnabled = false, lastSyncedAt = "", lastSyncMessage = "") },
+        { settings, method, path, body, account -> callJson(settings, method, path, body, accountId = account) })
+
+    internal suspend fun prepareTransfer(direction: com.componentvault.android.model.InventoryTransferDirection) =
+        syncMutex.withLock { withContext(Dispatchers.IO) {
+            syncContext = currentCoroutineContext()
+            try { directionalTransfer.prepare(direction) } finally { syncContext = null }
+        } }
+
+    internal suspend fun transfer(review: com.componentvault.android.model.InventoryTransferReview, mode: com.componentvault.android.model.InventoryTransferMode): OperationResult =
+        syncMutex.withLock { withContext(Dispatchers.IO) {
+            syncContext = currentCoroutineContext()
+            saveRunState("Running", "Inventory")
+            try { directionalTransfer.execute(review, mode) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) {
+                saveRunState("Cancelled", "", text(R.string.sync_run_cancelled))
+                throw cancelled
+            }
+            catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                val message = error.message ?: text(R.string.sync_failed)
+                saveRunState("Failed", "Inventory", message)
+                OperationResult(false, message)
+            } finally { syncContext = null }
+        } }
+
+    internal suspend fun syncBomOnly(configuration: () -> SyncConfiguration): OperationResult = syncMutex.withLock {
+        withContext(Dispatchers.IO) {
+            syncContext = currentCoroutineContext()
+            try {
+                val settings = configuration()
+                val endpoint = resolveSyncEndpoint(settings)
+                val identity = requireSyncIdentity(endpoint)
+                val serverId = identity.getString("server_id")
+                val accountId = identity.getString("account_id")
+                check(preferences.getString(InventoryPreferenceKeys.BOUND_SERVER_ID, null) == serverId &&
+                    preferences.getString(InventoryPreferenceKeys.BOUND_ACCOUNT_ID, null) == accountId) {
+                    text(R.string.transfer_bind_inventory_first)
+                }
+                saveRunState("Running", "BOM")
+                val result = syncBomPresets(endpoint, settings, accountId)
+                saveRunState(if (result.first) "BomComplete" else "Failed", "", result.second.trim())
+                OperationResult(result.first, result.second.trim())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                saveRunState("Cancelled", "", text(R.string.sync_run_cancelled))
+                throw cancelled
+            } catch (error: Exception) {
+                val message = error.message ?: text(R.string.sync_failed)
+                saveRunState("Failed", "", message)
+                OperationResult(false, message)
+            } finally { syncContext = null }
+        }
+    }
+
     internal fun cancelActiveRequests() {
+        directionalTransfer.cancel()
         activeConnection?.disconnect()
         activePhotoSync?.cancelActiveRequest()
     }
@@ -89,6 +150,9 @@ internal class InventorySyncService(
                 "Running" -> R.string.sync_run_running
                 "Interrupted" -> R.string.sync_run_interrupted
                 "Cancelled" -> R.string.sync_run_cancelled
+                "PushComplete" -> R.string.transfer_push_complete
+                "PullComplete" -> R.string.transfer_pull_complete
+                "BomComplete" -> R.string.sync_bom_complete
                 "Complete" -> if (pending.first != 0 || pending.second != 0 ||
                     !InventoryPhotoSync(appContext).isCurrentSyncComplete())
                     R.string.sync_run_pending else R.string.sync_run_complete

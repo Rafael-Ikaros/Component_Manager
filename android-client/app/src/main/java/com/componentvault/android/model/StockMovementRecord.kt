@@ -19,6 +19,8 @@ data class StockMovementRecord(
     val inventoryType: String = "component",
     val quantityText: String? = null,
     val quantityUnit: String? = null,
+    val sourceWarehousePath: String? = null,
+    val destinationWarehousePath: String? = null,
 ) {
     /** Stored inbound/outbound quantities are magnitudes; adjustment quantities are signed. */
     val quantityChange: Long

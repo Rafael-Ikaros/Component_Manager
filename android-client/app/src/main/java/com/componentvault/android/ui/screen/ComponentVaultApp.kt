@@ -768,6 +768,9 @@ internal fun ComponentVaultApp(
                                 onSaveAppPreferences = viewModel::saveAppPreferences,
                                 onTestConnection = viewModel::testConnection,
                                 onSyncNow = viewModel::runSync,
+                                onSyncBomPresets = viewModel::syncBomPresetsOnly,
+                                onPushInventory = { viewModel.prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Push) },
+                                onPullInventory = { viewModel.prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Pull) },
                                 onReviewSyncConflict = { syncConflictReviewVisible = true },
                                 onClearImportLearningMappings = viewModel::clearImportLearningMappings,
                                 onManageLocations = { storageLocationsVisible = true },
@@ -781,6 +784,11 @@ internal fun ComponentVaultApp(
                     )
                 }
             }
+        }
+
+        uiState.inventoryTransferReview?.let { review ->
+            InventoryTransferConfirmDialog(review, viewModel::dismissInventoryTransfer,
+                { mode -> viewModel.transferInventory(review, mode) })
         }
 
         ComponentEditorRoute(

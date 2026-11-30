@@ -19,6 +19,7 @@ from .bom_presets import router as bom_preset_router
 from .photos import router as photo_router
 from .inventory_types import router as typed_inventory_router
 from .pack_backup import router as pack_backup_router
+from .inventory_transfer import router as inventory_transfer_router
 from .bom_management import router as bom_management_router
 from .accounts import Account
 from .build_info import BUILD_REVISION, BUILD_VERSION
@@ -139,6 +140,7 @@ def create_app() -> FastAPI:
     app.include_router(photo_router)
     app.include_router(typed_inventory_router)
     app.include_router(pack_backup_router)
+    app.include_router(inventory_transfer_router)
     app.include_router(bom_management_router)
     app.include_router(admin_router)
     app.include_router(about_router)

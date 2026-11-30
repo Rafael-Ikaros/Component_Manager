@@ -61,22 +61,22 @@ def _table_columns(db: sqlite3.Connection, table: str) -> set[str]:
     return {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
 
 
-def build_pack(db: sqlite3.Connection) -> bytes:
+def build_pack(db: sqlite3.Connection, *, inventory_only: bool = False) -> bytes:
     data: dict[str, list[dict[str, object]]] = {}
     file_hashes: dict[str, str] = {}
     photo_payloads: dict[str, bytes] = {}
     database_path = str(db.execute("PRAGMA database_list").fetchone()[2])
     photo_root = Path(database_path + ".photos")
     for table in TABLES:
-        rows = [dict(row) for row in db.execute(f"SELECT * FROM {table}").fetchall()]
+        rows = [] if inventory_only and table == "bom_presets" else [dict(row) for row in db.execute(f"SELECT * FROM {table}").fetchall()]
         encoded = json.dumps(rows, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
         name = f"data/{table}.json"
         file_hashes[name] = sha256(encoded).hexdigest()
         data[table] = rows
     photo_keys = {
         match.group(1)
-        for row in data["components"]
-        for match in [PHOTO_MARKER.search(str(row.get("description") or ""))]
+        for field in [row.get("description") for row in data["components"]] + [row.get("image_url") for row in data["misc_inventory"]]
+        for match in [PHOTO_MARKER.search(str(field or ""))]
         if match
     }
     photo_manifest = []
@@ -247,15 +247,26 @@ def _merge_allocation_rows(db: sqlite3.Connection, tables: dict[str, list[dict[s
     return [row for row in tables["component_allocations"] if str(row.get("component_id")) in eligible]
 
 
-def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object]]], mode: str) -> dict[str, object]:
+def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object]]], mode: str, *, inventory_only: bool = False, expected_revision: str | None = None) -> dict[str, object]:
     if mode not in {"merge", "replace"}: raise ValueError("Restore mode must be merge or replace.")
     totals: dict[str, int] = {}
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("PRAGMA defer_foreign_keys=ON")
+            if expected_revision is not None:
+                from .inventory_transfer import inventory_state
+                if inventory_state(db)["revision"] != expected_revision:
+                    raise ValueError("Inventory destination changed; review the transfer again.")
+            if inventory_only:
+                tables = {**tables, "bom_presets": [dict(row) for row in db.execute("SELECT * FROM bom_presets")]}
+                tables["components"] = [{key: value for key, value in row.items() if key != "base_updated_at"} for row in tables["components"]]
             if mode == "merge":
                 tables = {**tables, "component_allocations": _merge_allocation_rows(db, tables)}
+                if inventory_only:
+                    eligible = {str(row["component_id"]) for row in tables["component_allocations"]}
+                    for component_id in eligible:
+                        db.execute("DELETE FROM component_allocations WHERE component_id=?", (component_id,))
             if mode == "replace":
                 # Tombstone omitted records, then replace allocation rows. This preserves
                 # account/auth identity and propagates removals to offline clients.
@@ -267,6 +278,8 @@ def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object
                 "filament_inventory", "misc_inventory", "typed_inventory_movements",
             )
             for table in order:
+                if inventory_only and table == "bom_presets":
+                    continue
                 rows = tables[table]
                 if mode == "replace":
                     # A restored snapshot must supersede stale records on connected devices.

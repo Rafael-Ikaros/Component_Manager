@@ -787,10 +787,11 @@ private fun MovementDetailPane(
             val colors = MaterialTheme.colorScheme
             val transfer = movement.movementType.equals("transfer", ignoreCase = true)
             val unrecorded = stringResource(R.string.movement_detail_unrecorded)
-            val source = displayLocationName(movement.locationId.orEmpty(), storageLocations, unrecorded)
+            val source = if (movement.inventoryType == "component") displayLocationName(movement.locationId.orEmpty(), storageLocations, unrecorded)
+                else movement.sourceWarehousePath ?: movement.destinationWarehousePath ?: unrecorded
             Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(movement.componentName.ifBlank { movement.componentSku }, style = MaterialTheme.typography.titleLarge)
-                Text(movement.componentSku, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                if (movement.inventoryType == "component" && movement.componentSku.isNotBlank()) Text(movement.componentSku, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -870,8 +871,8 @@ internal fun VaultMovementLogRow(
 ) {
     val strings = vaultStrings()
     val colors = MaterialTheme.colorScheme
-    val source = movement.locationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty()
-    val destination = movement.destinationLocationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty()
+    val source = if (movement.inventoryType == "component") movement.locationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty() else movement.sourceWarehousePath.orEmpty()
+    val destination = if (movement.inventoryType == "component") movement.destinationLocationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty() else movement.destinationWarehousePath.orEmpty()
     val location = listOf(source, destination).filter { it.isNotBlank() }.joinToString(" → ")
     val reason = rememberFeatureText().displayStockReason(movement.reason).ifBlank { strings.common.labelNoReasonRecorded }
     val quantity = movementRecordQuantity(movement)
@@ -894,7 +895,7 @@ internal fun VaultMovementLogRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(movement.componentSku, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                        if (movement.inventoryType == "component" && movement.componentSku.isNotBlank()) Text(movement.componentSku, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         MovementRecordTypeBadge(movement.movementType)
                     }

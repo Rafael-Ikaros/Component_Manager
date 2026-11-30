@@ -240,6 +240,9 @@ internal fun SettingsContent(
     onOpenLabelTools: (() -> Unit)? = null,
     onSplitLayoutChanged: (Boolean) -> Unit = {},
     localComponentCount: Int? = null,
+    onPushInventory: () -> Unit = {},
+    onPullInventory: () -> Unit = {},
+    onSyncBomPresets: () -> Unit = {},
 ) {
     val strings = vaultStrings()
     val context = LocalContext.current
@@ -391,6 +394,9 @@ internal fun SettingsContent(
                                 hasUnsavedConnection = hasUnsavedConnection,
                                 onSyncNow = onSyncNow,
                                 onReviewConflict = onReviewSyncConflict,
+                                onPushInventory = onPushInventory,
+                                onPullInventory = onPullInventory,
+                                onSyncBomPresets = onSyncBomPresets,
                             )
                         }
                     }
@@ -784,6 +790,9 @@ private fun SettingsSyncStatusPane(
     hasUnsavedConnection: Boolean,
     onSyncNow: () -> Unit,
     onReviewConflict: (() -> Unit)?,
+    onPushInventory: () -> Unit,
+    onPullInventory: () -> Unit,
+    onSyncBomPresets: () -> Unit,
 ) {
     val strings = vaultStrings()
     val running = configuration.syncState == "Running"
@@ -811,10 +820,18 @@ private fun SettingsSyncStatusPane(
                     Text(stringResource(R.string.sync_conflict_review_title))
                 }
             }
-            SettingsSecondaryButton(
-                label = if (running) stringResource(R.string.sync_action_cancel) else strings.common.actionSyncNow,
+            Text(stringResource(R.string.transfer_scope), style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onPushInventory, enabled = configured && !isBusy && !hasUnsavedConnection,
+                    modifier = Modifier.weight(1f)) { Text(stringResource(R.string.transfer_push)) }
+                OutlinedButton(onClick = onPullInventory, enabled = configured && !isBusy && !hasUnsavedConnection,
+                    modifier = Modifier.weight(1f)) { Text(stringResource(R.string.transfer_pull)) }
+            }
+            TextButton(onClick = onSyncBomPresets, enabled = configured && !isBusy && !hasUnsavedConnection,
+                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.transfer_sync_bom)) }
+            if (running || isBusy) SettingsSecondaryButton(
+                label = stringResource(R.string.sync_action_cancel),
                 onClick = onSyncNow,
-                enabled = running || (configured && !isBusy && !hasUnsavedConnection),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

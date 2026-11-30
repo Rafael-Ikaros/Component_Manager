@@ -95,6 +95,8 @@ def _required_permission(request: Request) -> str | None:
         if method in {"GET", "HEAD", "OPTIONS"}:
             return "inventory.read"
         return "inventory.delete" if method == "DELETE" or "bulk-delete" in path else "inventory.write"
+    if path.startswith("/sync/inventory"):
+        return "inventory.read" if method in {"GET", "HEAD", "OPTIONS"} else "inventory.write"
     if path.startswith("/sync/pull") or path.startswith("/sync/photos") and method == "GET":
         return "inventory.read"
     if path.startswith("/sync/push") or path.startswith("/sync/photos"):

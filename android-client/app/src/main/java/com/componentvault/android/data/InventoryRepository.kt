@@ -186,10 +186,10 @@ class InventoryRepository(
             val typedItems = db.rawQuery(
                 """
                 SELECT tm.id, tm.item_id AS component_id,
-                    COALESCE(f.sku, m.sku, tm.item_id) AS component_sku,
+                    COALESCE(f.sku, m.sku, '') AS component_sku,
                     CASE WHEN tm.inventory_type='filament'
-                        THEN COALESCE(f.brand,'') || ' ' || COALESCE(f.material,'') || ' ' || COALESCE(f.color_name,tm.item_id)
-                        ELSE COALESCE(m.name,tm.item_id) END AS component_name,
+                        THEN COALESCE(f.brand,'') || ' ' || COALESCE(f.material,'') || ' ' || COALESCE(f.color_name,'')
+                        ELSE COALESCE(m.name,'') END AS component_name,
                     tm.movement_type, CAST(COALESCE(NULLIF(tm.quantity,''),'0') AS INTEGER) AS quantity,
                     tm.reason, COALESCE(tm.note,'') AS note, tm.happened_at, tm.updated_at, tm.deleted,
                     tm.source_group_id AS location_id, tm.destination_group_id AS destination_location_id,
@@ -201,7 +201,18 @@ class InventoryRepository(
                 WHERE tm.deleted=0
                 """.trimIndent(), null,
             ).use(::readMovements)
-            (componentItems + typedItems).sortedWith(
+            val locatedTypedItems = typedItems.map { movement ->
+                fun path(id: String?): String? = id?.let { key ->
+                    db.rawQuery("SELECT parent.name,leaf.name FROM inventory_groups leaf LEFT JOIN inventory_groups parent ON parent.id=leaf.parent_id WHERE leaf.id=?", arrayOf(key)).use { cursor ->
+                        if (!cursor.moveToFirst()) null else listOfNotNull(cursor.getString(0), cursor.getString(1))
+                            .filter(String::isNotBlank).joinToString(" - ")
+                    }
+                }
+                movement.copy(componentName = movement.componentName.trim().ifBlank { appContext.getString(if (movement.inventoryType == "filament") R.string.feature_filament_21 else R.string.feature_parts_23) },
+                    sourceWarehousePath = path(movement.locationId),
+                    destinationWarehousePath = path(movement.destinationLocationId))
+            }
+            (componentItems + locatedTypedItems).sortedWith(
                 compareByDescending<StockMovementRecord> { it.happenedAt }.thenByDescending { it.updatedAt },
             ).take(limit.coerceAtLeast(1))
         }
@@ -591,7 +602,13 @@ class InventoryRepository(
         }
     }
 
+    suspend fun syncBomPresetsOnly() = syncService.syncBomOnly(::loadSyncConfiguration)
+
     fun cancelSyncRequests() = syncService.cancelActiveRequests()
+
+    suspend fun prepareInventoryTransfer(direction: com.componentvault.android.model.InventoryTransferDirection) = syncService.prepareTransfer(direction)
+
+    suspend fun transferInventory(review: com.componentvault.android.model.InventoryTransferReview, mode: com.componentvault.android.model.InventoryTransferMode) = syncService.transfer(review, mode)
 
     suspend fun runSync(): OperationResult = syncService.runSync(configuration = ::loadSyncConfiguration)
 

@@ -38,10 +38,10 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
   const groupResource = useAdminResource<{ items: ComponentGroup[] }>("/admin-api/inventory/groups?inventory_type=component");
   const groupRows = groupResource.data?.items ?? [];
   const typeGroups = groupRows.filter((group) => group.parent_id === "lcsc-component-library");
-  const packageGroups = groupRows.filter((group) => group.parent_id === createDraft.type_group_id);
   const navigate = useNavigate();
   const route = useLocation();
   const [createDraft, setCreateDraft] = useState(emptyComponent);
+  const packageGroups = groupRows.filter((group) => group.parent_id === createDraft.type_group_id);
   const [editDraft, setEditDraft] = useState(emptyComponent);
   const [movement, setMovement] = useState({ movement_type: "inbound", quantity: 1, reason: currentTranslation("库存操作"), note: "", location_id: "" });
   const [busy, setBusy] = useState<string | null>(null);
