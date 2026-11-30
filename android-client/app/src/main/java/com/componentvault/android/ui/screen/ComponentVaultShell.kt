@@ -35,6 +35,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import com.componentvault.android.model.InventorySortOption
 import com.componentvault.android.model.InventoryStockFilter
 import com.componentvault.android.model.InventoryUiState
+import com.componentvault.android.model.ComponentLabelSeed
 
 @Composable
 internal fun ComponentVaultAppShell(
@@ -54,6 +55,7 @@ internal fun ComponentVaultAppShell(
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
     onPrintInventoryGroupLabel: (String, String) -> Unit = { _, _ -> },
+    onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
     onTypedInventoryChanged: () -> Unit = {},
     onOpenBluetoothPrint: () -> Unit = {},
     onPrintSelectedComponents: ((List<String>) -> Unit)? = null,
@@ -103,6 +105,7 @@ internal fun ComponentVaultAppShell(
         onImportComponent = onImportComponent,
         onGenerateLabel = onGenerateLabel,
         onPrintInventoryGroupLabel = onPrintInventoryGroupLabel,
+        onPrintTypedItemLabel = onPrintTypedItemLabel,
         onTypedInventoryChanged = onTypedInventoryChanged,
         onOpenBluetoothPrint = onOpenBluetoothPrint,
         onPrintSelectedComponents = onPrintSelectedComponents,
@@ -156,6 +159,7 @@ internal fun ComponentVaultAppShellContent(
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
     onPrintInventoryGroupLabel: (String, String) -> Unit = { _, _ -> },
+    onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
     onTypedInventoryChanged: () -> Unit = {},
     onOpenBluetoothPrint: () -> Unit = {},
     onPrintSelectedComponents: ((List<String>) -> Unit)? = null,
@@ -292,6 +296,7 @@ internal fun ComponentVaultAppShellContent(
                         onImportComponent = onImportComponent,
                         onGenerateLabel = onGenerateLabel,
                         onPrintInventoryGroupLabel = onPrintInventoryGroupLabel,
+                        onPrintTypedItemLabel = onPrintTypedItemLabel,
                         onTypedInventoryChanged = onTypedInventoryChanged,
                         onOpenBluetoothPrint = onOpenBluetoothPrint,
                         onPrintSelectedComponents = onPrintSelectedComponents,
@@ -344,6 +349,7 @@ private fun ShellContent(
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
     onPrintInventoryGroupLabel: (String, String) -> Unit,
+    onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit,
     onTypedInventoryChanged: () -> Unit,
     onOpenBluetoothPrint: () -> Unit,
     onPrintSelectedComponents: ((List<String>) -> Unit)?,
@@ -378,6 +384,7 @@ private fun ShellContent(
             contentPadding = contentPadding,
             inventoryType = "filament",
             onPrintGroupLabel = onPrintInventoryGroupLabel,
+            onPrintTypedItemLabel = onPrintTypedItemLabel,
             onInventoryChanged = onTypedInventoryChanged,
         )
 
@@ -385,6 +392,7 @@ private fun ShellContent(
             contentPadding = contentPadding,
             inventoryType = "parts",
             onPrintGroupLabel = onPrintInventoryGroupLabel,
+            onPrintTypedItemLabel = onPrintTypedItemLabel,
             onInventoryChanged = onTypedInventoryChanged,
         )
 

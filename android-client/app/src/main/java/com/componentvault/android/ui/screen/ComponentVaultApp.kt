@@ -598,6 +598,16 @@ fun ComponentVaultApp(
                             }
                         },
                         onTypedInventoryChanged = viewModel::refresh,
+                        onPrintTypedItemLabel = { seed ->
+                            inventoryGroupLabelTitle = null
+                            inventoryGroupLabelPayload = null
+                            locationLabelTargetId = null
+                            labelPrintComponentIds = emptyList()
+                            labelPrintSeed = seed
+                            labelToolTemplate = LabelToolTemplate.Component
+                            labelPrintFromToolPicker = false
+                            labelPrintVisible = true
+                        },
                         onPrintInventoryGroupLabel = { groupId, path ->
                             inventoryGroupLabelTitle = path
                             inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"

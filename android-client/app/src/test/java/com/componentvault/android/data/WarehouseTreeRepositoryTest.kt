@@ -76,6 +76,18 @@ class WarehouseTreeRepositoryTest {
     }
 
     @Test
+    fun parentOptionsReturnOnlyTheFirstLevelNodesForEachTypedWarehouse() {
+        assertEquals(
+            listOf("连接器"),
+            WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.PARTS_ROOT_ID).map { it.second },
+        )
+        assertEquals(
+            listOf("Polymaker"),
+            WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.FILAMENT_ROOT_ID).map { it.second },
+        )
+    }
+
+    @Test
     fun partOptionsExposeTheCurrentTwoLevelWarehousePath() {
         val option = WarehouseTreeRepository.options(db, WarehouseTreeRepository.PARTS_ROOT_ID).single()
         assertEquals("parts-leaf", option.id)

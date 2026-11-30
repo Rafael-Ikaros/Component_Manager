@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -43,9 +46,14 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -75,12 +83,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.componentvault.android.data.InventoryDatabaseHelper
 import com.componentvault.android.data.InventoryImageStore
 import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.data.enqueueEntity
 import com.componentvault.android.data.randomId
 import com.componentvault.android.data.utcNow
+import com.componentvault.android.model.ComponentLabelSeed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,11 +110,42 @@ private data class LocalMiscItem(
     val imageMarker: String?,
 )
 
+private data class LocalTypedMovement(
+    val id: String,
+    val movementType: String,
+    val quantity: String,
+    val unit: String,
+    val reason: String,
+    val note: String,
+    val happenedAt: String,
+    val sourceGroupId: String?,
+    val destinationGroupId: String?,
+)
+
+private data class TypedInventorySnapshot(
+    val filaments: List<LocalFilament>,
+    val parts: List<LocalMiscItem>,
+    val groupPaths: Map<String, String>,
+    val partGroups: List<WarehouseTreeRepository.GroupOption>,
+    val filamentGroups: List<WarehouseTreeRepository.GroupOption>,
+    val partParents: List<Pair<String, String>>,
+    val filamentParents: List<Pair<String, String>>,
+)
+
+/** Compose's linear-gradient brush requires at least two stops. A one-color spool
+ * remains a solid-color tile by duplicating that stop instead of crashing the UI. */
+internal fun filamentTileGradientColors(colors: List<Color>): List<Color> = when {
+    colors.isEmpty() -> listOf(Color.White, Color.White)
+    colors.size == 1 -> listOf(colors.first(), colors.first())
+    else -> colors
+}
+
 @Composable
 internal fun TypedInventoryScreen(
     contentPadding: PaddingValues,
     inventoryType: String,
     onPrintGroupLabel: (String, String) -> Unit = { _, _ -> },
+    onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
     onInventoryChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -115,9 +156,13 @@ internal fun TypedInventoryScreen(
     var groupPaths by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var partGroupOptions by remember { mutableStateOf(emptyList<WarehouseTreeRepository.GroupOption>()) }
     var filamentGroupOptions by remember { mutableStateOf(emptyList<WarehouseTreeRepository.GroupOption>()) }
+    var partParentOptions by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    var filamentParentOptions by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedGroupFilter by remember { mutableStateOf("") }
-    var filterMenu by remember { mutableStateOf(false) }
+    var selectedParentFilter by remember { mutableStateOf("") }
+    var selectedChildFilter by remember { mutableStateOf("") }
+    var parentFilterMenu by remember { mutableStateOf(false) }
+    var childFilterMenu by remember { mutableStateOf(false) }
     var filaments by remember { mutableStateOf(emptyList<LocalFilament>()) }
     var parts by remember { mutableStateOf(emptyList<LocalMiscItem>()) }
     var editorVisible by remember { mutableStateOf(false) }
@@ -125,7 +170,17 @@ internal fun TypedInventoryScreen(
     var editingPart by remember { mutableStateOf<LocalMiscItem?>(null) }
     var movementFilament by remember { mutableStateOf<LocalFilament?>(null) }
     var movementPart by remember { mutableStateOf<LocalMiscItem?>(null) }
+    var detailFilament by remember { mutableStateOf<LocalFilament?>(null) }
+    var detailPart by remember { mutableStateOf<LocalMiscItem?>(null) }
+    var recentTypedMovements by remember { mutableStateOf(emptyList<LocalTypedMovement>()) }
     var message by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(inventoryType) {
+        selectedParentFilter = ""
+        selectedChildFilter = ""
+        parentFilterMenu = false
+        childFilterMenu = false
+    }
 
     DisposableEffect(helper) { onDispose { helper.close() } }
 
@@ -167,13 +222,53 @@ internal fun TypedInventoryScreen(
             }
             val loadedPartOptions = WarehouseTreeRepository.options(db, WarehouseTreeRepository.PARTS_ROOT_ID)
             val loadedFilamentOptions = WarehouseTreeRepository.options(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
-            Triple(loadedFilaments, loadedParts, Triple(loadedPaths, loadedPartOptions, loadedFilamentOptions))
+            val loadedPartParents = WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.PARTS_ROOT_ID)
+            val loadedFilamentParents = WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+            TypedInventorySnapshot(
+                filaments = loadedFilaments,
+                parts = loadedParts,
+                groupPaths = loadedPaths,
+                partGroups = loadedPartOptions,
+                filamentGroups = loadedFilamentOptions,
+                partParents = loadedPartParents,
+                filamentParents = loadedFilamentParents,
+            )
         }
-        filaments = snapshot.first
-        parts = snapshot.second
-        groupPaths = snapshot.third.first
-        partGroupOptions = snapshot.third.second
-        filamentGroupOptions = snapshot.third.third
+        filaments = snapshot.filaments
+        parts = snapshot.parts
+        detailFilament?.id?.let { selectedId ->
+            detailFilament = snapshot.filaments.firstOrNull { it.id == selectedId }
+        }
+        detailPart?.id?.let { selectedId ->
+            detailPart = snapshot.parts.firstOrNull { it.id == selectedId }
+        }
+        groupPaths = snapshot.groupPaths
+        partGroupOptions = snapshot.partGroups
+        filamentGroupOptions = snapshot.filamentGroups
+        partParentOptions = snapshot.partParents
+        filamentParentOptions = snapshot.filamentParents
+    }
+
+    LaunchedEffect(detailFilament?.id, detailPart?.id, refresh) {
+        val selectedId = detailFilament?.id ?: detailPart?.id
+        val selectedType = if (detailFilament != null) "filament" else "misc"
+        recentTypedMovements = if (selectedId.isNullOrBlank()) emptyList() else withContext(Dispatchers.IO) {
+            helper.readableDatabase.rawQuery(
+                "SELECT id,movement_type,quantity,unit,reason,COALESCE(note,''),happened_at," +
+                    "source_group_id,destination_group_id " +
+                    "FROM typed_inventory_movements WHERE inventory_type=? AND item_id=? AND deleted=0 " +
+                    "ORDER BY happened_at DESC,updated_at DESC LIMIT 8",
+                arrayOf(selectedType, selectedId),
+            ).use { cursor -> buildList {
+                while (cursor.moveToNext()) add(LocalTypedMovement(
+                    id = cursor.getString(0), movementType = cursor.getString(1), quantity = cursor.getString(2),
+                    unit = cursor.getString(3), reason = cursor.getString(4), note = cursor.getString(5),
+                    happenedAt = cursor.getString(6),
+                    sourceGroupId = if (cursor.isNull(7)) null else cursor.getString(7),
+                    destinationGroupId = if (cursor.isNull(8)) null else cursor.getString(8),
+                ))
+            } }
+        }
     }
 
     fun mutate(action: (SQLiteDatabase) -> Unit, onDone: (() -> Unit)? = null) {
@@ -201,13 +296,21 @@ internal fun TypedInventoryScreen(
     }
 
     val activeGroupOptions = if (showFilament) filamentGroupOptions else partGroupOptions
+    val activeParentOptions = if (showFilament) filamentParentOptions else partParentOptions
+    val activeChildOptions = activeGroupOptions.filter { selectedParentFilter.isBlank() || it.parentId == selectedParentFilter }
+    val selectedParentName = activeParentOptions.firstOrNull { it.first == selectedParentFilter }?.second
     val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
+    fun matchesWarehouse(groupId: String?): Boolean {
+        val group = activeGroupOptions.firstOrNull { it.id == groupId }
+        return (selectedParentFilter.isBlank() || group?.parentId == selectedParentFilter) &&
+            (selectedChildFilter.isBlank() || groupId == selectedChildFilter)
+    }
     val filteredFilaments = filaments.filter { item ->
-        (selectedGroupFilter.isBlank() || item.groupId == selectedGroupFilter) &&
-            (normalizedQuery.isBlank() || listOf(item.brand, item.material, item.color, item.sku.orEmpty()).any { it.lowercase(Locale.ROOT).contains(normalizedQuery) })
+        matchesWarehouse(item.groupId) &&
+            (normalizedQuery.isBlank() || listOf(item.brand, item.material, item.color, item.sku.orEmpty(), groupPaths[item.groupId].orEmpty()).any { it.lowercase(Locale.ROOT).contains(normalizedQuery) })
     }
     val filteredParts = parts.filter { item ->
-        (selectedGroupFilter.isBlank() || item.groupId == selectedGroupFilter) &&
+        matchesWarehouse(item.groupId) &&
             (normalizedQuery.isBlank() || listOf(item.name, item.sku.orEmpty(), item.description.orEmpty(), groupPaths[item.groupId].orEmpty()).any { it.lowercase(Locale.ROOT).contains(normalizedQuery) })
     }
 
@@ -229,14 +332,43 @@ internal fun TypedInventoryScreen(
                 label = { Text(if (showFilament) "搜索耗材名称、品牌、颜色或 SKU" else "搜索零件名称、SKU 或描述") },
                 singleLine = true,
             )
-            Box {
-                OutlinedButton(onClick = { filterMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(activeGroupOptions.firstOrNull { it.id == selectedGroupFilter }?.path ?: "全部分类")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { parentFilterMenu = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = activeParentOptions.isNotEmpty(),
+                    ) {
+                        Text(selectedParentName ?: "全部一级分类", maxLines = 1)
+                    }
+                    DropdownMenu(expanded = parentFilterMenu, onDismissRequest = { parentFilterMenu = false }) {
+                        DropdownMenuItem(text = { Text("全部一级分类") }, onClick = {
+                            selectedParentFilter = ""; selectedChildFilter = ""; parentFilterMenu = false
+                        })
+                        activeParentOptions.forEach { (id, name) ->
+                            DropdownMenuItem(text = { Text(name) }, onClick = {
+                                selectedParentFilter = id; selectedChildFilter = ""; parentFilterMenu = false
+                            })
+                        }
+                    }
                 }
-                DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
-                    DropdownMenuItem(text = { Text("全部分类") }, onClick = { selectedGroupFilter = ""; filterMenu = false })
-                    activeGroupOptions.forEach { option ->
-                        DropdownMenuItem(text = { Text(option.path) }, onClick = { selectedGroupFilter = option.id; filterMenu = false })
+                Box(Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { childFilterMenu = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = activeChildOptions.isNotEmpty(),
+                    ) {
+                        Text(activeChildOptions.firstOrNull { it.id == selectedChildFilter }?.leafName ?: "全部二级分类", maxLines = 1)
+                    }
+                    DropdownMenu(expanded = childFilterMenu, onDismissRequest = { childFilterMenu = false }) {
+                        DropdownMenuItem(text = { Text("全部二级分类") }, onClick = {
+                            selectedChildFilter = ""; childFilterMenu = false
+                        })
+                        activeChildOptions.forEach { option ->
+                            DropdownMenuItem(text = { Text(option.path) }, onClick = {
+                                selectedChildFilter = option.id; childFilterMenu = false
+                            })
+                        }
                     }
                 }
             }
@@ -264,7 +396,7 @@ internal fun TypedInventoryScreen(
                         lazyGridItems(itemsInBrand, key = { it.id }) { item ->
                             FilamentTile(
                                 item = item,
-                                onOpenDetail = { editingFilament = item; editingPart = null; editorVisible = true },
+                                onOpenDetail = { detailFilament = item; detailPart = null },
                                 onStockChange = { movementFilament = item },
                             )
                         }
@@ -291,15 +423,8 @@ internal fun TypedInventoryScreen(
                                 item = item,
                                 locationName = groupPaths[item.groupId],
                                 groupOptions = partGroupOptions,
-                                onEdit = { editingPart = item; editingFilament = null; editorVisible = true },
+                                onEdit = { detailPart = item; detailFilament = null },
                                 onStockChange = { movementPart = item },
-                                onDelete = {
-                                    val now = utcNow()
-                                    mutate(action = { db ->
-                                        db.execSQL("UPDATE misc_inventory SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, item.id))
-                                        enqueueEntity(db, "misc_item", item.id, now)
-                                    })
-                                },
                                 onMove = { groupId ->
                                     val now = utcNow()
                                     val movementId = "move-${randomId()}"
@@ -331,6 +456,71 @@ internal fun TypedInventoryScreen(
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
             icon = { Icon(Icons.Outlined.Inventory2, contentDescription = null) },
             text = { Text("导入") },
+        )
+    }
+
+    detailFilament?.let { item ->
+        TypedInventoryDetailDialog(
+            filament = item,
+            part = null,
+            locationName = groupPaths[item.groupId],
+            recentMovements = recentTypedMovements,
+            onDismiss = { detailFilament = null },
+            onEdit = { editingFilament = item; editingPart = null; editorVisible = true; detailFilament = null },
+            onStockChange = { movementFilament = item },
+            onPrint = {
+                onPrintTypedItemLabel(ComponentLabelSeed(
+                    sku = item.sku?.takeIf(String::isNotBlank) ?: "FILAMENT-${item.id.takeLast(10)}",
+                    name = listOf(item.brand, item.material, item.color).filter(String::isNotBlank).joinToString(" ") + " · ${item.remaining}g",
+                    category = "耗材",
+                    packageName = item.material,
+                    location = groupPaths[item.groupId].orEmpty(),
+                    quantity = item.remaining.toBigDecimalOrNull()?.toInt() ?: 0,
+                    minStock = item.minimum.toBigDecimalOrNull()?.toInt() ?: 0,
+                    brand = item.brand,
+                    sourceLabel = "耗材库存",
+                    rawPayload = "component-vault://typed-inventory/filament/${item.id}",
+                ))
+            },
+            onDelete = {
+                val now = utcNow()
+                mutate({ db ->
+                    db.execSQL("UPDATE filament_inventory SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, item.id))
+                    enqueueEntity(db, "filament", item.id, now)
+                }, onDone = { detailFilament = null })
+            },
+        )
+    }
+    detailPart?.let { item ->
+        TypedInventoryDetailDialog(
+            filament = null,
+            part = item,
+            locationName = groupPaths[item.groupId],
+            recentMovements = recentTypedMovements,
+            onDismiss = { detailPart = null },
+            onEdit = { editingPart = item; editingFilament = null; editorVisible = true; detailPart = null },
+            onStockChange = { movementPart = item },
+            onPrint = {
+                val path = groupPaths[item.groupId].orEmpty().split(" / ")
+                onPrintTypedItemLabel(ComponentLabelSeed(
+                    sku = item.sku?.takeIf(String::isNotBlank) ?: "PART-${item.id.takeLast(10)}",
+                    name = item.name,
+                    category = path.getOrNull(1).orEmpty().ifBlank { "零件" },
+                    packageName = path.getOrNull(2).orEmpty(),
+                    location = groupPaths[item.groupId].orEmpty(),
+                    quantity = item.quantity,
+                    minStock = item.minStock,
+                    sourceLabel = "零件库存",
+                    rawPayload = "component-vault://typed-inventory/misc/${item.id}",
+                ))
+            },
+            onDelete = {
+                val now = utcNow()
+                mutate({ db ->
+                    db.execSQL("UPDATE misc_inventory SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, item.id))
+                    enqueueEntity(db, "misc_item", item.id, now)
+                }, onDone = { detailPart = null })
+            },
         )
     }
 
@@ -418,11 +608,20 @@ internal fun TypedInventoryScreen(
         FilamentMovementDialog(
             item = item,
             onDismiss = { movementFilament = null },
-            onMovement = { amount, outbound ->
-                val value = amount.toBigDecimalOrNull()
-                if (value == null || value <= BigDecimal.ZERO) {
-                    message = "请输入大于零的重量（g）。"
+            onMovement = { amount, movementType, reason, note ->
+                val entered = amount.toBigDecimalOrNull()
+                val valid = when (movementType) {
+                    "adjustment" -> entered != null && entered.compareTo(BigDecimal.ZERO) != 0
+                    else -> entered != null && entered > BigDecimal.ZERO
+                }
+                if (!valid || entered == null) {
+                    message = "请输入有效的重量变动（g）；库存调整允许正数或负数，但不能为零。"
                 } else {
+                    val delta = when (movementType) {
+                        "inbound" -> entered.abs()
+                        "outbound" -> entered.abs().negate()
+                        else -> entered
+                    }
                     val now = utcNow()
                     val movementId = "move-${randomId()}"
                     mutate({ db ->
@@ -430,7 +629,7 @@ internal fun TypedInventoryScreen(
                             "SELECT remaining_weight_g,group_id FROM filament_inventory WHERE id=? AND deleted=0",
                             arrayOf(item.id),
                         ).use { c -> check(c.moveToFirst()); c.getString(0).toBigDecimal() to c.getString(1) }
-                        val next = current.first + if (outbound) -value else value
+                        val next = current.first + delta
                         check(next >= BigDecimal.ZERO) { "耗材余量不能小于零。" }
                         db.execSQL(
                             "UPDATE filament_inventory SET remaining_weight_g=?,updated_at=? WHERE id=?",
@@ -439,9 +638,10 @@ internal fun TypedInventoryScreen(
                         enqueueEntity(db, "filament", item.id, now)
                         db.insertOrThrow("typed_inventory_movements", null, ContentValues().apply {
                             put("id", movementId); put("inventory_type", "filament"); put("item_id", item.id)
-                            put("movement_type", if (outbound) "outbound" else "inbound")
-                            put("quantity", value.stripTrailingZeros().toPlainString()); put("unit", "g")
-                            put("reason", if (outbound) "耗材使用消耗" else "耗材补充入库")
+                            put("movement_type", movementType)
+                            put("quantity", if (movementType == "adjustment") delta.stripTrailingZeros().toPlainString() else entered.abs().stripTrailingZeros().toPlainString())
+                            put("unit", "g")
+                            put("reason", reason.ifBlank { "耗材库存变动" }); put("note", note.takeIf(String::isNotBlank))
                             put("source_group_id", current.second); put("destination_group_id", current.second)
                             put("happened_at", now); put("updated_at", now); put("deleted", 0)
                         })
@@ -456,26 +656,36 @@ internal fun TypedInventoryScreen(
         MiscMovementDialog(
             item = item,
             onDismiss = { movementPart = null },
-            onMovement = { amount, outbound ->
-                val value = amount.toIntOrNull()
-                if (value == null || value <= 0) {
-                    message = "请输入正整数。"
+            onMovement = { amount, movementType, reason, note ->
+                val entered = amount.toIntOrNull()
+                val valid = when (movementType) {
+                    "adjustment" -> entered != null && entered != 0
+                    else -> entered != null && entered > 0
+                }
+                if (!valid || entered == null) {
+                    message = "请输入有效的整数变动数量；库存调整允许正数或负数，但不能为零。"
                 } else {
+                    val delta = when (movementType) {
+                        "inbound" -> entered
+                        "outbound" -> -entered
+                        else -> entered
+                    }
                     val now = utcNow()
                     val movementId = "move-${randomId()}"
                     mutate(action = { db ->
                         val current = db.rawQuery(
                             "SELECT quantity,group_id FROM misc_inventory WHERE id=? AND deleted=0", arrayOf(item.id),
                         ).use { cursor -> check(cursor.moveToFirst()); cursor.getInt(0) to cursor.getString(1) }
-                        val next = current.first + if (outbound) -value else value
-                        check(next >= 0) { "库存不足。" }
+                        val next = current.first + delta
+                        check(next >= 0) { "库存不足，变动后库存不能小于零。" }
                         db.execSQL("UPDATE misc_inventory SET quantity=?,updated_at=? WHERE id=?", arrayOf(next, now, item.id))
                         enqueueEntity(db, "misc_item", item.id, now)
                         db.insertOrThrow("typed_inventory_movements", null, ContentValues().apply {
                             put("id", movementId); put("inventory_type", "misc"); put("item_id", item.id)
-                            put("movement_type", if (outbound) "outbound" else "inbound")
-                            put("quantity", value.toString()); put("unit", item.unit)
-                            put("reason", if (outbound) "零件出库" else "零件补充入库")
+                            put("movement_type", movementType)
+                            put("quantity", if (movementType == "adjustment") delta.toString() else kotlin.math.abs(entered).toString())
+                            put("unit", item.unit)
+                            put("reason", reason.ifBlank { "零件库存变动" }); put("note", note.takeIf(String::isNotBlank))
                             put("source_group_id", current.second); put("destination_group_id", current.second)
                             put("happened_at", now); put("updated_at", now); put("deleted", 0)
                         })
@@ -548,29 +758,24 @@ private fun TypedInventoryEditorDialog(
 
     DisposableEffect(helper) { onDispose { helper.close() } }
 
-    suspend fun reloadOptions(selectGroupId: String? = null, selectParent: String? = null) {
+    suspend fun reloadOptions(selectGroupId: String? = null, selectParent: String? = null): List<WarehouseTreeRepository.GroupOption> {
         val loaded = withContext(Dispatchers.IO) {
             helper.readableDatabase.use { db ->
-                val parents = db.rawQuery(
-                    "SELECT id,name FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? AND deleted=0 ORDER BY sort_order,name COLLATE NOCASE",
-                    arrayOf(rootId),
-                ).use { cursor -> buildList {
-                    while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1))
-                } }
-                parents to WarehouseTreeRepository.options(db, rootId)
+                WarehouseTreeRepository.parentOptions(db, rootId) to WarehouseTreeRepository.options(db, rootId)
             }
         }
         parentOptions = loaded.first
         groupOptions = loaded.second
         if (selectParent != null) selectedParentId = selectParent
         if (selectGroupId != null) selectedGroup = selectGroupId
+        return loaded.second
     }
 
-    LaunchedEffect(type) {
-        reloadOptions()
+    LaunchedEffect(type, filament?.groupId, part?.groupId) {
+        val loadedOptions = reloadOptions()
         val savedGroupId = filament?.groupId ?: part?.groupId
         if (!savedGroupId.isNullOrBlank()) {
-            val current = groupOptions.firstOrNull { it.id == savedGroupId }
+            val current = loadedOptions.firstOrNull { it.id == savedGroupId }
             selectedParentId = current?.parentId.orEmpty()
             selectedGroup = current?.id.orEmpty()
         }
@@ -631,7 +836,7 @@ private fun TypedInventoryEditorDialog(
                 Text(if (isFilament) "品牌和耗材种类分开选择。缺少分类时可直接在这里创建。" else "选择零件一级和二级分类。缺少分类时可直接在这里创建。", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.weight(1f)) {
-                        OutlinedButton(onClick = { parentMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { parentMenu = true }, modifier = Modifier.fillMaxWidth(), enabled = parentOptions.isNotEmpty()) {
                             Text(selectedParentName.ifBlank { if (isFilament) "选择品牌" else "选择零件一级分类" })
                         }
                         DropdownMenu(expanded = parentMenu, onDismissRequest = { parentMenu = false }) {
@@ -650,7 +855,11 @@ private fun TypedInventoryEditorDialog(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.weight(1f)) {
-                        OutlinedButton(onClick = { groupMenu = true }, modifier = Modifier.fillMaxWidth(), enabled = selectedParentId.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { groupMenu = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = selectedParentId.isNotBlank() && leafOptions.isNotEmpty(),
+                        ) {
                             Text(chosen?.leafName ?: if (isFilament) "选择耗材种类" else "选择零件二级分类")
                         }
                         DropdownMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }) {
@@ -662,14 +871,23 @@ private fun TypedInventoryEditorDialog(
                             }
                         }
                     }
-                    TextButton(onClick = { newGroupName = ""; creatingLevel = "child" }, enabled = selectedParentId.isNotBlank()) {
+                    TextButton(onClick = { newGroupName = ""; creatingLevel = "child" }, enabled = parentOptions.isNotEmpty() && selectedParentId.isNotBlank()) {
                         Text(if (isFilament) "新建种类" else "新建二级")
                     }
                 }
-                if (parentOptions.isEmpty() || selectedParentId.isBlank()) {
-                    Text(if (isFilament) "尚无品牌。点击“新建品牌”添加第一个品牌。" else "尚无一级分类。点击“新建一级”添加分类。", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                } else if (leafOptions.isEmpty()) {
-                    Text(if (isFilament) "该品牌尚无耗材种类。点击“新建种类”添加。" else "该分类尚无二级分类。点击“新建二级”添加。", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                when {
+                    parentOptions.isEmpty() -> Text(
+                        if (isFilament) "尚无一级品牌，点击“新建品牌”添加。" else "尚无一级分类，点击“新建一级”添加分类。",
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
+                    )
+                    selectedParentId.isBlank() -> Text(
+                        if (isFilament) "请选择一级品牌，再选择对应耗材种类。" else "请选择一级分类，再选择对应二级分类。",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                    )
+                    leafOptions.isEmpty() -> Text(
+                        if (isFilament) "该品牌尚无二级耗材种类，点击“新建种类”添加。" else "该一级分类尚无二级分类，点击“新建二级”添加。",
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
+                    )
                 }
 
                 if (isFilament) {
@@ -714,7 +932,7 @@ private fun TypedInventoryEditorDialog(
                     OutlinedTextField(sku, { sku = it }, label = { Text("编号（可选）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(quantity, { quantity = it }, label = { Text(if (part == null) "初始数量" else "当前数量（请通过出入库调整）") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, readOnly = part != null)
                     OutlinedTextField(unit, { unit = it }, label = { Text("计量单位") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    ComponentPhotoEditor(description = imageUrl, onDescriptionChange = { imageUrl = it }, session = photoSession)
+                    ComponentPhotoEditor(description = imageUrl, onDescriptionChange = { imageUrl = it }, session = photoSession, title = "零件照片")
                     OutlinedTextField(description, { description = it }, label = { Text("说明（可选）") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(minStock, { minStock = it }, label = { Text("最低库存预警") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                 }
@@ -855,7 +1073,7 @@ private fun FilamentTile(
         ) {
             Column(
                 Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
-                    .background(Brush.horizontalGradient(tileColors)).padding(horizontal = 6.dp, vertical = 8.dp),
+                    .background(Brush.horizontalGradient(filamentTileGradientColors(tileColors))).padding(horizontal = 6.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -872,50 +1090,64 @@ private fun FilamentTile(
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("库存变动") }, onClick = { menu = false; onStockChange() })
-            DropdownMenuItem(text = { Text("编辑耗材") }, onClick = { menu = false; onOpenDetail() })
         }
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun FilamentMovementDialog(
     item: LocalFilament,
     onDismiss: () -> Unit,
-    onMovement: (String, Boolean) -> Unit,
+    onMovement: (String, String, String, String) -> Unit,
 ) {
     var amount by remember(item.id) { mutableStateOf("100") }
-    AlertDialog(
+    var movementType by remember(item.id) { mutableStateOf("outbound") }
+    var reason by remember(item.id) { mutableStateOf("耗材使用消耗") }
+    var note by remember(item.id) { mutableStateOf("") }
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("耗材库存变动") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("品牌：${item.brand}")
-                Text("种类：${item.material}")
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ColorSwatch(item.colorStops, Modifier.size(42.dp))
-                    Column {
-                        Text("颜色：${item.color}")
-                        Text("当前余量：${item.remaining} g", style = MaterialTheme.typography.bodySmall)
-                    }
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("耗材库存变动", style = MaterialTheme.typography.titleLarge)
+            Text("品牌：${item.brand}")
+            Text("种类：${item.material}")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ColorSwatch(item.colorStops, Modifier.size(42.dp))
+                Column {
+                    Text("颜色：${item.color}")
+                    Text("当前余量：${item.remaining} g", style = MaterialTheme.typography.bodySmall)
                 }
-                OutlinedTextField(
-                    amount,
-                    { amount = it },
-                    label = { Text("使用 / 补充重量（g）") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onMovement(amount, true) }) { Text("使用消耗") }
-                Button(onClick = { onMovement(amount, false) }) { Text("补充入库") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("inbound" to "入库", "outbound" to "出库", "adjustment" to "调整").forEach { (type, label) ->
+                    FilterChip(
+                        selected = movementType == type,
+                        onClick = {
+                            movementType = type
+                            reason = when (type) { "inbound" -> "耗材补充入库"; "outbound" -> "耗材使用消耗"; else -> "耗材余量调整" }
+                            amount = if (type == "adjustment") "-1" else "1"
+                        },
+                        label = { Text(label) },
+                    )
+                }
             }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+            OutlinedTextField(
+                amount, { amount = it },
+                label = { Text(if (movementType == "adjustment") "余量调整（g，可正可负）" else "变动重量（g）") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(reason, { reason = it }, label = { Text("变动原因") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(note, { note = it }, label = { Text("备注（可选）") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { onMovement(amount, movementType, reason, note) }, modifier = Modifier.fillMaxWidth()) { Text("保存库存变动") }
+            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("取消") }
+        }
+    }
 }
 
 @Composable
@@ -1040,7 +1272,6 @@ private fun PartInventoryCard(
     groupOptions: List<WarehouseTreeRepository.GroupOption>,
     onEdit: () -> Unit,
     onStockChange: () -> Unit,
-    onDelete: () -> Unit,
     onMove: (String) -> Unit,
 ) {
     var menu by remember(item.id) { mutableStateOf(false) }
@@ -1077,8 +1308,6 @@ private fun PartInventoryCard(
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("库存变动") }, onClick = { menu = false; onStockChange() })
             DropdownMenuItem(text = { Text("转移库存") }, onClick = { menu = false; transferDialog = true })
-            DropdownMenuItem(text = { Text("编辑零件") }, onClick = { menu = false; onEdit() })
-            DropdownMenuItem(text = { Text("删除零件") }, onClick = { menu = false; onDelete() })
         }
     }
     if (transferDialog) {
@@ -1125,40 +1354,184 @@ private fun PartImagePreview(marker: String?, modifier: Modifier = Modifier.size
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun MiscMovementDialog(
     item: LocalMiscItem,
     onDismiss: () -> Unit,
-    onMovement: (String, Boolean) -> Unit,
+    onMovement: (String, String, String, String) -> Unit,
 ) {
     var amount by remember(item.id) { mutableStateOf("1") }
-    AlertDialog(
+    var movementType by remember(item.id) { mutableStateOf("outbound") }
+    var reason by remember(item.id) { mutableStateOf("零件出库") }
+    var note by remember(item.id) { mutableStateOf("") }
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("零件库存变动") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(item.name)
-                Text("当前库存：${item.quantity} ${item.unit}", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = { amount = it.filter(Char::isDigit) },
-                    label = { Text("变动数量（${item.unit}）") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                )
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("零件库存变动", style = MaterialTheme.typography.titleLarge)
+            Text(item.name, style = MaterialTheme.typography.titleMedium)
+            Text("当前库存：${item.quantity} ${item.unit}", style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("inbound" to "入库", "outbound" to "出库", "adjustment" to "调整").forEach { (type, label) ->
+                    FilterChip(
+                        selected = movementType == type,
+                        onClick = {
+                            movementType = type
+                            reason = when (type) { "inbound" -> "零件入库"; "outbound" -> "零件出库"; else -> "零件库存调整" }
+                            amount = if (type == "adjustment") "-1" else "1"
+                        },
+                        label = { Text(label) },
+                    )
+                }
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { onMovement(amount, false) }) { Text("入库") }
-                TextButton(onClick = { onMovement(amount, true) }) { Text("出库") }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+            OutlinedTextField(
+                value = amount,
+                onValueChange = { value ->
+                    amount = value.filterIndexed { index, char -> char.isDigit() || (char == '-' && index == 0) }
+                },
+                label = { Text(if (movementType == "adjustment") "库存调整（${item.unit}，可正可负）" else "变动数量（${item.unit}）") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(reason, { reason = it }, label = { Text("变动原因") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(note, { note = it }, label = { Text("备注（可选）") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { onMovement(amount, movementType, reason, note) }, modifier = Modifier.fillMaxWidth()) { Text("保存库存变动") }
+            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("取消") }
+        }
+    }
 }
 
 @Composable
 private fun EmptyInventoryHint(text: String) {
     Card(Modifier.fillMaxWidth()) { Text(text, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TypedInventoryDetailDialog(
+    filament: LocalFilament?,
+    part: LocalMiscItem?,
+    locationName: String?,
+    recentMovements: List<LocalTypedMovement>,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onStockChange: () -> Unit,
+    onPrint: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val isFilament = filament != null
+    val title = filament?.let { "${it.brand} ${it.material} ${it.color}" } ?: part?.name.orEmpty()
+    var deleteConfirmation by remember(filament?.id ?: part?.id) { mutableStateOf(false) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.96f).padding(12.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp,
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                TopAppBar(
+                    title = { Text(title, maxLines = 1) },
+                    navigationIcon = { TextButton(onClick = onDismiss) { Text("返回") } },
+                )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        SectionPane(title = if (isFilament) "耗材信息" else "零件信息") {
+                            if (filament != null) {
+                                ColorSwatch(filament.colorStops, Modifier.fillMaxWidth().height(96.dp))
+                                ValueBlock(label = "品牌", value = filament.brand)
+                                ValueBlock(label = "耗材种类", value = filament.material)
+                                ValueBlock(label = "颜色", value = filament.color)
+                                ValueBlock(label = "线径", value = "${filament.diameter} mm")
+                                ValueBlock(label = "初始净重", value = "${filament.initial} g")
+                                ValueBlock(label = "当前余量", value = "${filament.remaining} g")
+                                ValueBlock(label = "最低余量", value = "${filament.minimum} g")
+                                val percent = runCatching {
+                                    filament.remaining.toBigDecimal().multiply(BigDecimal("100"))
+                                        .divide(filament.initial.toBigDecimal(), 1, java.math.RoundingMode.HALF_UP)
+                                        .toPlainString() + "%"
+                                }.getOrDefault("--")
+                                ValueBlock(label = "剩余比例", value = percent)
+                                filament.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = "耗材编号", value = it) }
+                                filament.note?.takeIf(String::isNotBlank)?.let { ValueBlock(label = "备注", value = it) }
+                            } else if (part != null) {
+                                PartImagePreview(part.imageMarker, Modifier.fillMaxWidth().height(160.dp))
+                                ValueBlock(label = "零件名称", value = part.name)
+                                part.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = "编号", value = it) }
+                                ValueBlock(label = "当前库存", value = "${part.quantity} ${part.unit}")
+                                ValueBlock(label = "最低库存", value = "${part.minStock} ${part.unit}")
+                                part.description?.takeIf(String::isNotBlank)?.let { ValueBlock(label = "说明", value = it) }
+                            }
+                            ValueBlock(label = "存储仓位", value = locationName?.takeIf(String::isNotBlank) ?: "尚未分配仓位")
+                        }
+                    }
+                    item {
+                        SectionPane(title = "操作") {
+                            Button(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text(if (isFilament) "编辑耗材" else "编辑零件") }
+                            OutlinedButton(onClick = onStockChange, modifier = Modifier.fillMaxWidth()) { Text("记录库存变动") }
+                            OutlinedButton(onClick = onPrint, modifier = Modifier.fillMaxWidth()) { Text("打印标签") }
+                            TextButton(onClick = { deleteConfirmation = true }, modifier = Modifier.fillMaxWidth()) { Text("删除${if (isFilament) "耗材" else "零件"}", color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                    item {
+                        SectionPane(title = "最近库存变动") {
+                            if (recentMovements.isEmpty()) {
+                                Text("暂无库存变动记录。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else recentMovements.forEachIndexed { index, movement ->
+                                if (index > 0) androidx.compose.material3.HorizontalDivider()
+                                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(when (movement.movementType) {
+                                            "inbound" -> "入库"
+                                            "outbound" -> "出库"
+                                            else -> "库存调整"
+                                        }, style = MaterialTheme.typography.titleSmall)
+                                        Text("${movement.quantity} ${movement.unit}", style = MaterialTheme.typography.titleSmall)
+                                    }
+                                    Text(movement.reason, style = MaterialTheme.typography.bodyMedium)
+                                    movement.note.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                    val sourcePath = movement.sourceGroupId?.let(groupPaths::get)
+                                    val destinationPath = movement.destinationGroupId?.let(groupPaths::get)
+                                    when {
+                                        sourcePath != null && destinationPath != null && sourcePath != destinationPath ->
+                                            Text("仓位：$sourcePath → $destinationPath", style = MaterialTheme.typography.bodySmall)
+                                        destinationPath != null ->
+                                            Text("仓位：$destinationPath", style = MaterialTheme.typography.bodySmall)
+                                        sourcePath != null ->
+                                            Text("仓位：$sourcePath", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Text(formatShortLocalTimestamp(movement.happenedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (deleteConfirmation) {
+        AlertDialog(
+            onDismissRequest = { deleteConfirmation = false },
+            title = { Text("确认删除") },
+            text = { Text("确定删除${if (isFilament) "该耗材" else "该零件"}吗？此操作会将记录标记为已删除。") },
+            confirmButton = {
+                TextButton(onClick = { deleteConfirmation = false; onDelete() }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleteConfirmation = false }) { Text("取消") } },
+        )
+    }
 }

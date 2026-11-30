@@ -83,6 +83,50 @@ class InventoryWorkbookServiceTest {
         assertEquals(1, repository.loadMovements().size)
     }
 
+    @Test fun restoreCreatesMissingCategoryAndPackageAndAssignsImportedStock() = runBlocking {
+        val source = workbook().copy(
+            components = listOf(workbook().components.single().copy(
+                id = "auto-location-component",
+                sku = "AUTO-LOCATION-001",
+                category = "自定义射频模块",
+                packageName = "QFN-48",
+                location = "retired-legacy-bin",
+            )),
+            allocations = listOf(WorkbookAllocation("auto-location-component", "backup-bin", 4)),
+            movements = emptyList(),
+        )
+        val preview = repository.previewInventoryWorkbook(InventoryWorkbookWriter.write(source))
+        val restored = repository.restoreInventoryWorkbook(preview)
+        assertTrue(restored.isSuccess, restored.message)
+
+        val component = repository.loadComponents().single { it.id == "auto-location-component" }
+        assertTrue(component.location.isNotBlank())
+        val assignmentHelper = InventoryDatabaseHelper(context)
+        val assignment = try {
+            assignmentHelper.readableDatabase.rawQuery(
+                "SELECT group_id FROM component_group_assignments WHERE component_id=? AND deleted=0",
+                arrayOf(component.id),
+            ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) }
+        } finally {
+            assignmentHelper.close()
+        }
+        assertEquals(component.location, assignment)
+        val helper = InventoryDatabaseHelper(context)
+        try {
+            val path = WarehouseTreeRepository.groupPath(helper.readableDatabase, assignment)
+            assertEquals("自定义射频模块", path?.firstLevelName)
+            assertEquals("QFN-48", path?.leafName)
+            assertTrue(helper.readableDatabase.rawQuery(
+                "SELECT 1 FROM storage_locations WHERE id=? AND deleted=0",
+                arrayOf(assignment),
+            ).use { it.moveToFirst() })
+            assertEquals(4, allocationQuantity(helper.readableDatabase, component.id, assignment))
+            verifyAllocationTotal(helper.readableDatabase, component.id, component.quantity)
+        } finally {
+            helper.close()
+        }
+    }
+
     @Test fun exportAndRestorePreserveSqlNullAndOriginalVersions() = runBlocking {
         val backup = workbook()
         val original = backup.copy(

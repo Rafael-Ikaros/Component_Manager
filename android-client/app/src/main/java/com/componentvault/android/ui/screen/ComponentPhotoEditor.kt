@@ -106,8 +106,10 @@ internal fun ComponentPhotoEditor(
     description: String,
     onDescriptionChange: (String) -> Unit,
     session: ComponentPhotoSession,
+    title: String? = null,
 ) {
     val context = LocalContext.current
+    val photoTitle = title ?: stringResource(R.string.component_photo_title)
     val imageStore = remember(context) { InventoryImageStore(context) }
     val scope = rememberCoroutineScope()
     var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -159,10 +161,10 @@ internal fun ComponentPhotoEditor(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.component_photo_title), style = MaterialTheme.typography.titleSmall)
+        Text(photoTitle, style = MaterialTheme.typography.titleSmall)
         if (preview != null) Image(
             bitmap = preview.asImageBitmap(),
-            contentDescription = stringResource(R.string.component_photo_title),
+            contentDescription = photoTitle,
             modifier = Modifier.fillMaxWidth().height(140.dp),
             contentScale = ContentScale.Fit,
         )

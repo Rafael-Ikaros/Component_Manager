@@ -30,6 +30,15 @@ internal object WarehouseTreeRepository {
         val path: String,
     )
 
+    /** Returns the first-level nodes directly below a typed inventory root. */
+    fun parentOptions(db: SQLiteDatabase, rootId: String): List<Pair<String, String>> = db.rawQuery(
+        "SELECT id,name FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? AND deleted=0 " +
+            "ORDER BY sort_order,name COLLATE NOCASE,id",
+        arrayOf(rootId),
+    ).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1)) }
+    }
+
     /** Returns only a configured second-level node. No category is ever created implicitly. */
     fun isSelectableLeaf(db: SQLiteDatabase, rootId: String, groupId: String): Boolean =
         db.rawQuery(
