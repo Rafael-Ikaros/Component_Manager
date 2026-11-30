@@ -21,6 +21,7 @@ class WarehouseTreeRepositoryTest {
     private val context: Application get() = RuntimeEnvironment.getApplication()
     private lateinit var helper: InventoryDatabaseHelper
     private lateinit var db: SQLiteDatabase
+    private lateinit var filamentMaterialId: String
 
     @Before
     fun setUp() {
@@ -31,8 +32,10 @@ class WarehouseTreeRepositoryTest {
         db = helper.writableDatabase
         insertGroup("parts-kind", "misc", WarehouseTreeRepository.PARTS_ROOT_ID, "连接器")
         insertGroup("parts-leaf", "misc", "parts-kind", "USB-C")
-        insertGroup("filament-brand", "misc", WarehouseTreeRepository.FILAMENT_ROOT_ID, "Polymaker")
-        insertGroup("filament-material", "misc", "filament-brand", "PLA")
+        val polymakerBrandId = WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+            .single { it.second == "Polymaker" }.first
+        filamentMaterialId = WarehouseTreeRepository.options(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+            .single { it.parentId == polymakerBrandId && it.leafName == "PLA" }.id
         insertGroup("resistor-kind", "component", WarehouseTreeRepository.COMPONENT_ROOT_ID, "电阻")
         insertGroup("resistor-package", "component", "resistor-kind", "0603")
         db.insertOrThrow("storage_locations", null, ContentValues().apply {
@@ -72,7 +75,7 @@ class WarehouseTreeRepositoryTest {
         assertTrue(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.PARTS_ROOT_ID, "parts-leaf"))
         assertFalse(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.PARTS_ROOT_ID, "parts-kind"))
         assertFalse(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.FILAMENT_ROOT_ID, "parts-leaf"))
-        assertTrue(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.FILAMENT_ROOT_ID, "filament-material"))
+        assertTrue(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.FILAMENT_ROOT_ID, filamentMaterialId))
     }
 
     @Test
@@ -81,10 +84,9 @@ class WarehouseTreeRepositoryTest {
             listOf("连接器"),
             WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.PARTS_ROOT_ID).map { it.second },
         )
-        assertEquals(
-            listOf("Polymaker"),
-            WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.FILAMENT_ROOT_ID).map { it.second },
-        )
+        val filamentBrands = WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.FILAMENT_ROOT_ID).map { it.second }
+        assertEquals(FilamentWarehousePreset.brands.keys.toList(), filamentBrands)
+        assertEquals(1, filamentBrands.count { it == "Polymaker" })
     }
 
     @Test
@@ -221,7 +223,7 @@ class WarehouseTreeRepositoryTest {
     }
 
     @Test
-    fun newDatabaseHasOnlyTheThreeEmptyRootWarehouses() {
+    fun newDatabaseSeedsPresetFilamentBranchesAndKeepsOtherWarehousesEmpty() {
         helper.close()
         context.deleteDatabase(helper.databaseName)
         helper = InventoryDatabaseHelper(context)
@@ -241,7 +243,58 @@ class WarehouseTreeRepositoryTest {
                 "SELECT COUNT(*) FROM inventory_groups WHERE parent_id=? AND deleted=0",
                 arrayOf(rootId),
             ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getInt(0) }
-            assertEquals(0, children, "Root $rootId should start empty")
+            if (rootId == WarehouseTreeRepository.FILAMENT_ROOT_ID) {
+                assertEquals(FilamentWarehousePreset.brands.size, children, "Filament root should contain preset brands")
+                FilamentWarehousePreset.brands.forEach { (brand, materials) ->
+                    val brandId = WarehouseTreeRepository.parentOptions(db, rootId).single { it.second == brand }.first
+                    val actualMaterials = WarehouseTreeRepository.options(db, rootId)
+                        .filter { it.parentId == brandId }.map { it.leafName }
+                    assertEquals(materials, actualMaterials, "Unexpected preset materials for $brand")
+                }
+            } else {
+                assertEquals(0, children, "Root $rootId should start empty")
+            }
+        }
+    }
+
+    @Test
+    fun v17MigrationMergesExistingCustomBrandIntoThePresetWithoutDuplicateNames() {
+        insertGroup("legacy-polymaker-brand", "misc", WarehouseTreeRepository.FILAMENT_ROOT_ID, "Polymaker")
+        insertGroup("legacy-polymaker-pla", "misc", "legacy-polymaker-brand", "PLA")
+        db.insertOrThrow("filament_inventory", null, ContentValues().apply {
+            put("id", "legacy-polymaker-spool")
+            put("material", "PLA")
+            put("brand", "Polymaker")
+            put("color_name", "White")
+            put("diameter_mm", "1.75")
+            put("initial_weight_g", "1000")
+            put("remaining_weight_g", "620")
+            put("group_id", "legacy-polymaker-pla")
+            put("updated_at", "2026-11-30T00:00:00Z")
+            put("deleted", 0)
+        })
+
+        helper.onUpgrade(db, 17, 18)
+
+        val brands = WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+        assertEquals(1, brands.count { it.second.equals("Polymaker", ignoreCase = true) })
+        val polymakerBrandId = brands.single { it.second.equals("Polymaker", ignoreCase = true) }.first
+        assertEquals(1, WarehouseTreeRepository.options(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+            .count { it.parentId == polymakerBrandId && it.leafName.equals("PLA", ignoreCase = true) })
+        val legacyRows = db.rawQuery(
+            "SELECT deleted FROM inventory_groups WHERE id IN ('legacy-polymaker-brand','legacy-polymaker-pla') ORDER BY id",
+            null,
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getInt(0)) } }
+        assertEquals(listOf(1, 1), legacyRows)
+        val canonicalMaterialId = WarehouseTreeRepository.options(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+            .single { it.parentId == polymakerBrandId && it.leafName == "PLA" }.id
+        db.rawQuery(
+            "SELECT group_id,remaining_weight_g FROM filament_inventory WHERE id='legacy-polymaker-spool' AND deleted=0",
+            null,
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(canonicalMaterialId, cursor.getString(0))
+            assertEquals("620", cursor.getString(1))
         }
     }
 

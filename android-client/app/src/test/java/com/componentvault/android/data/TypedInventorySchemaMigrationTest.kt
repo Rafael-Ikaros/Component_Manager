@@ -17,7 +17,7 @@ class TypedInventorySchemaMigrationTest {
     private val context: Application get() = RuntimeEnvironment.getApplication()
 
     @Test
-    fun versionFifteenAddsMiscMinimumStockAndDashboardQueriesWithoutLosingExistingRows() = runBlocking {
+    fun versionFifteenUpgradeAddsMinimumStockAndSeedsFilamentPresetsWithoutLosingExistingRows() = runBlocking {
         context.deleteDatabase("component-vault.db")
         val schemaHelper = InventoryDatabaseHelper(context)
         try {
@@ -52,11 +52,14 @@ class TypedInventorySchemaMigrationTest {
         val upgradeHelper = InventoryDatabaseHelper(context)
         try {
             val db = upgradeHelper.writableDatabase
-            assertEquals(16, db.version)
+            assertEquals(18, db.version)
             val columns = db.rawQuery("PRAGMA table_info(misc_inventory)", null).use { cursor ->
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
             }
             assertTrue("min_stock" in columns)
+            val presetBrands = WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
+                .map { it.second }
+            assertEquals(FilamentWarehousePreset.brands.keys.toList(), presetBrands)
             db.execSQL("UPDATE misc_inventory SET min_stock=8 WHERE id='legacy-part'")
             db.rawQuery("SELECT quantity,min_stock FROM misc_inventory WHERE id='legacy-part'", null).use { cursor ->
                 assertTrue(cursor.moveToFirst())

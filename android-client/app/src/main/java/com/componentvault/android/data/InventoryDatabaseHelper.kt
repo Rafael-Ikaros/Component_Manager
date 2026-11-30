@@ -181,6 +181,12 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             // Pre-seed RFID brand/material branches while preserving existing renamed nodes.
             normalizeWarehouseTree(db, enqueueChanges = false)
         }
+        if (oldVersion < 18 && newVersion >= 18) {
+            // Reconcile pre-existing user-created brand/material nodes with the RFID
+            // presets. This avoids duplicate branches when upgrading databases that
+            // already contain (for example) a manually-created Polymaker category.
+            normalizeWarehouseTree(db, enqueueChanges = true)
+        }
     }
 
     private fun createOrderSourceIndex(db: SQLiteDatabase) {
@@ -336,29 +342,139 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         )
     }
 
-    private fun seedFilamentPresetTree(db: SQLiteDatabase, now: String) {
-        fun stableId(prefix: String, parts: List<String>): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
-            return prefix + digest.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        }
-        var brandOrder = 0
-        FilamentWarehousePreset.brands.forEach { (brand, materials) ->
-            val brandKey = brand.lowercase(java.util.Locale.ROOT)
-            val brandId = stableId("filament-brand-", listOf(brandKey))
+    private fun filamentStableGroupId(prefix: String, parts: List<String>): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
+        return prefix + digest.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun activeFilamentGroupIds(db: SQLiteDatabase, parentId: String, name: String): List<String> =
+        db.rawQuery(
+            "SELECT id FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? " +
+                "AND name=? COLLATE NOCASE AND deleted=0 ORDER BY sort_order,id",
+            arrayOf(parentId, name),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
+    private fun filamentGroupNameById(db: SQLiteDatabase, id: String): String? = db.rawQuery(
+        "SELECT name FROM inventory_groups WHERE id=?",
+        arrayOf(id),
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+
+    /** Ensures one brand node exists and folds same-name legacy nodes into its stable ID. */
+    private fun ensureFilamentBrandGroup(
+        db: SQLiteDatabase,
+        brand: String,
+        now: String,
+        source: String,
+        sortOrder: Int,
+        enqueueChanges: Boolean,
+    ): String {
+        val label = brand.trim()
+        require(label.isNotBlank())
+        val key = label.lowercase(java.util.Locale.ROOT)
+        val sourceKey = "filament-brand:$key"
+        val stableId = filamentStableGroupId("filament-brand-", listOf(key))
+        val storedName = filamentGroupNameById(db, stableId)
+        val canonicalName = storedName?.takeIf(String::isNotBlank) ?: label
+
+        if (storedName == null) {
             db.insertWithOnConflict("inventory_groups", null, android.content.ContentValues().apply {
-                put("id", brandId); put("inventory_type", "misc"); put("parent_id", "filament-warehouse-root")
-                put("name", brand); put("source", "builtin"); put("source_key", "filament-brand:$brandKey")
-                put("sort_order", brandOrder++); put("updated_at", now); put("deleted", 0)
+                put("id", stableId); put("inventory_type", "misc"); put("parent_id", "filament-warehouse-root")
+                put("name", label); put("source", source); put("source_key", sourceKey)
+                put("sort_order", sortOrder); put("updated_at", now); put("deleted", 0)
             }, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+        // Reactivate the deterministic node, but deliberately do not overwrite its
+        // visible name: users may have renamed a built-in brand in the warehouse tree.
+        db.execSQL(
+            "UPDATE inventory_groups SET inventory_type='misc',parent_id=?,updated_at=?,deleted=0 " +
+                "WHERE id=?",
+            arrayOf("filament-warehouse-root", now, stableId),
+        )
+
+        // Only fold same-label legacy branches when the preset has not been renamed.
+        // A renamed preset and a newly-created brand with its former label are distinct.
+        if (canonicalName.equals(label, ignoreCase = true)) {
+            activeFilamentGroupIds(db, "filament-warehouse-root", label)
+                .filter { it != stableId }
+                .forEach { duplicateBrandId ->
+                    val childRows = mutableListOf<Pair<String, String>>()
+                    db.rawQuery(
+                        "SELECT id,name FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? AND deleted=0",
+                        arrayOf(duplicateBrandId),
+                    ).use { cursor -> while (cursor.moveToNext()) childRows += cursor.getString(0) to cursor.getString(1) }
+                    childRows.forEach { (duplicateLeafId, leafName) ->
+                        val existingLeaf = activeFilamentGroupIds(db, stableId, leafName).firstOrNull()
+                        if (existingLeaf != null) {
+                            db.execSQL("UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, duplicateLeafId))
+                            if (enqueueChanges) enqueueEntity(db, "inventory_group", duplicateLeafId, now)
+                        } else {
+                            db.execSQL("UPDATE inventory_groups SET parent_id=?,updated_at=? WHERE id=?", arrayOf(stableId, now, duplicateLeafId))
+                            if (enqueueChanges) enqueueEntity(db, "inventory_group", duplicateLeafId, now)
+                        }
+                    }
+                    db.execSQL("UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, duplicateBrandId))
+                    if (enqueueChanges) enqueueEntity(db, "inventory_group", duplicateBrandId, now)
+                }
+        }
+        if (enqueueChanges) enqueueEntity(db, "inventory_group", stableId, now)
+        return stableId
+    }
+
+    /** Ensures one material leaf exists under a brand and merges duplicate leaves. */
+    private fun ensureFilamentMaterialGroup(
+        db: SQLiteDatabase,
+        brandId: String,
+        brand: String,
+        material: String,
+        now: String,
+        source: String,
+        sortOrder: Int,
+        enqueueChanges: Boolean,
+    ): String {
+        val label = material.trim()
+        require(label.isNotBlank())
+        val brandKey = brand.trim().lowercase(java.util.Locale.ROOT)
+        val materialKey = label.lowercase(java.util.Locale.ROOT)
+        val sourceKey = "filament-kind:$brandKey:$materialKey"
+        val stableId = filamentStableGroupId("filament-kind-", listOf(brandKey, materialKey))
+        val storedName = filamentGroupNameById(db, stableId)
+        val canonicalName = storedName?.takeIf(String::isNotBlank) ?: label
+
+        if (storedName == null) {
+            db.insertWithOnConflict("inventory_groups", null, android.content.ContentValues().apply {
+                put("id", stableId); put("inventory_type", "misc"); put("parent_id", brandId)
+                put("name", label); put("source", source); put("source_key", sourceKey)
+                put("sort_order", sortOrder); put("updated_at", now); put("deleted", 0)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+        db.execSQL(
+            "UPDATE inventory_groups SET inventory_type='misc',parent_id=?,updated_at=?,deleted=0 " +
+                "WHERE id=?",
+            arrayOf(brandId, now, stableId),
+        )
+
+        if (canonicalName.equals(label, ignoreCase = true)) {
+            activeFilamentGroupIds(db, brandId, label)
+                .filter { it != stableId }
+                .forEach { duplicateId ->
+                    db.execSQL("UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, duplicateId))
+                    if (enqueueChanges) enqueueEntity(db, "inventory_group", duplicateId, now)
+                }
+        }
+        if (enqueueChanges) enqueueEntity(db, "inventory_group", stableId, now)
+        return stableId
+    }
+
+    private fun seedFilamentPresetTree(db: SQLiteDatabase, now: String, enqueueChanges: Boolean) {
+        FilamentWarehousePreset.brands.entries.forEachIndexed { brandOrder, (brand, materials) ->
+            val brandId = ensureFilamentBrandGroup(
+                db, brand, now, source = "builtin", sortOrder = brandOrder, enqueueChanges = enqueueChanges,
+            )
             materials.forEachIndexed { materialOrder, material ->
-                val materialKey = material.lowercase(java.util.Locale.ROOT)
-                val materialId = stableId("filament-kind-", listOf(brandKey, materialKey))
-                db.insertWithOnConflict("inventory_groups", null, android.content.ContentValues().apply {
-                    put("id", materialId); put("inventory_type", "misc"); put("parent_id", brandId)
-                    put("name", material); put("source", "builtin")
-                    put("source_key", "filament-kind:$brandKey:$materialKey")
-                    put("sort_order", materialOrder); put("updated_at", now); put("deleted", 0)
-                }, SQLiteDatabase.CONFLICT_IGNORE)
+                ensureFilamentMaterialGroup(
+                    db, brandId, brand, material, now, source = "builtin", sortOrder = materialOrder,
+                    enqueueChanges = enqueueChanges,
+                )
             }
         }
     }
@@ -394,7 +510,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES('misc-warehouse-root','misc',NULL,'零件仓库','builtin','misc-warehouse-root',-800,?,0)", arrayOf(now))
         db.execSQL("UPDATE inventory_groups SET name='耗材仓库',parent_id=NULL,source='builtin',source_key='filament-warehouse-root',updated_at=?,deleted=0 WHERE id='filament-warehouse-root'", arrayOf(now))
         db.execSQL("UPDATE inventory_groups SET name='零件仓库',parent_id=NULL,source='builtin',source_key='misc-warehouse-root',updated_at=?,deleted=0 WHERE id='misc-warehouse-root'", arrayOf(now))
-        seedFilamentPresetTree(db, now)
+        seedFilamentPresetTree(db, now, enqueueChanges)
 
         // Legacy miscellaneous roots and default branches are retired. Inventory
         // records that pointed to them are retained with a NULL group until the user
@@ -423,11 +539,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             arrayOf(now),
         )
 
-        fun stableGroupId(prefix: String, parts: List<String>): String {
-            val bytes = MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
-            return prefix + bytes.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        }
-
         data class FilamentGroupSeed(val id: String, val brand: String, val material: String, val groupId: String?)
         val filamentRows = mutableListOf<FilamentGroupSeed>()
         db.rawQuery("SELECT id,brand,material,group_id FROM filament_inventory WHERE deleted=0", null).use { cursor ->
@@ -441,12 +552,13 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
                 if (row.groupId != null) db.execSQL("UPDATE filament_inventory SET group_id=NULL WHERE id=?", arrayOf(row.id))
                 return@forEach
             }
-            val brandKey = row.brand.lowercase(java.util.Locale.ROOT)
-            val materialKey = row.material.lowercase(java.util.Locale.ROOT)
-            val brandId = stableGroupId("filament-brand-", listOf(brandKey))
-            val materialId = stableGroupId("filament-kind-", listOf(brandKey, materialKey))
-            db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?,'misc','filament-warehouse-root',?,'custom',?,0,?,0)", arrayOf(brandId,row.brand,"filament-brand:$brandKey",now))
-            db.execSQL("INSERT OR IGNORE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) VALUES(?,'misc',?,?, 'custom',?,0,?,0)", arrayOf(materialId,brandId,row.material,"filament-kind:$brandKey:$materialKey",now))
+            val brandId = ensureFilamentBrandGroup(
+                db, row.brand, now, source = "custom", sortOrder = 10_000, enqueueChanges = enqueueChanges,
+            )
+            val materialId = ensureFilamentMaterialGroup(
+                db, brandId, row.brand, row.material, now, source = "custom", sortOrder = 10_000,
+                enqueueChanges = enqueueChanges,
+            )
             if (row.groupId != materialId) {
                 db.execSQL("UPDATE filament_inventory SET group_id=?,updated_at=? WHERE id=?", arrayOf(materialId,now,row.id))
                 if (enqueueChanges) enqueueEntity(db, "filament", row.id, now)
@@ -863,6 +975,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
 
     private companion object {
         const val DATABASE_NAME = "component-vault.db"
-        const val DATABASE_VERSION = 17
+        const val DATABASE_VERSION = 18
     }
 }
