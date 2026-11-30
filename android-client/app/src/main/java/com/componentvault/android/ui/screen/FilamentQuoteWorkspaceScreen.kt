@@ -1,6 +1,7 @@
 package com.componentvault.android.ui.screen
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,11 +22,13 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
-import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class QuoteExtra(val title: String, val amount: String)
 
@@ -40,6 +42,9 @@ private data class StoredQuote(
     val hours: String,
     val multicolor: Boolean,
     val plates: String,
+    val printerModel: String,
+    val nozzleMultiplier: String,
+    val timeMultiplier: String,
     val shipping: String,
     val extras: List<QuoteExtra>,
     val materialCents: Long,
@@ -64,6 +69,9 @@ private data class StoredQuote(
         put("hours", hours)
         put("multicolor", multicolor)
         put("plates", plates)
+        put("printerModel", printerModel)
+        put("nozzleMultiplier", nozzleMultiplier)
+        put("timeMultiplier", timeMultiplier)
         put("shipping", shipping)
         put("extras", JSONArray().also { array -> extras.forEach { array.put(JSONObject().put("title", it.title).put("amount", it.amount)) } })
         put("materialCents", materialCents)
@@ -91,6 +99,9 @@ private data class StoredQuote(
             hours = json.optString("hours"),
             multicolor = json.optBoolean("multicolor"),
             plates = json.optString("plates"),
+            printerModel = json.optString("printerModel"),
+            nozzleMultiplier = json.optString("nozzleMultiplier"),
+            timeMultiplier = json.optString("timeMultiplier"),
             shipping = json.optString("shipping"),
             extras = (0 until (json.optJSONArray("extras")?.length() ?: 0)).mapNotNull { index ->
                 json.optJSONArray("extras")?.optJSONObject(index)?.let { QuoteExtra(it.optString("title"), it.optString("amount")) }
@@ -141,11 +152,6 @@ private data class QuoteWorkspaceSeed(
 
 private enum class QuoteWorkspacePage { Calculator, Storage, Project, Detail }
 
-/** CSV cell escaping is kept separate so quoting rules can be covered by JVM tests. */
-internal fun quoteCsvCell(value: String): String = "\"${value.replace("\"", "\"\"")}\""
-
-internal fun quoteCsvLine(values: List<String>): String = values.joinToString(",", transform = ::quoteCsvCell)
-
 private fun loadQuoteWorkspace(prefs: android.content.SharedPreferences): QuoteWorkspaceSeed {
     val storedGroups = runCatching {
         val array = JSONArray(prefs.getString("quote_groups", "[]") ?: "[]")
@@ -185,8 +191,19 @@ private fun money(cents: Long): String = "¥${"%.2f".format(Locale.ROOT, cents /
 private fun quoteTimestamp(timestamp: Long): String = if (timestamp <= 0L) "时间未知" else
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(timestamp))
 
+private fun QuoteExtra.isShippingFee(): Boolean = title.trim().equals("运费", ignoreCase = true) ||
+    title.trim().equals("手动运费", ignoreCase = true)
+
+private fun QuoteExtra.amountCentsOrZero(): Long = runCatching {
+    (amount.toBigDecimal() * BigDecimal(100)).toLong()
+}.getOrDefault(0L)
+
+private fun StoredQuote.receiptShippingCents(): Long = shippingCents + extras.filter(QuoteExtra::isShippingFee).sumOf(QuoteExtra::amountCentsOrZero)
+
+private fun StoredQuote.receiptOtherCents(): Long = (extraCents - extras.filter(QuoteExtra::isShippingFee).sumOf(QuoteExtra::amountCentsOrZero)).coerceAtLeast(0L)
+
 private fun quoteExtrasSummary(extras: List<QuoteExtra>): String = extras
-    .filter { it.title.isNotBlank() }
+    .filter { it.title.isNotBlank() && !it.isShippingFee() }
     .joinToString("；") { "${it.title}: ${it.amount}元" }
     .ifBlank { "无" }
 
@@ -234,20 +251,53 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
     var showDeleteProjectConfirm by remember { mutableStateOf(false) }
     var showAddQuotesDialog by remember { mutableStateOf(false) }
 
-    var pendingCsvContent by remember { mutableStateOf("") }
-    var pendingCsvName by remember { mutableStateOf("quotes.csv") }
-    val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法创建导出文件。")
-            output.use {
-                it.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
-                it.write(pendingCsvContent.toByteArray(StandardCharsets.UTF_8))
+    val scope = rememberCoroutineScope()
+    var pendingReceiptBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var receiptBusy by remember { mutableStateOf(false) }
+    var verificationResult by remember { mutableStateOf<QuoteReceiptVerification?>(null) }
+    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val bitmap = pendingReceiptBitmap
+        pendingReceiptBitmap = null
+        if (uri == null || bitmap == null) {
+            bitmap?.recycle()
+            receiptBusy = false
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法创建 PNG 文件。")
+                    output.use { stream ->
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) { "PNG 编码失败。" }
+                    }
+                }
+            }.onSuccess {
+                Toast.makeText(context, "报价凭证 PNG 已导出。", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "导出失败：${it.message ?: "无法写入文件"}", Toast.LENGTH_LONG).show()
             }
-        }.onSuccess {
-            Toast.makeText(context, "已导出：$pendingCsvName", Toast.LENGTH_SHORT).show()
-        }.onFailure {
-            Toast.makeText(context, "导出失败：${it.message ?: "无法写入文件"}", Toast.LENGTH_LONG).show()
+            bitmap.recycle()
+            receiptBusy = false
+        }
+    }
+    val receiptImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            receiptBusy = true
+            scope.launch {
+                val result = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri) ?: error("无法读取所选 PNG 文件。")
+                        QuoteReceiptPng.verifyPng(input)
+                    }
+                }.getOrElse {
+                    QuoteReceiptVerification(
+                        QuoteReceiptVerificationStatus.INVALID_IMAGE,
+                        message = "报价凭证校验失败：${it.message ?: "无法读取图片"}",
+                    )
+                }
+                verificationResult = result
+                receiptBusy = false
+            }
         }
     }
 
@@ -261,10 +311,26 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
     // Persist the one-time migration of legacy quote-group names into project-set folders.
     LaunchedEffect(Unit) { persist() }
 
-    fun requestCsv(fileName: String, csv: String) {
-        pendingCsvName = fileName
-        pendingCsvContent = csv
-        csvPicker.launch(fileName)
+    fun requestReceipt(fileName: String, quotesToExport: List<StoredQuote>, projectSet: QuoteProjectSet?) {
+        if (receiptBusy) return
+        if (quotesToExport.isEmpty()) {
+            Toast.makeText(context, "没有可导出的报价单。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        receiptBusy = true
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    QuoteReceiptPng.createSigned(buildQuoteReceiptDocument(quotesToExport, projectSet).toString())
+                }
+            }.onSuccess { bitmap ->
+                pendingReceiptBitmap = bitmap
+                receiptPicker.launch(fileName)
+            }.onFailure { error ->
+                receiptBusy = false
+                Toast.makeText(context, "报价凭证生成失败：${error.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     fun openQuote(quote: StoredQuote, returnPage: QuoteWorkspacePage) {
@@ -317,6 +383,9 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
             hours = hours,
             multicolor = multicolor,
             plates = plates,
+            printerModel = defaultPrinter,
+            nozzleMultiplier = nozzleMultiplier.toString(),
+            timeMultiplier = timeMultiplier.toString(),
             shipping = shipping,
             extras = extras,
             materialCents = result.material,
@@ -456,14 +525,27 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         page = QuoteWorkspacePage.Calculator
                     }) { Text("返回计算器") }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Button(onClick = {
-                        editingProjectId = null
-                        projectNameDraft = ""
-                        projectNoteDraft = ""
-                        showCreateProjectDialog = true
-                    }) { Text("新建项目集") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            editingProjectId = null
+                            projectNameDraft = ""
+                            projectNoteDraft = ""
+                            showCreateProjectDialog = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("新建项目集") }
+                    OutlinedButton(
+                        onClick = { receiptImporter.launch(arrayOf("image/png")) },
+                        modifier = Modifier.weight(1f),
+                        enabled = !receiptBusy,
+                    ) { Text(if (receiptBusy) "正在校验…" else "导入 PNG 凭证校验") }
                 }
+                Text(
+                    "PNG 凭证包含可见报价单号水印、隐写编号和本机密钥签名。建议在生成凭证的同一设备、同一应用安装环境中校验；截图、裁剪、缩放或有损转换会破坏完整性校验。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -534,17 +616,21 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         }, modifier = Modifier.weight(1f)) { Text("编辑项目集") }
                         OutlinedButton(onClick = { showAddQuotesDialog = true }, modifier = Modifier.weight(1f)) { Text("添加报价单") }
                     }
+                    val projectQuotes = quotes.filter { it.groupId == currentProject.id }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            val projectQuotes = quotes.filter { it.groupId == currentProject.id }
-                            requestCsv(
-                                "${safeExportName(currentProject.name)}-报价单集.csv",
-                                buildQuoteCsv(projectQuotes, currentProject),
-                            )
-                        }, modifier = Modifier.weight(1f)) { Text("导出项目集 CSV") }
+                        Button(
+                            onClick = {
+                                requestReceipt(
+                                    "${safeExportName(currentProject.name)}-合并报价凭证.png",
+                                    projectQuotes,
+                                    currentProject,
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = projectQuotes.isNotEmpty() && !receiptBusy,
+                        ) { Text(if (receiptBusy) "正在生成…" else "导出合并报价单 PNG") }
                         TextButton(onClick = { showDeleteProjectConfirm = true }, modifier = Modifier.weight(1f)) { Text("删除项目集") }
                     }
-                    val projectQuotes = quotes.filter { it.groupId == currentProject.id }
                     if (projectQuotes.isEmpty()) {
                         Text("项目集内还没有报价单。点击“添加报价单”可将已有报价归档到此项目。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
@@ -597,8 +683,10 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             QuoteDetailRow("耗材用量", "${quote.grams} g")
                             QuoteDetailRow("总打印时间", "${quote.hours} 小时")
                             QuoteDetailRow("打印盘数", quote.plates)
+                            QuoteDetailRow("打印机型号", quote.printerModel.ifBlank { "未记录" })
+                            QuoteDetailRow("喷嘴倍率", quote.nozzleMultiplier.ifBlank { "未记录" })
+                            QuoteDetailRow("时间倍率", quote.timeMultiplier.ifBlank { "未记录" })
                             QuoteDetailRow("多色打印", if (quote.multicolor) "是" else "否")
-                            QuoteDetailRow("手动运费", "${quote.shipping} 元")
                         } }
                         item { QuoteDetailSection(title = "费用明细") {
                             if (quote.breakdownAvailable) {
@@ -608,8 +696,8 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                                 QuoteDetailRow("多色损耗及附加", money(quote.multicolorCents))
                                 QuoteDetailRow("加价后生产费用", money(quote.markedUpCents))
                                 QuoteDetailRow("服务费", money(quote.serviceCents))
-                                QuoteDetailRow("运费", money(quote.shippingCents))
-                                QuoteDetailRow("其他费用", money(quote.extraCents))
+                                QuoteDetailRow("运费", money(quote.receiptShippingCents()))
+                                QuoteDetailRow("其他费用", money(quote.receiptOtherCents()))
                             } else {
                                 Text("该历史报价单仅保存了总报价，原始费用分项未记录。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -623,9 +711,11 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         } }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            requestCsv("${safeExportName(quote.id)}.csv", buildQuoteCsv(listOf(quote), quoteProject))
-                        }, modifier = Modifier.weight(1f)) { Text("导出报价单") }
+                        OutlinedButton(
+                            onClick = { requestReceipt("${safeExportName(quote.id)}.png", listOf(quote), quoteProject) },
+                            modifier = Modifier.weight(1f),
+                            enabled = !receiptBusy,
+                        ) { Text(if (receiptBusy) "正在生成…" else "导出 PNG 凭证") }
                         if (quote.status != "final") {
                             OutlinedButton(onClick = { editDraft(quote) }, modifier = Modifier.weight(1f)) { Text("编辑草稿") }
                             Button(onClick = {
@@ -722,6 +812,31 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
             confirmButton = { TextButton(onClick = { showAddQuotesDialog = false }) { Text("完成") } },
         )
     }
+
+    verificationResult?.let { result ->
+        val title = when (result.status) {
+            QuoteReceiptVerificationStatus.VALID -> "报价凭证有效"
+            QuoteReceiptVerificationStatus.TAMPERED -> "报价凭证校验失败"
+            QuoteReceiptVerificationStatus.NOT_A_RECEIPT -> "未识别报价凭证"
+            QuoteReceiptVerificationStatus.KEY_UNAVAILABLE -> "无法验证签名"
+            QuoteReceiptVerificationStatus.INVALID_IMAGE -> "图片无法校验"
+        }
+        AlertDialog(
+            onDismissRequest = { verificationResult = null },
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(result.message)
+                    if (result.projectName.isNotBlank()) Text("项目集：${result.projectName}")
+                    if (result.quoteIds.isNotEmpty()) {
+                        Text("隐写报价单号：")
+                        Text(result.quoteIds.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { verificationResult = null }) { Text("关闭") } },
+        )
+    }
 }
 
 @Composable
@@ -794,43 +909,52 @@ private fun QuoteDetailRow(label: String, value: String, emphasized: Boolean = f
     }
 }
 
-private fun buildQuoteCsv(quotes: List<StoredQuote>, projectSet: QuoteProjectSet?): String = buildString {
-    appendLine(quoteCsvLine(listOf(
-        "项目集", "项目备注", "报价单编号", "状态", "创建时间", "报价备注", "耗材类型", "耗材量(g)",
-        "打印时间(h)", "多色打印", "打印盘数", "手动运费(元)", "附加费用",
-        "材料成本(元)", "电费(元)", "设备折旧(元)", "多色损耗(元)", "加价后生产费用(元)",
-        "服务费(元)", "计算运费(元)", "其他费用(元)", "合计(元)",
-    )))
-    quotes.forEach { quote ->
-        appendLine(quoteCsvLine(listOf(
-            projectSet?.name.orEmpty(),
-            projectSet?.note.orEmpty(),
-            quote.id,
-            if (quote.status == "final") "只读" else "草稿",
-            quoteTimestamp(quote.createdAt),
-            quote.note,
-            quote.material,
-            quote.grams,
-            quote.hours,
-            if (quote.multicolor) "是" else "否",
-            quote.plates,
-            quote.shipping,
-            quoteExtrasSummary(quote.extras),
-            quote.materialCents.csvMoney(quote.breakdownAvailable),
-            quote.electricityCents.csvMoney(quote.breakdownAvailable),
-            quote.depreciationCents.csvMoney(quote.breakdownAvailable),
-            quote.multicolorCents.csvMoney(quote.breakdownAvailable),
-            quote.markedUpCents.csvMoney(quote.breakdownAvailable),
-            quote.serviceCents.csvMoney(quote.breakdownAvailable),
-            quote.shippingCents.csvMoney(quote.breakdownAvailable),
-            quote.extraCents.csvMoney(quote.breakdownAvailable),
-            "%.2f".format(Locale.ROOT, quote.totalCents / 100.0),
-        )))
+private fun buildQuoteReceiptDocument(quotes: List<StoredQuote>, projectSet: QuoteProjectSet?): JSONObject {
+    require(quotes.isNotEmpty()) { "没有可导出的报价单。" }
+    val orderedQuotes = quotes.sortedWith(compareBy<StoredQuote> { it.createdAt }.thenBy { it.id })
+    val quoteArray = JSONArray()
+    orderedQuotes.forEach { quote ->
+        quoteArray.put(JSONObject().apply {
+            put("id", quote.id)
+            put("note", quote.note)
+            put("status", quote.status)
+            put("material", quote.material)
+            put("grams", quote.grams)
+            put("hours", quote.hours)
+            put("multicolor", quote.multicolor)
+            put("plates", quote.plates)
+            put("printerModel", quote.printerModel)
+            put("nozzleMultiplier", quote.nozzleMultiplier)
+            put("timeMultiplier", quote.timeMultiplier)
+            put("shipping", quote.shipping)
+            put("extras", JSONArray().also { array ->
+                quote.extras.forEach { array.put(JSONObject().put("title", it.title).put("amount", it.amount)) }
+            })
+            put("materialCents", quote.materialCents)
+            put("electricityCents", quote.electricityCents)
+            put("depreciationCents", quote.depreciationCents)
+            put("multicolorCents", quote.multicolorCents)
+            put("markedUpCents", quote.markedUpCents)
+            put("serviceCents", quote.serviceCents)
+            put("shippingCents", quote.shippingCents)
+            put("extraCents", quote.extraCents)
+            put("total", quote.totalCents)
+            put("breakdownAvailable", quote.breakdownAvailable)
+            put("createdAt", quote.createdAt)
+        })
+    }
+    val quoteIds = JSONArray().also { array -> orderedQuotes.forEach { array.put(it.id) } }
+    return JSONObject().apply {
+        put("schema", 1)
+        put("kind", if (orderedQuotes.size > 1) "project-merged" else "single")
+        put("generatedAt", System.currentTimeMillis())
+        put("projectId", projectSet?.id.orEmpty())
+        put("projectName", projectSet?.name.orEmpty())
+        put("projectNote", projectSet?.note.orEmpty())
+        put("quoteIds", quoteIds)
+        put("quotes", quoteArray)
     }
 }
-
-private fun Long.csvMoney(available: Boolean): String =
-    if (available) "%.2f".format(Locale.ROOT, this / 100.0) else ""
 
 private fun safeExportName(value: String): String = value
     .replace(Regex("[\\\\/:*?\"<>|]"), "_")

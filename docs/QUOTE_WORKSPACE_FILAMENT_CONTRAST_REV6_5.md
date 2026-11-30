@@ -1,5 +1,7 @@
 # Rev.6.5 报价存储箱与耗材色彩对比度调整
 
+> 历史功能记录：Rev.6.6 已将本页所述报价 CSV 导出替换为带隐写编号、图像摘要和本机 HMAC 签名的 PNG 凭证。请以 `QUOTE_RECEIPT_PNG_REV6_6.md` 为当前导出/校验行为说明。
+
 ## 报价计算器与存储箱
 
 - 报价计算器保留耗材类型、用量、打印时间、多色打印、打印盘数、手动运费、可增删附加费用、报价备注和保存操作。
@@ -29,7 +31,7 @@
 
 ## 新增与更新的测试
 
-- `FilamentQuoteWorkspaceCsvTest`：验证 CSV 单元格对逗号、双引号、换行和中文内容的转义。
+- `FilamentQuoteWorkspaceCsvTest`：历史 Rev.6.5 CSV 导出测试；该导出实现和测试已在 Rev.6.6 移除，改由 `QuoteReceiptStegoTest` 覆盖 PNG 凭证隐写数据和像素防篡改摘要。
 - `FilamentTileGradientColorsTest`：验证深色耗材使用浅色进度轨道、亮色耗材使用深色轨道。
 - 原有耗材余量百分比和渐变颜色测试继续保留。
 
