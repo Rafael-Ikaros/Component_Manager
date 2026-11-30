@@ -103,12 +103,32 @@ internal object M1ComponentLabelRenderer {
         freeLabel: FreeLabel?,
     ): RectF? {
         design.validate(paper)
-        val qrElements = design.elements.filter { it.type == LabelElementType.Qr }
+        val effectiveElements = if (seed?.sourceLabel == "耗材库存") {
+            // Older saved print-queue designs may still contain SKU/QTY/location
+            // text blocks. Collapse their text area into one controlled filament
+            // label so every reprint contains only brand, material, and color.
+            val textElements = design.elements.filter { it.type == LabelElementType.Text }
+            val mergedText = textElements.firstOrNull()?.let { first ->
+                val left = textElements.minOf { it.xMm }
+                val top = textElements.minOf { it.yMm }
+                val right = textElements.maxOf { it.xMm + it.widthMm }
+                val bottom = textElements.maxOf { it.yMm + it.heightMm }
+                first.copy(
+                    text = ComponentLabelRenderer.buildTextLabelContent(requireNotNull(seed)),
+                    xMm = left,
+                    yMm = top,
+                    widthMm = right - left,
+                    heightMm = bottom - top,
+                )
+            }
+            design.elements.filter { it.type != LabelElementType.Text } + listOfNotNull(mergedText)
+        } else design.elements
+        val qrElements = effectiveElements.filter { it.type == LabelElementType.Qr }
         val expectedQrCount = if (template.isQrLabel) 1 else 0
         require(if (freeLabel != null) qrElements.size <= 1 else qrElements.size == expectedQrCount) {
             "标签模板与二维码元素不匹配。"
         }
-        val boxes = design.elements.associateWith { element ->
+        val boxes = effectiveElements.associateWith { element ->
             RectF(
                 element.xMm * Dpi / 25.4f,
                 element.yMm * Dpi / 25.4f,
@@ -243,7 +263,8 @@ internal object M1ComponentLabelRenderer {
             }
         }
         val labelLines = if (seed.sourceLabel == "耗材库存") {
-            listOf(seed.brand.orEmpty(), seed.name).filter(String::isNotBlank)
+            listOf(seed.brand.orEmpty(), seed.name, seed.color.orEmpty())
+                .map(String::trim).filter(String::isNotBlank).distinct()
         } else {
             listOf(seed.name.ifBlank { seed.model.orEmpty().ifBlank { seed.sku } }, seed.sku,
                 "${seed.packageName}  QTY ${seed.quantity}")

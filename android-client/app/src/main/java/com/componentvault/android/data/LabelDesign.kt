@@ -119,6 +119,13 @@ internal data class LabelDesign(val elements: List<LabelElement>) {
             val textY = top
             val textW = if (horizontal) qrX - gap - left else w
             val textH = if (horizontal) h else qrY - gap - top
+            if (seed.sourceLabel == "耗材库存") {
+                val content = ComponentLabelRenderer.buildTextLabelContent(seed, textTemplate)
+                return LabelDesign(listOf(
+                    area.box("text", LabelElementType.Text, content, textX, textY, textW, textH),
+                    area.box("qr", LabelElementType.Qr, "", qrX, qrY, side, side),
+                ))
+            }
             val lines = listOf(
                 "name" to seed.name.ifBlank { seed.model.orEmpty().ifBlank { seed.sku } },
                 "sku" to seed.sku,

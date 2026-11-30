@@ -42,7 +42,7 @@ internal class LabelPrintQueueStore(context: Context) {
 }
 
 internal object LabelPrintQueueCodec {
-    private const val Version = 4
+    private const val Version = 5
 
     fun encode(queue: LabelPrintQueue): String = JSONObject()
         .put("version", Version)
@@ -133,6 +133,7 @@ internal object LabelPrintQueueCodec {
         .put("minStock", seed.minStock)
         .put("model", seed.model ?: JSONObject.NULL)
         .put("brand", seed.brand ?: JSONObject.NULL)
+        .put("color", seed.color ?: JSONObject.NULL)
         .put("sourceLabel", seed.sourceLabel ?: JSONObject.NULL)
         .put("rawPayload", seed.rawPayload ?: JSONObject.NULL)
         .put("notes", JSONArray(seed.notes))
@@ -149,6 +150,7 @@ internal object LabelPrintQueueCodec {
             minStock = json.getInt("minStock"),
             model = json.nullableString("model"),
             brand = json.nullableString("brand"),
+            color = if (json.has("color")) json.nullableString("color") else null,
             sourceLabel = json.nullableString("sourceLabel"),
             rawPayload = json.nullableString("rawPayload"),
             notes = (0 until notes.length()).map(notes::getString),

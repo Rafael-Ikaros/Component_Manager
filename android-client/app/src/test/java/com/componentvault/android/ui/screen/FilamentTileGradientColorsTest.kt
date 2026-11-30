@@ -1,7 +1,6 @@
 package com.componentvault.android.ui.screen
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -49,13 +48,8 @@ class FilamentTileGradientColorsTest {
     }
 
     @Test
-    fun progressTrackSwitchesLuminanceAgainstDarkAndLightSpools() {
-        val lightTrackForDarkSpool = filamentProgressTrackColor(Color(0xFF111111))
-        val darkTrackForLightSpool = filamentProgressTrackColor(Color(0xFFFF8800))
-        assertTrue(lightTrackForDarkSpool.luminance() > 0.7f)
-        assertTrue(darkTrackForLightSpool.luminance() < 0.1f)
-        assertTrue(lightTrackForDarkSpool != Color(0xFF111111))
-        assertTrue(darkTrackForLightSpool != Color(0xFFFF8800))
+    fun progressTrackUsesOneFixedNeutralBackgroundForEveryFilamentColor() {
+        assertEquals(Color(0xFFE1E4E8), filamentProgressTrackColor())
     }
 
     @Test

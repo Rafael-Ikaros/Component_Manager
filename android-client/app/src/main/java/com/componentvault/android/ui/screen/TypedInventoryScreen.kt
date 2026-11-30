@@ -83,7 +83,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -196,6 +195,9 @@ internal fun filamentRemainingPercentage(remainingWeight: String, initialWeight:
 }.getOrDefault("--")
 
 /** Fraction used by the visual gauge. Invalid legacy values render an empty gauge. */
+/** A fixed light-neutral track; never derive its background from filament color. */
+internal fun filamentProgressTrackColor(): Color = Color(0xFFE1E4E8)
+
 internal fun filamentRemainingFraction(remainingWeight: String, initialWeight: String): Float? = runCatching {
     val remaining = remainingWeight.toBigDecimal()
     val initial = initialWeight.toBigDecimal()
@@ -206,13 +208,9 @@ internal fun filamentRemainingFraction(remainingWeight: String, initialWeight: S
 }.getOrNull()
 
 /**
- * Neutral gauge tracks switch luminance against the representative spool color.
- * The actual position is separately marked with a double-stroke indicator, so
- * a dark or mixed-color filament can never disappear into its background.
+ * All filament gauges use the same neutral track regardless of spool color.
+ * The actual position is separately marked with a double-stroke indicator.
  */
-internal fun filamentProgressTrackColor(spoolColor: Color): Color =
-    if (spoolColor.luminance() < 0.38f) Color(0xFFDCE1E8) else Color(0xFF343B45)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TypedInventoryScreen(
@@ -584,6 +582,7 @@ internal fun TypedInventoryScreen(
                     quantity = 0,
                     minStock = 0,
                     brand = item.brand,
+                    color = item.color,
                     sourceLabel = "耗材库存",
                     rawPayload = "component-vault://typed-inventory/filament/${item.id}",
                 ))
@@ -1294,13 +1293,6 @@ private fun FilamentTile(
             }
         }
         val safeColors = remember(tileColors) { filamentTileGradientColors(tileColors) }
-        val representativeColor = remember(safeColors) {
-            Color(
-                red = safeColors.map { it.red }.average().toFloat(),
-                green = safeColors.map { it.green }.average().toFloat(),
-                blue = safeColors.map { it.blue }.average().toFloat(),
-            )
-        }
         val infoBackground = MaterialTheme.colorScheme.surfaceVariant
         val infoText = MaterialTheme.colorScheme.onSurfaceVariant
         val remainingPercent = filamentRemainingPercentage(item.remaining, item.initial)
@@ -1366,14 +1358,8 @@ private fun FilamentRemainingIndicator(
     modifier: Modifier = Modifier,
 ) {
     val safeColors = filamentTileGradientColors(colors)
-    val representativeColor = remember(safeColors) {
-        Color(
-            red = safeColors.map { it.red }.average().toFloat(),
-            green = safeColors.map { it.green }.average().toFloat(),
-            blue = safeColors.map { it.blue }.average().toFloat(),
-        )
-    }
-    val trackColor = remember(representativeColor) { filamentProgressTrackColor(representativeColor) }
+    // Keep a fixed neutral track so dark filament colors cannot turn it black.
+    val trackColor = filamentProgressTrackColor()
     Canvas(modifier.background(trackColor).padding(horizontal = 3.dp, vertical = 5.dp)) {
         val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
         drawRoundRect(color = trackColor, size = Size(size.width, size.height), cornerRadius = radius)

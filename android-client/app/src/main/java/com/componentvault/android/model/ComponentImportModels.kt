@@ -562,6 +562,7 @@ private fun rclSpecificationValues(
 data class ParsedImportDescription(
     val model: String? = null,
     val brand: String? = null,
+    val color: String? = null,
     val sourceLabel: String? = null,
     val rawPayload: String? = null,
     val notes: List<String> = emptyList(),
@@ -605,6 +606,7 @@ data class ComponentLabelSeed(
     val minStock: Int,
     val model: String? = null,
     val brand: String? = null,
+    val color: String? = null,
     val sourceLabel: String? = null,
     val rawPayload: String? = null,
     val notes: List<String> = emptyList(),
