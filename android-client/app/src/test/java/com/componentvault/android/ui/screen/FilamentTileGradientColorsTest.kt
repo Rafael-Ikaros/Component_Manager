@@ -1,6 +1,7 @@
 package com.componentvault.android.ui.screen
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -35,6 +36,23 @@ class FilamentTileGradientColorsTest {
         assertEquals("25.0%", filamentRemainingPercentage("250", "1000"))
         assertEquals("0.0%", filamentRemainingPercentage("0", "1000"))
         assertEquals("100.0%", filamentRemainingPercentage("1000", "1000"))
+    }
+
+    @Test
+    fun remainingFractionTracksTheIndividualSpoolAndStaysWithinGaugeBounds() {
+        assertEquals(0.25f, filamentRemainingFraction("250", "1000")!!, 0.0001f)
+        assertEquals(0f, filamentRemainingFraction("0", "1000")!!, 0.0001f)
+        assertEquals(1f, filamentRemainingFraction("1000", "1000")!!, 0.0001f)
+        assertEquals(1f, filamentRemainingFraction("1200", "1000")!!, 0.0001f)
+        assertEquals(null, filamentRemainingFraction("-1", "1000"))
+        assertEquals(null, filamentRemainingFraction("100", "0"))
+    }
+
+    @Test
+    fun progressTrackUsesADarkComplementaryColor() {
+        val track = filamentProgressTrackColor(Color(0xFFFF8800))
+        assertTrue(track.luminance() < 0.1f)
+        assertTrue(track != Color(0xFFFF8800))
     }
 
     @Test

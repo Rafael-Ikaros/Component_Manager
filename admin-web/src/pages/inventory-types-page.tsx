@@ -105,6 +105,12 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
   async function addFilament(event: FormEvent) {
     event.preventDefault();
     if (!session || !filamentGroup) return;
+    const initial = Number(weight);
+    const remaining = Number(remainingWeight);
+    if (!Number.isFinite(initial) || !Number.isFinite(remaining) || initial <= 0 || remaining < 0 || remaining > initial) {
+      setError("当前余量必须在 0 到该卷初始净重之间（不能超过 100%）。如需新增耗材，请使用“导入耗材”创建另一卷记录。");
+      return;
+    }
     const payload = {
       group_id: filamentGroup,
       material,
@@ -120,7 +126,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
     };
     await perform(() => editingFilamentId
       ? putJson(session, `/admin-api/inventory/filaments/${editingFilamentId}`, payload)
-      : postJson(session, "/admin-api/inventory/filaments", payload), editingFilamentId ? "耗材信息已更新。" : "耗材已入库。");
+      : postJson(session, "/admin-api/inventory/filaments", payload), editingFilamentId ? "耗材信息已更新。" : "已导入一卷耗材。");
     resetFilamentForm();
   }
 
@@ -166,11 +172,12 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
     event.preventDefault();
     if (!session) return;
     const isFilament = tab === "filament";
+    const effectiveMovementType = isFilament && movementType === "inbound" ? "outbound" : movementType;
     const path = isFilament ? `/admin-api/inventory/filaments/${movementItem}/movements` : `/admin-api/inventory/misc/${movementItem}/movements`;
     await perform(() => postJson(session, path, {
-      movement_type: movementType,
+      movement_type: effectiveMovementType,
       quantity: movementQuantity,
-      reason: movementType === "inbound" ? "Web 入库" : movementType === "outbound" ? "Web 出库" : "库存调整 / 分类转移",
+      reason: effectiveMovementType === "inbound" ? "Web 入库" : effectiveMovementType === "outbound" ? "Web 出库" : "库存调整 / 分类转移",
       destination_group_id: !isFilament ? (movementDestination || null) : null,
     }), "库存流水已记录。");
     setMovementQuantity(isFilament ? "100" : "1");
@@ -212,7 +219,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
             <Field label="颜色名称"><Input value={colorName} onChange={(event) => setColorName(event.target.value)} required /></Field>
             <label className="space-y-1 text-sm"><span>颜色 HEX</span><div className="flex gap-2"><Input className="h-10 w-16 px-1" type="color" value={colorHex} onChange={(event) => setColorHex(event.target.value)} aria-label="颜色取色轮"/><Input aria-label="颜色 HEX 值" value={colorHex} onChange={(event) => setColorHex(event.target.value)} /></div></label>
             <Field label="初始净重（g）"><Input value={weight} onChange={(event) => setWeight(event.target.value)} type="number" min="1" step="0.1" required /></Field>
-            <Field label="当前余量（g）"><Input value={remainingWeight} onChange={(event) => setRemainingWeight(event.target.value)} type="number" min="0" step="0.1" required /></Field>
+            <Field label="当前余量（g）"><Input value={remainingWeight} onChange={(event) => setRemainingWeight(event.target.value)} type="number" min="0" max={weight} step="0.1" required /></Field>
             <Field label="线径（mm）"><Input value={diameter} onChange={(event) => setDiameter(event.target.value)} type="number" min="0.1" step="0.01" required /></Field>
             <Field label="耗材 SKU"><Input value={filamentSku} onChange={(event) => setFilamentSku(event.target.value)} /></Field>
             <Field label="空卷重量（g）"><Input value={spoolWeight} onChange={(event) => setSpoolWeight(event.target.value)} type="number" min="0" step="0.1" /></Field>
@@ -238,7 +245,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
     {tab === "filament" ? <>
       {filamentGroupsEmpty(filamentLeafGroups.length) ? <EmptyGroups label="耗材二级库位" /> : null}
       {filamentsByBrand.length === 0 ? <Card><CardContent className="py-8 text-center text-sm text-muted-foreground">暂无耗材记录。使用右上角“导入耗材”添加。</CardContent></Card> : filamentGroupsByBrandView(filamentsByBrand)}
-      {movementItem && isFilament ? <MovementCard title="耗材出入库 / 消耗" unit="g" itemName={currentFilament?.color_name ?? "耗材"} value={movementQuantity} onValue={setMovementQuantity} movementType={movementType} onType={setMovementType} busy={busy} onCancel={() => setMovementItem("")} onSubmit={recordMovement}/> : null}
+      {movementItem && isFilament ? <MovementCard title="耗材出库 / 调整" unit="g" itemName={currentFilament?.color_name ?? "耗材"} value={movementQuantity} onValue={setMovementQuantity} movementType={movementType} onType={setMovementType} allowInbound={false} busy={busy} onCancel={() => setMovementItem("")} onSubmit={recordMovement}/> : null}
     </> : null}
 
     {tab === "misc" ? <>
@@ -279,7 +286,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
   function resetForm() { if (isFilament) resetFilamentForm(); else resetMiscForm(); }
 
   function filamentGroupsByBrandView(entries: [string, Filament[]][]) {
-    return entries.map(([name, items]) => <Card key={name}><CardHeader><CardTitle>{name}</CardTitle><CardDescription>{items.length} 卷耗材</CardDescription></CardHeader><CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>颜色</TableHead><TableHead>材料 / 线径</TableHead><TableHead>当前余量</TableHead><TableHead>初始净重</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((item) => <TableRow key={item.id}><TableCell><div className="flex items-center gap-2"><span className="inline-block h-8 w-12 shrink-0 rounded-sm border border-black/20" style={{ backgroundColor: /^#[0-9a-fA-F]{6}$/.test(item.color_hex ?? "") ? item.color_hex! : "#ffffff" }}/><span>{item.color_name}</span></div></TableCell><TableCell>{item.material} · {item.diameter_mm} mm</TableCell><TableCell className="tabular-nums">{item.remaining_weight_g} g</TableCell><TableCell className="tabular-nums">{item.initial_weight_g} g</TableCell><TableCell><Button size="sm" variant="outline" onClick={() => editFilament(item)}>编辑</Button> <Button size="sm" variant="outline" onClick={() => { setMovementItem(item.id); setMovementType("outbound"); }}>消耗</Button> <Button size="sm" variant="ghost" onClick={() => session && void perform(() => deleteJson(session, `/admin-api/inventory/filaments/${item.id}`), "耗材已归档。")}><Trash2 className="h-4 w-4"/></Button></TableCell></TableRow>)}</TableBody></Table></div></CardContent></Card>);
+    return entries.map(([name, items]) => <Card key={name}><CardHeader><CardTitle>{name}</CardTitle><CardDescription>{items.length} 卷耗材</CardDescription></CardHeader><CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>颜色</TableHead><TableHead>材料 / 线径</TableHead><TableHead>余量</TableHead><TableHead>初始净重</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((item) => <TableRow key={item.id}><TableCell><div className="flex items-center gap-1"><span className="inline-block h-8 w-12 shrink-0 rounded-sm border border-black/20" style={{ backgroundColor: /^#[0-9a-fA-F]{6}$/.test(item.color_hex ?? "") ? item.color_hex! : "#ffffff" }}/><FilamentProgressGauge item={item}/><span className="ml-1">{item.color_name}</span></div></TableCell><TableCell>{item.material} · {item.diameter_mm} mm</TableCell><TableCell className="tabular-nums">{filamentRemainingPercent(item)}</TableCell><TableCell className="tabular-nums">{item.initial_weight_g} g</TableCell><TableCell><Button size="sm" variant="outline" onClick={() => editFilament(item)}>编辑</Button> <Button size="sm" variant="outline" onClick={() => { setMovementItem(item.id); setMovementType("outbound"); }}>消耗</Button> <Button size="sm" variant="ghost" onClick={() => session && void perform(() => deleteJson(session, `/admin-api/inventory/filaments/${item.id}`), "耗材已归档。")}><Trash2 className="h-4 w-4"/></Button></TableCell></TableRow>)}</TableBody></Table></div></CardContent></Card>);
   }
 }
 
@@ -331,14 +338,58 @@ function groupPath(group: Group | undefined, groups: Group[]): string {
   return parts.join(" / ");
 }
 
-function MovementCard({ title, unit, itemName, value, onValue, movementType, onType, busy, onCancel, onSubmit }: {
+function filamentRemainingPercent(item: Filament): string {
+  const initial = Number(item.initial_weight_g);
+  const remaining = Number(item.remaining_weight_g);
+  if (!Number.isFinite(initial) || !Number.isFinite(remaining) || initial <= 0 || remaining < 0) return "--";
+  return `${((remaining / initial) * 100).toFixed(1)}%`;
+}
+
+function filamentGaugeTrackColor(hex: string | null): string {
+  const source = /^#[0-9a-fA-F]{6}$/.test(hex ?? "") ? hex!.slice(1) : "FFFFFF";
+  const red = Number.parseInt(source.slice(0, 2), 16) / 255;
+  const green = Number.parseInt(source.slice(2, 4), 16) / 255;
+  const blue = Number.parseInt(source.slice(4, 6), 16) / 255;
+  const max = Math.max(red, green, blue);
+  const min = Math.min(red, green, blue);
+  const delta = max - min;
+  let hue = 0;
+  if (delta !== 0) {
+    if (max === red) hue = 60 * (((green - blue) / delta) % 6);
+    else if (max === green) hue = 60 * ((blue - red) / delta + 2);
+    else hue = 60 * ((red - green) / delta + 4);
+  }
+  if (hue < 0) hue += 360;
+  const saturation = max === 0 ? 18 : (delta / max) * 72;
+  return `hsl(${(hue + 180) % 360} ${Math.max(18, Math.min(78, saturation))}% 12%)`;
+}
+
+function FilamentProgressGauge({ item }: { item: Filament }) {
+  const initial = Number(item.initial_weight_g);
+  const remaining = Number(item.remaining_weight_g);
+  const fraction = Number.isFinite(initial) && Number.isFinite(remaining) && initial > 0 && remaining >= 0
+    ? Math.max(0, Math.min(1, remaining / initial))
+    : 0;
+  const color = /^#[0-9a-fA-F]{6}$/.test(item.color_hex ?? "") ? item.color_hex! : "#ffffff";
+  const ticks = [0, 25, 50, 75, 100];
+  return <div className="flex h-9 items-center" title={`该卷耗材剩余 ${filamentRemainingPercent(item)}`} aria-label={`该卷耗材剩余 ${filamentRemainingPercent(item)}`}>
+    <div className="relative h-8 w-3 overflow-hidden rounded-[3px] border border-white/70 shadow-sm" style={{ backgroundColor: filamentGaugeTrackColor(color) }}>
+      <div className="absolute bottom-0 left-0 right-0 rounded-[2px]" style={{ height: `${fraction * 100}%`, backgroundColor: color }}/>
+      {ticks.map((tick) => <span key={tick} className="absolute left-0 right-0 h-px bg-white/90" style={{ bottom: `${tick}%` }}/>) }
+    </div>
+  </div>;
+}
+
+function MovementCard({ title, unit, itemName, value, onValue, movementType, onType, allowInbound = true, busy, onCancel, onSubmit }: {
   title: string; unit: string; itemName: string; value: string; onValue: (value: string) => void;
   movementType: "inbound" | "outbound" | "adjustment"; onType: (value: "inbound" | "outbound" | "adjustment") => void;
+  allowInbound?: boolean;
   busy: boolean; onCancel: () => void; onSubmit: (event: FormEvent) => void;
 }) {
+  const selectedType = !allowInbound && movementType === "inbound" ? "outbound" : movementType;
   return <Card><CardHeader><CardTitle>{title}</CardTitle><CardDescription>{itemName}</CardDescription></CardHeader><CardContent><form className="flex flex-wrap items-end gap-2" onSubmit={onSubmit}>
-    <label className="space-y-1 text-sm"><span>操作</span><select className="block min-h-10 rounded-md border bg-background px-3" value={movementType} onChange={(event) => onType(event.target.value as "inbound" | "outbound" | "adjustment")}><option value="inbound">入库</option><option value="outbound">出库 / 消耗</option><option value="adjustment">调整</option></select></label>
-    <Field label={`数量（${unit}）`}><Input className="w-36" type="number" min={movementType === "adjustment" ? undefined : "0.1"} step="0.1" value={value} onChange={(event) => onValue(event.target.value)} required /></Field>
+    <label className="space-y-1 text-sm"><span>操作</span><select className="block min-h-10 rounded-md border bg-background px-3" value={selectedType} onChange={(event) => onType(event.target.value as "inbound" | "outbound" | "adjustment")}>{allowInbound ? <option value="inbound">入库</option> : null}<option value="outbound">出库 / 消耗</option><option value="adjustment">调整</option></select></label>
+    <Field label={`数量（${unit}）`}><Input className="w-36" type="number" min={selectedType === "adjustment" ? undefined : "0.1"} step="0.1" value={value} onChange={(event) => onValue(event.target.value)} required /></Field>
     <Button type="submit" disabled={busy}>确认操作</Button><Button type="button" variant="outline" onClick={onCancel}>取消</Button>
   </form></CardContent></Card>;
 }

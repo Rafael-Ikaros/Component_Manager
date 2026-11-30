@@ -697,6 +697,7 @@ def get_filaments(q: str | None = None, db: sqlite3.Connection = Depends(get_db)
 
 @router.post("/filaments", status_code=201)
 def create_filament(draft: FilamentDraft, settings: Settings = Depends(get_settings), db: sqlite3.Connection = Depends(get_db)):
+    """Create one independent spool. Adding filament stock always means importing a new spool."""
     _write_enabled(settings)
     item_id = draft.id or f"filament-{uuid4()}"; now = _now(); rev = _revision(db)
     with db:
@@ -706,7 +707,7 @@ def create_filament(draft: FilamentDraft, settings: Settings = Depends(get_setti
         db.execute("""INSERT INTO filament_inventory(id,material,brand,color_name,color_hex,color_stops_json,diameter_mm,initial_weight_g,remaining_weight_g,min_stock_g,spool_weight_g,sku,note,group_id,updated_at,sync_revision)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (item_id,draft.material,draft.brand,draft.color_name,draft.color_hex,draft.color_stops_json,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.min_stock_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev))
         movement_id = f"move-{uuid4()}"
-        db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)", (movement_id,"filament",item_id,"inbound",draft.initial_weight_g,"g","初始入库",now,now,rev))
+        db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)", (movement_id,"filament",item_id,"inbound",draft.remaining_weight_g,"g","导入耗材初始入库",now,now,rev))
     return _row(db.execute("SELECT * FROM filament_inventory WHERE id=?", (item_id,)).fetchone())
 
 
@@ -734,12 +735,14 @@ def update_filament(item_id: str, draft: FilamentDraft, settings: Settings = Dep
 @router.post("/filaments/{item_id}/movements", status_code=201)
 def filament_movement(item_id: str, draft: TypedMovementDraft, settings: Settings = Depends(get_settings), db: sqlite3.Connection = Depends(get_db)):
     _write_enabled(settings)
+    if draft.movement_type == "inbound":
+        raise HTTPException(422, "Filament can only be added by importing a new spool; inbound replenishment is disabled.")
     qty = _decimal(draft.quantity, signed=draft.movement_type == "adjustment")
     now = _now(); movement_id = f"move-{uuid4()}"
     with db:
         item = db.execute("SELECT * FROM filament_inventory WHERE id=? AND deleted=0",(item_id,)).fetchone()
         if item is None: raise HTTPException(404,"Filament not found.")
-        delta = qty if draft.movement_type == "inbound" else -qty if draft.movement_type == "outbound" else qty
+        delta = -qty if draft.movement_type == "outbound" else qty
         remaining = Decimal(item["remaining_weight_g"]) + delta
         if remaining < 0: raise HTTPException(409,"Insufficient filament remaining weight.")
         if remaining > Decimal(item["initial_weight_g"]): raise HTTPException(422,"Remaining weight cannot exceed initial weight.")

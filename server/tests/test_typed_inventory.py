@@ -219,11 +219,37 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
         assert filament.json()["color_stops_json"] == '["#3366FF","#FF33AA"]'
         assert filament.json()["min_stock_g"] == "900"
         filament_id = filament.json()["id"]
+        # A spool is its own stock record: additional stock must be imported as
+        # another spool, never added to this one through an inbound movement.
+        inbound_replenishment = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
+            "movement_type": "inbound", "quantity": "100", "reason": "不允许补充入库",
+        })
+        assert inbound_replenishment.status_code == 422
+        too_much_adjustment = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
+            "movement_type": "adjustment", "quantity": "1", "reason": "不能超过初始净重",
+        })
+        assert too_much_adjustment.status_code == 422
+
+        partial_spool = client.post("/admin-api/inventory/filaments", headers=HEADERS, json={
+            "id": "filament-partial-import", "group_id": "filament-example-pla", "material": "PLA",
+            "brand": "Example", "color_name": "Partially used", "diameter_mm": "1.75",
+            "initial_weight_g": "1000", "remaining_weight_g": "650",
+        })
+        assert partial_spool.status_code == 201, partial_spool.text
+        partial_history = client.get(
+            "/admin-api/inventory/movements?inventory_type=filament&item_id=filament-partial-import",
+            headers=HEADERS,
+        ).json()["items"]
+        assert any(row["movement_type"] == "inbound" and row["quantity"] == "650" for row in partial_history)
+
         movement = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
             "movement_type": "outbound", "quantity": "125", "reason": "打印消耗",
         })
         assert movement.status_code == 201, movement.text
         assert movement.json()["remaining_weight_g"] == "875"
+        independent_spool = client.get("/admin-api/inventory/filaments", headers=HEADERS).json()["items"]
+        assert next(item for item in independent_spool if item["id"] == "filament-partial-import")["remaining_weight_g"] == "650"
+
         edited = client.put(f"/admin-api/inventory/filaments/{filament_id}", headers=HEADERS, json={
             "group_id": "filament-example-pla", "material": "PLA", "brand": "Example Updated", "color_name": "Blue", "color_hex": "#3366ff",
             "color_stops_json": '["#3366FF","#33CC66","#FF33AA"]', "min_stock_g": "850",
@@ -236,8 +262,17 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
         assert edited.json()["color_stops_json"] == '["#3366FF","#33CC66","#FF33AA"]'
         adjustments = client.get("/admin-api/inventory/movements?inventory_type=filament", headers=HEADERS).json()["items"]
         assert any(row["movement_type"] == "adjustment" and row["quantity"] == "-75" for row in adjustments)
+        valid_adjustment = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
+            "movement_type": "adjustment", "quantity": "150", "reason": "校准余量",
+        })
+        assert valid_adjustment.status_code == 201, valid_adjustment.text
+        assert valid_adjustment.json()["remaining_weight_g"] == "950"
+        over_capacity_adjustment = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
+            "movement_type": "adjustment", "quantity": "51", "reason": "不能超过初始净重",
+        })
+        assert over_capacity_adjustment.status_code == 422
         insufficient = client.post(f"/admin-api/inventory/filaments/{filament_id}/movements", headers=HEADERS, json={
-            "movement_type": "outbound", "quantity": "900", "reason": "过量测试",
+            "movement_type": "outbound", "quantity": "951", "reason": "过量测试",
         })
         assert insufficient.status_code == 409
 

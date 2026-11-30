@@ -72,7 +72,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -81,7 +83,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.componentvault.android.data.InventoryDatabaseHelper
@@ -95,6 +99,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
+import kotlin.math.abs
 import org.json.JSONArray
 import java.util.Locale
 
@@ -186,6 +191,59 @@ internal fun filamentRemainingPercentage(remainingWeight: String, initialWeight:
         .divide(initial, 1, java.math.RoundingMode.HALF_UP)
         .toPlainString() + "%"
 }.getOrDefault("--")
+
+/** Fraction used by the visual gauge. Invalid legacy values render an empty gauge. */
+internal fun filamentRemainingFraction(remainingWeight: String, initialWeight: String): Float? = runCatching {
+    val remaining = remainingWeight.toBigDecimal()
+    val initial = initialWeight.toBigDecimal()
+    require(remaining >= BigDecimal.ZERO && initial > BigDecimal.ZERO)
+    (remaining.divide(initial, 6, java.math.RoundingMode.HALF_UP).toFloat())
+        .takeIf { it.isFinite() }
+        ?.coerceIn(0f, 1f)
+}.getOrNull()
+
+/** A dark, hue-opposed track keeps the spool-colored fill legible.
+ * This is intentionally implemented with Compose color channels rather than
+ * android.graphics.Color so the calculation is deterministic in local JVM tests. */
+internal fun filamentProgressTrackColor(spoolColor: Color): Color {
+    val red = spoolColor.red
+    val green = spoolColor.green
+    val blue = spoolColor.blue
+    val maximum = maxOf(red, green, blue)
+    val minimum = minOf(red, green, blue)
+    val chroma = maximum - minimum
+
+    var hue = when {
+        chroma <= 0.000001f -> 0f
+        maximum == red -> 60f * (((green - blue) / chroma) % 6f)
+        maximum == green -> 60f * (((blue - red) / chroma) + 2f)
+        else -> 60f * (((red - green) / chroma) + 4f)
+    }
+    if (hue < 0f) hue += 360f
+
+    val sourceSaturation = if (maximum <= 0.000001f) 0f else chroma / maximum
+    val saturation = if (sourceSaturation < 0.08f) {
+        0.18f
+    } else {
+        (sourceSaturation * 0.72f).coerceIn(0.30f, 0.78f)
+    }
+    val value = 0.12f
+    val complementaryHue = (hue + 180f) % 360f
+    val outputChroma = value * saturation
+    val hueSection = complementaryHue / 60f
+    val secondary = outputChroma * (1f - abs((hueSection % 2f) - 1f))
+    val offset = value - outputChroma
+
+    val (r, g, b) = when {
+        complementaryHue < 60f -> Triple(outputChroma, secondary, 0f)
+        complementaryHue < 120f -> Triple(secondary, outputChroma, 0f)
+        complementaryHue < 180f -> Triple(0f, outputChroma, secondary)
+        complementaryHue < 240f -> Triple(0f, secondary, outputChroma)
+        complementaryHue < 300f -> Triple(secondary, 0f, outputChroma)
+        else -> Triple(outputChroma, 0f, secondary)
+    }
+    return Color(red = r + offset, green = g + offset, blue = b + offset)
+}
 
 @Composable
 internal fun TypedInventoryScreen(
@@ -438,7 +496,7 @@ internal fun TypedInventoryScreen(
                     item.brand.takeIf(String::isNotBlank) ?: "待分配品牌"
                 }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 104.dp),
+                    columns = GridCells.Adaptive(minSize = 126.dp),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -679,20 +737,20 @@ internal fun TypedInventoryScreen(
                 if (!valid || entered == null) {
                     message = "请输入有效的重量变动（g）；库存调整允许正数或负数，但不能为零。"
                 } else {
-                    val delta = when (movementType) {
-                        "inbound" -> entered.abs()
-                        "outbound" -> entered.abs().negate()
-                        else -> entered
-                    }
+                    val delta = if (movementType == "outbound") entered.abs().negate() else entered
                     val now = utcNow()
                     val movementId = "move-${randomId()}"
                     mutate({ db ->
                         val current = db.rawQuery(
-                            "SELECT remaining_weight_g,group_id FROM filament_inventory WHERE id=? AND deleted=0",
+                            "SELECT remaining_weight_g,initial_weight_g,group_id FROM filament_inventory WHERE id=? AND deleted=0",
                             arrayOf(item.id),
-                        ).use { c -> check(c.moveToFirst()); c.getString(0).toBigDecimal() to c.getString(1) }
+                        ).use { c ->
+                            check(c.moveToFirst())
+                            Triple(c.getString(0).toBigDecimal(), c.getString(1).toBigDecimal(), c.getString(2))
+                        }
                         val next = current.first + delta
                         check(next >= BigDecimal.ZERO) { "耗材余量不能小于零。" }
+                        check(next <= current.second) { "调整后的余量不能超过该卷耗材的初始净重（100%）。如需新增耗材，请导入一卷新的耗材记录。" }
                         db.execSQL(
                             "UPDATE filament_inventory SET remaining_weight_g=?,updated_at=? WHERE id=?",
                             arrayOf(next.stripTrailingZeros().toPlainString(), now, item.id),
@@ -704,7 +762,7 @@ internal fun TypedInventoryScreen(
                             put("quantity", if (movementType == "adjustment") delta.stripTrailingZeros().toPlainString() else entered.abs().stripTrailingZeros().toPlainString())
                             put("unit", "g")
                             put("reason", reason.ifBlank { "耗材库存变动" }); put("note", note.takeIf(String::isNotBlank))
-                            put("source_group_id", current.second); put("destination_group_id", current.second)
+                            put("source_group_id", current.third); put("destination_group_id", current.third)
                             put("happened_at", now); put("updated_at", now); put("deleted", 0)
                         })
                         enqueueEntity(db, "typed_inventory_movement", movementId, now)
@@ -1053,8 +1111,11 @@ private fun TypedInventoryEditorDialog(
                             require(it.name.isNotBlank() && it.colorHex.matches(Regex("^#[0-9A-F]{6}$"))) { "耗材颜色名称或 HEX 格式不正确。" }
                             val initial = it.initialWeight.toBigDecimalOrNull()
                             val remaining = it.remainingWeight.toBigDecimalOrNull()
-                            require(initial != null && remaining != null && initial > BigDecimal.ZERO && remaining >= BigDecimal.ZERO) {
-                                "初始净重必须大于零，当前余量不能小于零。"
+                            require(
+                                initial != null && remaining != null && initial > BigDecimal.ZERO &&
+                                    remaining >= BigDecimal.ZERO && remaining <= initial
+                            ) {
+                                "初始净重必须大于零，当前余量必须在 0 到初始净重之间（不能超过 100%）。"
                             }
                             require(it.diameter.toBigDecimalOrNull()?.let { v -> v > BigDecimal.ZERO } == true) { "线径必须大于零。" }
                             require(it.minStock.toBigDecimalOrNull()?.let { v -> v >= BigDecimal.ZERO } == true) { "耗材最低余量必须为非负数。" }
@@ -1070,7 +1131,7 @@ private fun TypedInventoryEditorDialog(
                         error = failure.message ?: "请检查导入内容。"
                     }
                 },
-            ) { Text(if (filament != null || part != null) "保存" else "确认入库") }
+            ) { Text(if (filament != null || part != null) "保存" else if (isFilament) "导入耗材" else "确认入库") }
         },
         dismissButton = { TextButton(onClick = { photoSession.finish(imageUrl, false); onDismiss() }) { Text("取消") } },
     )
@@ -1126,6 +1187,8 @@ private fun FilamentTile(
             }
         }
         val labelColor = if (tileColors.map { it.luminance() }.average() > 0.52) Color(0xFF202124) else Color.White
+        val remainingPercent = filamentRemainingPercentage(item.remaining, item.initial)
+        val remainingFraction = filamentRemainingFraction(item.remaining, item.initial)
         Card(
             modifier = Modifier.fillMaxWidth().height(124.dp).combinedClickable(
                 onClick = onOpenDetail,
@@ -1133,22 +1196,109 @@ private fun FilamentTile(
             ),
             shape = RoundedCornerShape(14.dp),
         ) {
-            Column(
+            Row(
                 Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
-                    .background(Brush.horizontalGradient(filamentTileGradientColors(tileColors))).padding(horizontal = 6.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                    .background(Brush.horizontalGradient(filamentTileGradientColors(tileColors))),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(item.material, color = labelColor, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                Text(item.color, color = labelColor, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                val remainingPercent = filamentRemainingPercentage(item.remaining, item.initial)
-                Text("剩余比例 $remainingPercent", color = labelColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                val low = runCatching { item.minimum.toBigDecimal() > BigDecimal.ZERO && item.remaining.toBigDecimal() <= item.minimum.toBigDecimal() }.getOrDefault(false)
-                if (low) Text("低库存", color = labelColor, style = MaterialTheme.typography.labelSmall)
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().padding(horizontal = 7.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(item.material, color = labelColor, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(item.color, color = labelColor, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text(remainingPercent, color = labelColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    val low = runCatching {
+                        item.minimum.toBigDecimal() > BigDecimal.ZERO &&
+                            item.remaining.toBigDecimal() <= item.minimum.toBigDecimal()
+                    }.getOrDefault(false)
+                    if (low) Text("低库存", color = labelColor, style = MaterialTheme.typography.labelSmall)
+                }
+                FilamentRemainingIndicator(
+                    fraction = remainingFraction,
+                    colors = tileColors,
+                    modifier = Modifier.width(40.dp).fillMaxHeight(),
+                )
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("库存变动") }, onClick = { menu = false; onStockChange() })
+        }
+    }
+}
+
+/** Vertical per-spool gauge: the fill follows the spool color/gradient and the
+ * dark complementary track carries coarse 0/25/50/75/100 tick marks. */
+@Composable
+private fun FilamentRemainingIndicator(
+    fraction: Float?,
+    colors: List<Color>,
+    modifier: Modifier = Modifier,
+) {
+    val safeColors = filamentTileGradientColors(colors)
+    val representativeColor = remember(safeColors) {
+        Color(
+            red = safeColors.map { it.red }.average().toFloat(),
+            green = safeColors.map { it.green }.average().toFloat(),
+            blue = safeColors.map { it.blue }.average().toFloat(),
+        )
+    }
+    val trackColor = remember(representativeColor) { filamentProgressTrackColor(representativeColor) }
+    Row(
+        modifier.background(trackColor).padding(horizontal = 3.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Canvas(Modifier.width(11.dp).fillMaxHeight()) {
+            val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+            drawRoundRect(
+                color = Color(0xFF080A0D),
+                size = Size(size.width, size.height),
+                cornerRadius = radius,
+            )
+            val visibleFraction = fraction?.coerceIn(0f, 1f) ?: 0f
+            val filledHeight = size.height * visibleFraction
+            if (filledHeight > 0f) {
+                drawRoundRect(
+                    brush = Brush.verticalGradient(safeColors, startY = 0f, endY = size.height),
+                    topLeft = Offset(0f, size.height - filledHeight),
+                    size = Size(size.width, filledHeight),
+                    cornerRadius = radius,
+                )
+            }
+            // 100%, 75%, 50%, 25%, 0% — top to bottom.
+            for (index in 0..4) {
+                val y = size.height * (index / 4f)
+                drawLine(
+                    color = Color.White.copy(alpha = 0.88f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.62f),
+                size = Size(size.width, size.height),
+                cornerRadius = radius,
+                style = Stroke(width = 0.8.dp.toPx()),
+            )
+        }
+        Column(
+            Modifier.weight(1f).fillMaxHeight(),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.End,
+        ) {
+            listOf("100", "75", "50", "25", "0").forEach { tick ->
+                Text(
+                    tick,
+                    color = Color.White,
+                    fontSize = 7.sp,
+                    lineHeight = 8.sp,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -1180,15 +1330,16 @@ private fun FilamentMovementDialog(
                 Column {
                     Text("颜色：${item.color}")
                     Text("当前余量：${item.remaining} g", style = MaterialTheme.typography.bodySmall)
+                    Text("初始净重：${item.initial} g", style = MaterialTheme.typography.bodySmall)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("inbound" to "入库", "outbound" to "出库", "adjustment" to "调整").forEach { (type, label) ->
+                listOf("outbound" to "出库", "adjustment" to "调整").forEach { (type, label) ->
                     FilterChip(
                         selected = movementType == type,
                         onClick = {
                             movementType = type
-                            reason = when (type) { "inbound" -> "耗材补充入库"; "outbound" -> "耗材使用消耗"; else -> "耗材余量调整" }
+                            reason = if (type == "outbound") "耗材使用消耗" else "耗材余量调整"
                             amount = if (type == "adjustment") "-1" else "1"
                         },
                         label = { Text(label) },
@@ -1197,7 +1348,7 @@ private fun FilamentMovementDialog(
             }
             OutlinedTextField(
                 amount, { amount = it },
-                label = { Text(if (movementType == "adjustment") "余量调整（g，可正可负）" else "变动重量（g）") },
+                label = { Text(if (movementType == "adjustment") "余量调整（g，可正可负，不超过初始净重）" else "出库重量（g）") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
@@ -1518,9 +1669,10 @@ private fun TypedInventoryDetailDialog(
                                 ValueBlock(label = "初始净重", value = "${filament.initial} g")
                                 ValueBlock(label = "当前余量", value = "${filament.remaining} g")
                                 ValueBlock(label = "最低余量", value = "${filament.minimum} g")
-                                ValueBlock(
-                                    label = "剩余比例",
-                                    value = filamentRemainingPercentage(filament.remaining, filament.initial),
+                                Text(
+                                    filamentRemainingPercentage(filament.remaining, filament.initial),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                                 filament.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = "耗材编号", value = it) }
                                 filament.note?.takeIf(String::isNotBlank)?.let { ValueBlock(label = "备注", value = it) }
