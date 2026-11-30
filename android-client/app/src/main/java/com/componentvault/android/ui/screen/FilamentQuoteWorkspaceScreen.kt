@@ -115,7 +115,20 @@ internal fun FilamentQuoteWorkspaceScreen(onOpenPricingSettings: () -> Unit, mod
                     val rows = quotes.filter { it.group == chosen }
                     val csv = buildString {
                         appendLine("报价单编号,备注,耗材类型,耗材量(g),打印时间(h),多色,打印盘数,运费,总报价")
-                        rows.forEach { q -> appendLine(listOf(q.id, q.note, q.material, q.grams, q.hours, q.multicolor, q.plates, q.shipping, "%.2f".format(Locale.ROOT, q.totalCents / 100.0)).joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" }) }
+                        rows.forEach { q ->
+                            val fields = listOf(
+                                q.id,
+                                q.note,
+                                q.material,
+                                q.grams,
+                                q.hours,
+                                q.multicolor.toString(),
+                                q.plates,
+                                q.shipping,
+                                "%.2f".format(Locale.ROOT, q.totalCents / 100.0),
+                            )
+                            appendLine(fields.joinToString(",") { value -> "\"${value.replace("\"", "\"\"")}\"" })
+                        }
                     }
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/csv; charset=utf-8").putExtra(Intent.EXTRA_TEXT, csv), "导出报价单集"))
                 }
