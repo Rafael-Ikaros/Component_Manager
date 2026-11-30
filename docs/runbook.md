@@ -281,12 +281,14 @@ Main build and release workflows:
 
 ### Android Release Secrets
 
-Configure these GitHub repository secrets before running `release.yml`:
+Configure all four GitHub repository secrets before running `release.yml`; the Android Release job now fails if any secret is missing. It no longer publishes a Debug-signed fallback APK:
 
 - `ANDROID_KEYSTORE_BASE64`
 - `ANDROID_KEYSTORE_PASSWORD`
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
+
+Create the key once, back it up offline, and reuse the same keystore for every release. See the [Android GitHub Actions release guide](android-release-github-actions.md) for key generation, Base64 encoding, manual dispatch, Tag publishing, and first-install verification.
 
 No additional `RELEASE_AUTOMATION_TOKEN` secret is required. Changelog-driven
 release automation now runs with the default `GITHUB_TOKEN` plus
@@ -300,7 +302,7 @@ The workflow decodes the keystore into a runner-local temp file and exports:
 
 `release.yml` produces:
 
-- `component-vault-android-release.apk`
+- `component-manager-bh2vsq-android-release.apk`
 - `component-vault-admin-web.zip`
 
 On changelog-driven releases, reusable workflow calls, and `v*` tag runs that

@@ -622,7 +622,7 @@ private fun SettingsAboutPane(showHeading: Boolean = true) {
         )
         ValueBlock(
             label = stringResource(R.string.settings_about_author),
-            value = "Rafael-Ikaros",
+            value = "BH2VSQ",
         )
         ValueBlock(
             label = strings.settings.localStorage,
@@ -824,9 +824,9 @@ private fun releasePublishedDate(release: com.componentvault.android.data.GitHub
     return if (date.isBlank()) stringResource(R.string.settings_update_date_unknown) else date
 }
 
-private const val PROJECT_URL = "https://github.com/Rafael-Ikaros/Component_Manager"
-private const val OPEN_SOURCE_URL = "https://github.com/Rafael-Ikaros/Component_Manager/blob/master/LICENSE.txt"
-private const val RELEASES_URL = "https://github.com/Rafael-Ikaros/Component_Manager/releases"
+private const val PROJECT_URL = "https://github.com/BH2VSQ/Component_Manager"
+private const val OPEN_SOURCE_URL = "https://github.com/BH2VSQ/Component_Manager/blob/master/LICENSE.txt"
+private const val RELEASES_URL = "https://github.com/BH2VSQ/Component_Manager/releases"
 
 private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetailItems(
     section: SettingsSection,

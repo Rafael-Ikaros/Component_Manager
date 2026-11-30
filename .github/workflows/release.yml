@@ -42,6 +42,11 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      android_only:
+        description: Build and publish only the Android APK (skip admin Web ZIP)
+        required: false
+        default: true
+        type: boolean
       source_ref:
         description: Git ref or SHA to build from. Defaults to the current workflow SHA.
         required: false
@@ -91,10 +96,10 @@ jobs:
       android_version_code: ${{ steps.resolve.outputs.android_version_code }}
     steps:
       - name: Checkout release tooling
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -181,26 +186,21 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
 
       - name: Set up Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v5
-        with:
-          gradle-version: '8.11.1'
+        uses: gradle/actions/setup-gradle@v6
+        # The Gradle Wrapper in android-client pins the build to Gradle 8.11.1.
 
       - name: Add Android SDK tools to PATH
         run: |
@@ -223,62 +223,71 @@ jobs:
       - name: Configure Android release signing
         id: signing
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           keys=(ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD)
-          provided=0
+          missing=()
           for key in "${keys[@]}"; do
-            if [ -n "${!key}" ]; then ((provided+=1)); fi
+            if [[ -z "${!key:-}" ]]; then missing+=("$key"); fi
           done
-          if (( provided == ${#keys[@]} )); then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-release.keystore"
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/android-release.keystore" >> "$GITHUB_ENV"
-            echo 'signed=true' >> "$GITHUB_OUTPUT"
-          elif (( provided == 0 )); then
-            echo '::notice::Android signing secrets are not configured. Building a debug-signed fallback APK; configure all four secrets for a production release APK.'
-            echo 'signed=false' >> "$GITHUB_OUTPUT"
-          else
-            echo '::error::Configure all four Android signing secrets or leave all four empty.'
+          if (( ${#missing[@]} > 0 )); then
+            printf '::error::Missing required repository secrets: %s\n' "${missing[*]}"
+            echo 'Create all four Android signing secrets before publishing a Release. Debug-signed fallback APKs are disabled.'
             exit 1
           fi
 
-      - name: Build Android APK
+          KEYSTORE_PATH="$RUNNER_TEMP/bh2vsq-component-manager-release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo 'signed=true' >> "$GITHUB_OUTPUT"
+
+      - name: Build signed Android release APK
         id: build_android
         env:
           COMPONENT_VERSION: ${{ needs.prepare.outputs.component_version }}
           ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.android_version_code }}
-          ANDROID_SIGNED: ${{ steps.signing.outputs.signed }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         shell: bash
+        working-directory: android-client
         run: |
+          set -euo pipefail
           version_args=()
-          if [ -n "$COMPONENT_VERSION" ]; then
+          if [[ -n "$COMPONENT_VERSION" ]]; then
             version_args+=("-PcomponentVersionName=$COMPONENT_VERSION" "-PcomponentVersionCode=$ANDROID_VERSION_CODE")
           fi
-          if [ "$ANDROID_SIGNED" = 'true' ]; then
-            gradle -p android-client assembleRelease "${version_args[@]}"
-            echo 'variant=release' >> "$GITHUB_OUTPUT"
-          else
-            gradle -p android-client assembleDebug "${version_args[@]}"
-            echo 'variant=debug' >> "$GITHUB_OUTPUT"
-          fi
+          bash ./gradlew --no-daemon --stacktrace assembleRelease "${version_args[@]}"
 
-      - name: Normalize Android artifact name
+      - name: Verify package identity and APK signature
         id: normalize_android_artifact
-        env:
-          ANDROID_VARIANT: ${{ steps.build_android.outputs.variant }}
         shell: bash
         run: |
-          mkdir -p artifacts/android
-          if [ "$ANDROID_VARIANT" = 'release' ]; then
-            APK_PATH=$(find android-client/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
-            ASSET_NAME='component-vault-android-release.apk'
-          else
-            APK_PATH=$(find android-client/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-            ASSET_NAME='component-vault-android-debug-fallback.apk'
-          fi
-          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
-            echo '::error::Android APK output was not found.'
+          set -euo pipefail
+          APK_PATH=$(find android-client/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          if [[ -z "$APK_PATH" || ! -f "$APK_PATH" ]]; then
+            echo '::error::Android release APK output was not found.'
             exit 1
           fi
+
+          AAPT="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt"
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+          PACKAGE_NAME=$("$AAPT" dump badging "$APK_PATH" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+          if [[ "$PACKAGE_NAME" != 'com.bh2vsq.componentmanager' ]]; then
+            echo "::error::Unexpected APK applicationId: $PACKAGE_NAME"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+
+          mkdir -p artifacts/android
+          ASSET_NAME='component-manager-bh2vsq-android-release.apk'
           cp "$APK_PATH" "artifacts/android/$ASSET_NAME"
           echo "asset_name=$ASSET_NAME" >> "$GITHUB_OUTPUT"
 
@@ -298,7 +307,7 @@ jobs:
         working-directory: admin-web
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
 
@@ -345,19 +354,19 @@ jobs:
       - admin-web-release
     steps:
       - name: Checkout release notes
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
 
       - name: Download Android artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: android-release-apk
           path: release-assets/android
 
       - name: Download admin web artifact
         if: ${{ !inputs.android_only }}
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: admin-web-static
           path: release-assets/admin-web
@@ -387,6 +396,21 @@ jobs:
             : > "$NOTES_FILE"
           fi
 
+          # The release job has checked out SOURCE_REF already. Resolve it to the
+          # exact commit so a manually supplied branch/ref can safely create a tag.
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+
+          # Never attach an APK built from one commit to a tag that points to
+          # another commit. This matters when manually updating an existing Release.
+          if git ls-remote --exit-code origin "refs/tags/$TAG_NAME" >/dev/null 2>&1; then
+            git fetch --no-tags origin "refs/tags/$TAG_NAME:refs/tags/$TAG_NAME"
+            RELEASE_TAG_COMMIT="$(git rev-parse "$TAG_NAME^{commit}")"
+            if [[ "$RELEASE_TAG_COMMIT" != "$SOURCE_COMMIT" ]]; then
+              echo "::error::Tag $TAG_NAME points to $RELEASE_TAG_COMMIT but this run built $SOURCE_COMMIT."
+              exit 1
+            fi
+          fi
+
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             prerelease_flag="--latest"
             if [ "$PRERELEASE" = "true" ]; then prerelease_flag="--prerelease"; fi
@@ -402,11 +426,13 @@ jobs:
             if [ -s "$NOTES_FILE" ]; then
               gh release create "$TAG_NAME" "${release_assets[@]}" \
                 --title "$RELEASE_NAME" \
+                --target "$SOURCE_COMMIT" \
                 $prerelease_flag \
                 --notes-file "$NOTES_FILE"
             else
               gh release create "$TAG_NAME" "${release_assets[@]}" \
                 --title "$RELEASE_NAME" \
+                --target "$SOURCE_COMMIT" \
                 $prerelease_flag \
                 --generate-notes
             fi

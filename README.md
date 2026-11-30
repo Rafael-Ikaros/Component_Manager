@@ -7,11 +7,11 @@
 <p align="center">面向电子爱好者的元器件库存管理 · Android · 离线可用 · 可选自托管 Web 与同步</p>
 
 <p align="center">
-  <a href="https://github.com/Rafael-Ikaros/Component_Manager/releases/latest"><img src="https://img.shields.io/github/v/release/Rafael-Ikaros/Component_Manager?label=Stable&amp;color=0d9488&amp;labelColor=102d3b" alt="最新正式版" /></a>
-  <a href="https://github.com/Rafael-Ikaros/Component_Manager/releases"><img src="https://img.shields.io/github/v/release/Rafael-Ikaros/Component_Manager?include_prereleases&amp;label=Dev&amp;color=3b82f6&amp;labelColor=102d3b" alt="最新版本，含预发布" /></a>
-  <a href="https://github.com/Rafael-Ikaros/Component_Manager/actions/workflows/ci.yml"><img src="https://github.com/Rafael-Ikaros/Component_Manager/actions/workflows/ci.yml/badge.svg?branch=master" alt="客户端与服务端 CI 状态" /></a>
-  <a href="https://github.com/Rafael-Ikaros/Component_Manager/actions/workflows/docker-ci.yml"><img src="https://github.com/Rafael-Ikaros/Component_Manager/actions/workflows/docker-ci.yml/badge.svg?branch=master" alt="Docker 构建检查状态" /></a>
-  <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/Rafael-Ikaros/Component_Manager?color=64748b&amp;labelColor=102d3b" alt="GPL-3.0 许可证" /></a>
+  <a href="https://github.com/BH2VSQ/Component_Manager/releases/latest"><img src="https://img.shields.io/github/v/release/BH2VSQ/Component_Manager?label=Stable&amp;color=0d9488&amp;labelColor=102d3b" alt="最新正式版" /></a>
+  <a href="https://github.com/BH2VSQ/Component_Manager/releases"><img src="https://img.shields.io/github/v/release/BH2VSQ/Component_Manager?include_prereleases&amp;label=Dev&amp;color=3b82f6&amp;labelColor=102d3b" alt="最新版本，含预发布" /></a>
+  <a href="https://github.com/BH2VSQ/Component_Manager/actions/workflows/ci.yml"><img src="https://github.com/BH2VSQ/Component_Manager/actions/workflows/ci.yml/badge.svg?branch=master" alt="客户端与服务端 CI 状态" /></a>
+  <a href="https://github.com/BH2VSQ/Component_Manager/actions/workflows/docker-ci.yml"><img src="https://github.com/BH2VSQ/Component_Manager/actions/workflows/docker-ci.yml/badge.svg?branch=master" alt="Docker 构建检查状态" /></a>
+  <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/BH2VSQ/Component_Manager?color=64748b&amp;labelColor=102d3b" alt="GPL-3.0 许可证" /></a>
 </p>
 
 <p align="center">
@@ -19,11 +19,11 @@
   <a href="#能做什么">功能介绍</a> ·
   <a href="docs/README.md">使用文档</a> ·
   <a href="docs/CHANGELOG.md">更新日志</a> ·
-  <a href="https://github.com/Rafael-Ikaros/Component_Manager/issues">问题反馈</a>
+  <a href="https://github.com/BH2VSQ/Component_Manager/issues">问题反馈</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Rafael-Ikaros/Component_Manager/releases/latest/download/component-vault-android-release.apk"><img src="docs/design/readme/download-android.svg" width="250" height="84" alt="下载 Android 正式版 APK" /></a>
+  <a href="https://github.com/BH2VSQ/Component_Manager/releases/latest/download/component-manager-bh2vsq-android-release.apk"><img src="docs/design/readme/download-android.svg" width="250" height="84" alt="下载 Android 正式版 APK" /></a>
   <a href="docs/docker-manual.md"><img src="docs/design/readme/deploy-docker.svg" width="250" height="84" alt="查看群晖界面部署图文教程" /></a>
 </p>
 
@@ -35,10 +35,10 @@ Android 将数据保存在本机 SQLite，**不用部署服务器，也可以完
 需要多设备使用时，再连接自己的服务端。
 
 > [!NOTE]
-> 上方下载按钮提供 Android 正式版。正式版范围与升级须知见[发布说明](docs/CHANGELOG.md#079---2026-11-27)，开发版见 [GitHub Releases](https://github.com/Rafael-Ikaros/Component_Manager/releases)。
+> 上方下载按钮提供 Android 正式版。正式版范围与升级须知见[发布说明](docs/CHANGELOG.md#079---2026-11-27)，开发版见 [GitHub Releases](https://github.com/BH2VSQ/Component_Manager/releases)。
 > 部分开发版仅提供 Android APK。
 >
-> **Windows 独立客户端已停止维护。** 自 2026-11-25 起不再构建、更新或发布 Windows 安装包，版本工具也不再改写其版本号。源码和[历史版本附件](https://github.com/Rafael-Ikaros/Component_Manager/releases)保留，后续 Windows 功能计划集成到贴片机上位机项目。
+> **Windows 独立客户端已停止维护。** 自 2026-11-25 起不再构建、更新或发布 Windows 安装包，版本工具也不再改写其版本号。源码和[历史版本附件](https://github.com/BH2VSQ/Component_Manager/releases)保留，后续 Windows 功能计划集成到贴片机上位机项目。
 
 ## 能做什么
 
@@ -90,7 +90,7 @@ Android 遇到两条不同元件记录共用同一 SKU 时会提示核对，保�
 2. 从库存的“导入与扫码”添加元件，选择已有库位或创建库位。
 3. 按需使用项目用料、标签和备份。同步可以暂不配置。
 
-正式版适合日常使用；希望提前体验新功能，可选择[开发版](https://github.com/Rafael-Ikaros/Component_Manager/releases)。
+正式版适合日常使用；希望提前体验新功能，可选择[开发版](https://github.com/BH2VSQ/Component_Manager/releases)。
 客户端在「设置 → 关于 → 应用更新」选择更新渠道。安装和保留数据更新见[应用更新指南](docs/app-updates.md)。
 
 ### 让手机与网页共用库存
@@ -139,4 +139,4 @@ Docker 发布复用已验证的固定版本，只补发缺失的 API 或管理�
 
 本项目使用 [GPL-3.0 许可证](LICENSE.txt)。
 
-<p align="center">由 <a href="https://github.com/Rafael-Ikaros">Rafael-Ikaros</a> 维护 · Ikaros 与你的元件仓库</p>
+<p align="center">由 <a href="https://github.com/BH2VSQ">BH2VSQ</a> 维护 · 基于 Component Vault</p>

@@ -483,7 +483,7 @@ retained historical implementation, not an actively maintained client.
   recent activity, and sync posture instead of acting as the primary edit page.
 - `Settings` is organized as grouped sync forms plus diagnostics rather than
   mirrored summary cards. Native About pages identify the author as
-  `Rafael-Ikaros`, show installed versions and GPLv3, and retain GitHub Release
+  `BH2VSQ`, show installed versions and GPLv3, and retain GitHub Release
   checks and platform download/fallback actions.
 - The implemented behavior matches Android at the business level and follows
   Windows-native layout conventions.

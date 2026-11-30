@@ -23,6 +23,9 @@ bump: patch
 - 修复仓库树分类重命名联动：同步更新关联元件的种类/封装、耗材的品牌/材料和元件旧库位显示名；零件继续按稳定分类节点 ID 即时显示新路径，并将变更加入设备同步队列。
 - 新增 Android 类型化库存筛选语义测试与服务端分类重命名回归测试，并将 Android 新测试纳入 CI。
 - 对上游共同代码迁移了库存分配按元件 ID 建索引的实现；保留当前分支的类型化库存与仓库树筛选语义。由于上游包的设置/库存页面和 Docker API/Web 拆分结构与当前分支的类型化库存、单容器部署存在冲突，本次未直接覆盖这些文件，详见 `docs/UPSTREAM_MERGE_REPORT.md`。
+- Android 安装包名调整为 `com.bh2vsq.componentmanager`，与上游 `com.componentvault.android` 区分，可并存安装；应用内更新检查、项目链接和问题反馈入口切换到 `BH2VSQ/Component_Manager`。
+- 完善 Android GitHub Actions Release：手动工作流支持 Android-only，固定使用 Gradle Wrapper 构建签名 Release APK，校验应用包名和签名；缺少任一发布签名 Secret 时明确失败，不再生成 Debug 签名备用包。
+- 新增 GitHub Actions Android 发布指南，记录签名密钥、Repository Secrets、Tag/手动/CHANGELOG 三种发布入口及首次安装验收。
 
 
 - 将批量调拨、库位持久化和备份恢复回归测试夹具与当前自动生成的元件种类/封装叶节点模型对齐；元件分配断言使用实际封装叶节点，独立库位 CRUD 仍单独验证，不再把旧自由货架 ID 当作元件默认库位。
@@ -64,7 +67,7 @@ bump: patch
 - 更新 Compose、群晖、Docker Hub、运维文档和 CI 发布演练，验证单容器更新后 `/data`、API/Web 端口映射和库存数据保持不变。
 - 修复 Web 管理台严格 TypeScript 构建：补全登录、导航、PACK 与 BOM 提示的翻译键，修正 API Token 轮换登录凭据类型、图标按钮尺寸和异步详情空值保护。
 - 修复后端账户隔离回归测试的权限前置条件，并将 Android v4 数据库升级测试的目标 schema 版本同步至当前 v11。
-- Docker Hub 未配置发布凭据时仍执行统一镜像构建与启动验证，仅跳过镜像推送；Android 签名密钥可选，缺少全部签名密钥时生成名称明确的 debug 签名备用 APK，部分配置则明确失败。
+- Docker Hub 未配置发布凭据时仍执行统一镜像构建与启动验证，仅跳过镜像推送；Android Release 需要配置完整签名密钥，缺少任一密钥时停止发布。
 - 修复 Web 翻译字典中重复的导航键，并让 Android 蓝牙打印 UI 回归测试在未合并语义树中查找纸张摘要，避免 Compose 语义合并导致测试误报。
 - 修复 Docker Compose CI 对 JSON 端口对象的读取，将 published/target 映射规范化后再校验，避免直接将端口字典放入集合触发 TypeError。
 - 修复 Docker Compose CI 将本地构建模板误纳入 Docker Hub 渠道标签检查的问题，仅对 Hub 部署模板验证 latest/dev 镜像标签。
