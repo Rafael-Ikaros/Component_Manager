@@ -29,4 +29,18 @@ class FilamentTileGradientColorsTest {
         assertEquals(colors, filamentTileGradientColors(colors))
         assertTrue(filamentTileGradientColors(colors).size >= 2)
     }
+
+    @Test
+    fun remainingWeightIsDisplayedAsPercentageOfInitialWeight() {
+        assertEquals("25.0%", filamentRemainingPercentage("250", "1000"))
+        assertEquals("0.0%", filamentRemainingPercentage("0", "1000"))
+        assertEquals("100.0%", filamentRemainingPercentage("1000", "1000"))
+    }
+
+    @Test
+    fun invalidInitialWeightOrRemainingWeightUsesPlaceholder() {
+        assertEquals("--", filamentRemainingPercentage("250", "0"))
+        assertEquals("--", filamentRemainingPercentage("250", "not-a-number"))
+        assertEquals("--", filamentRemainingPercentage("-1", "1000"))
+    }
 }

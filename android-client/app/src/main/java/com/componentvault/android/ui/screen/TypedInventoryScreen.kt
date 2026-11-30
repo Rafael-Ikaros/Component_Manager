@@ -177,6 +177,16 @@ internal fun filamentTileGradientColors(colors: List<Color>): List<Color> = when
     else -> colors
 }
 
+/** Returns the spool's remaining weight as a percentage of its initial net weight. */
+internal fun filamentRemainingPercentage(remainingWeight: String, initialWeight: String): String = runCatching {
+    val remaining = remainingWeight.toBigDecimal()
+    val initial = initialWeight.toBigDecimal()
+    require(remaining >= BigDecimal.ZERO && initial > BigDecimal.ZERO)
+    remaining.multiply(BigDecimal("100"))
+        .divide(initial, 1, java.math.RoundingMode.HALF_UP)
+        .toPlainString() + "%"
+}.getOrDefault("--")
+
 @Composable
 internal fun TypedInventoryScreen(
     contentPadding: PaddingValues,
@@ -1131,12 +1141,8 @@ private fun FilamentTile(
             ) {
                 Text(item.material, color = labelColor, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                 Text(item.color, color = labelColor, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                val remainingPercent = runCatching {
-                    item.remaining.toBigDecimal().multiply(BigDecimal("100"))
-                        .divide(item.initial.toBigDecimal(), 1, java.math.RoundingMode.HALF_UP)
-                        .toPlainString() + "%"
-                }.getOrDefault("--")
-                Text("余量 ${item.remaining} g · $remainingPercent", color = labelColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                val remainingPercent = filamentRemainingPercentage(item.remaining, item.initial)
+                Text("剩余比例 $remainingPercent", color = labelColor, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 val low = runCatching { item.minimum.toBigDecimal() > BigDecimal.ZERO && item.remaining.toBigDecimal() <= item.minimum.toBigDecimal() }.getOrDefault(false)
                 if (low) Text("低库存", color = labelColor, style = MaterialTheme.typography.labelSmall)
             }
@@ -1512,12 +1518,10 @@ private fun TypedInventoryDetailDialog(
                                 ValueBlock(label = "初始净重", value = "${filament.initial} g")
                                 ValueBlock(label = "当前余量", value = "${filament.remaining} g")
                                 ValueBlock(label = "最低余量", value = "${filament.minimum} g")
-                                val percent = runCatching {
-                                    filament.remaining.toBigDecimal().multiply(BigDecimal("100"))
-                                        .divide(filament.initial.toBigDecimal(), 1, java.math.RoundingMode.HALF_UP)
-                                        .toPlainString() + "%"
-                                }.getOrDefault("--")
-                                ValueBlock(label = "剩余比例", value = percent)
+                                ValueBlock(
+                                    label = "剩余比例",
+                                    value = filamentRemainingPercentage(filament.remaining, filament.initial),
+                                )
                                 filament.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = "耗材编号", value = it) }
                                 filament.note?.takeIf(String::isNotBlank)?.let { ValueBlock(label = "备注", value = it) }
                             } else if (part != null) {
