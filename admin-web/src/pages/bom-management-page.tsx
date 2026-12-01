@@ -1,5 +1,6 @@
 import { useMemo, useState, type ChangeEvent } from "react";
-import { FileUp, PackageCheck, Plus, Save, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ChevronRight, FileUp, PackageCheck, Plus, Save, Trash2 } from "lucide-react";
 import { newBomLine, useBomDraft, type BomLine } from "@/components/layout/bom-workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useAuth } from "@/hooks/use-auth";
 import { importBomFile, postJson } from "@/lib/api";
-import { hasBomPermission } from "@/lib/bom-navigation";
+import { BOM_PRESETS_PATH, hasBomPermission } from "@/lib/bom-navigation";
 import { useI18n } from "@/lib/i18n";
 import { createRequestId } from "@/lib/request-id";
 
@@ -106,7 +107,20 @@ export function BomManagementPage() {
         <label className="space-y-1 text-sm"><span className="font-medium">项目名称</span><Input value={projectName} onChange={(event) => { setProjectName(event.target.value); setPreview(null); }}/></label>
         <label className="space-y-1 text-sm"><span className="font-medium">生产套数</span><Input type="number" min="1" step="1" value={productionSets} onChange={(event) => { setProductionSets(event.target.value); setPreview(null); }}/></label>
         <label className="space-y-1 text-sm"><span className="font-medium">导入 BOM 文件</span><Input type="file" accept=".xlsx,.xlsm,.csv" onChange={(event) => void importFile(event)} disabled={busy || !canWriteBom}/></label>
-        <label className="space-y-1 text-sm md:col-span-3"><span className="font-medium">载入已有预设</span><select className="min-h-10 w-full rounded-md border bg-background px-3 text-sm" defaultValue="" onChange={(event) => loadPreset(event.target.value)}><option value="">选择 BOM 预设</option>{(presets.data?.presets ?? []).filter((preset) => !preset.deleted && preset.content).map((preset) => <option key={preset.id} value={preset.id}>{preset.name} · {preset.content?.project_name}</option>)}</select></label>
+        <div className="space-y-1 md:col-span-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <label htmlFor="bom-load-preset" className="text-sm font-medium">{t("载入已有预设")}</label>
+            <Link to={BOM_PRESETS_PATH} className="inline-flex min-h-11 items-center gap-0.5 rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring lg:hidden">
+              {t("查看已保存预设")}<ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+            </Link>
+          </div>
+          <select id="bom-load-preset" className="min-h-10 w-full rounded-md border bg-background px-3 text-sm" defaultValue="" onChange={(event) => loadPreset(event.target.value)}>
+            <option value="">{t("选择 BOM 预设")}</option>
+            {(presets.data?.presets ?? []).filter((preset) => !preset.deleted && preset.content).map((preset) =>
+              <option key={preset.id} value={preset.id}>{preset.name} · {preset.content?.project_name}</option>
+            )}
+          </select>
+        </div>
       </CardContent>
     </Card>
 

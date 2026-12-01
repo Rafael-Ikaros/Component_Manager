@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Link } from "react-router-dom";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useI18n } from "@/lib/i18n";
+import { BOM_PATH } from "@/lib/bom-navigation";
 import { formatDateTime } from "@/lib/format";
 
 type PresetLine = {
@@ -64,8 +66,11 @@ export function BomPresetsPage() {
 
   return <section className="space-y-4 lg:space-y-6">
     <header className={selected ? "hidden space-y-2 lg:block" : "space-y-2"}>
+      <Link to={BOM_PATH} className={buttonVariants({ variant: "ghost", className: "min-h-11 px-0 text-primary hover:bg-transparent hover:underline lg:hidden" })}>
+        <ArrowLeft aria-hidden="true" className="mr-1 h-4 w-4" />{t("返回 BOM 配料")}
+      </Link>
       <h2 className="text-2xl font-semibold tracking-tight lg:text-3xl">{t("BOM 预设")}</h2>
-      <p className="max-w-3xl text-sm text-slate-600">{t("查看当前账户已同步的 BOM 需求和选择。阅读预设不会扣减库存；请在原生客户端核对匹配并配套。")}</p>
+      <p className="max-w-3xl text-sm text-slate-600">{t("查看已保存的 BOM 物料和匹配记录。要使用预设，请返回配料页载入。")}</p>
     </header>
     {error ? <Alert variant="destructive"><AlertTitle>{t("无法读取 BOM 预设")}</AlertTitle><AlertDescription className="flex flex-wrap items-center justify-between gap-3"><span className="min-w-0 [overflow-wrap:anywhere]">{error}</span><Button variant="outline" size="sm" onClick={() => void reload()}>{t("Retry")}</Button></AlertDescription></Alert> : null}
     {loading ? <p role="status" className="text-sm text-muted-foreground">{t("正在读取 BOM 预设…")}</p> : null}

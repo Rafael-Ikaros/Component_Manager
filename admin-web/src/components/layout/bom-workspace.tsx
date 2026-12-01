@@ -1,19 +1,13 @@
 import { useState } from "react";
-import { NavLink, Outlet, useOutletContext } from "react-router-dom";
+import { Outlet, useOutletContext } from "react-router-dom";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useAuth } from "@/hooks/use-auth";
-import { BOM_PATH, BOM_PRESETS_PATH, hasBomPermission } from "@/lib/bom-navigation";
+import { hasBomPermission } from "@/lib/bom-navigation";
 import { useI18n } from "@/lib/i18n";
 import { createRequestId } from "@/lib/request-id";
-import { cn } from "@/lib/utils";
 
 export type BomLine = { id: string; sku: string; name: string; model: string; package_name: string; quantity_per_set: number; reference: string; component_id?: string | null; excluded?: boolean };
 export const newBomLine = (): BomLine => ({ id: createRequestId(), sku: "", name: "", model: "", package_name: "", quantity_per_set: 1, reference: "" });
-
-const sections = [
-  { to: BOM_PATH, label: "配料" },
-  { to: BOM_PRESETS_PATH, label: "预设" },
-] as const;
 
 export function BomWorkspace() {
   const { session, identity } = useAuth();
@@ -27,21 +21,8 @@ export function BomWorkspace() {
 }
 
 function BomWorkspaceContent() {
-  const { t } = useI18n();
   const draft = useBomDraftState();
-  return <>
-    <nav aria-label={t("BOM 分区")} className="mb-4 grid grid-cols-2 gap-1 rounded-xl border bg-card p-1 lg:hidden">
-      {sections.map(({ to, label }) => (
-        <NavLink key={to} to={to} className={({ isActive }) => cn(
-          "flex min-h-11 items-center justify-center rounded-lg px-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
-          isActive ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
-        )}>
-          {t(label)}
-        </NavLink>
-      ))}
-    </nav>
-    <Outlet context={draft} />
-  </>;
+  return <Outlet context={draft} />;
 }
 
 function useBomDraftState() {
