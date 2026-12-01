@@ -12,6 +12,7 @@ class IssueReportBuilderTest {
         assertFalse(report.contains("## App and device"))
         assertFalse(report.contains("## Redacted diagnostics"))
         val url = assertIs<IssueUrlResult.Full>(IssueReportBuilder.issueUrl("扫码 & 问题", report)).url
+        assertTrue(url.startsWith("https://github.com/Rafael-Ikaros/Component_Manager/issues/new?"))
         val fields = url.substringAfter('?').split('&').associate {
             it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
         }

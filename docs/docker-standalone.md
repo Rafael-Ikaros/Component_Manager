@@ -15,7 +15,7 @@
 
 镜像 `rafaelikaros/component_manager:latest` 为上游正式渠道，`:dev` 为上游开发渠道；也可使用已经发布的固定版本标签。镜像提供 `linux/amd64` 和 `linux/arm64`，由 Docker 按宿主架构选择。旧 `web-*` 标签用于历史拆分部署，新安装只使用一个应用镜像。
 
-**本分支尚未发布的修复不会自动出现在上游镜像中。** 如需验证当前分支的仓库互通、照片等改动，请先按下方“从当前源码构建”生成镜像，或使用包含这些改动的已发布镜像；不要仅凭 `latest` 名称判断是否包含功能。
+**尚未发布的修复不会自动出现在渠道镜像中。** 如需验证当前源码中的仓库互通、照片等改动，请先按下方“从当前源码构建”生成镜像，或使用包含这些改动的已发布镜像；不要仅凭 `latest` 名称判断是否包含功能。
 
 准备服务器 IP，例如 `192.168.1.10`。以下文档中的“服务器IP”均需替换为手机与电脑能够访问的地址。远程手机不能用 `127.0.0.1` 连接服务器。
 
@@ -58,7 +58,7 @@ docker run -d \
 尚未检出源码时，在存放项目的目录执行：
 
 ```sh
-git clone https://github.com/BH2VSQ/Component_Manager.git
+git clone https://github.com/Rafael-Ikaros/Component_Manager.git
 cd Component_Manager
 docker build -t component-vault:local .
 ```

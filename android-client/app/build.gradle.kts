@@ -45,8 +45,8 @@ android {
         minSdk = 28
         targetAbis?.let { ndk { abiFilters.addAll(it) } }
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.8.0"
+        versionCode = 32
+        versionName = "0.7.9"
         if (releaseVersionCode != null && releaseVersionName != null) {
             versionCode = releaseVersionCode
             versionName = releaseVersionName

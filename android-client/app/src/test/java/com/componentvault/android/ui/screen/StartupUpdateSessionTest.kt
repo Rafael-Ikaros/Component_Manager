@@ -118,7 +118,7 @@ class StartupUpdateSessionTest {
         put("tag_name", tag)
         put("draft", false)
         put("prerelease", prerelease)
-        put("html_url", "https://github.com/BH2VSQ/Component_Manager/releases/tag/$tag")
+        put("html_url", "https://github.com/Rafael-Ikaros/Component_Manager/releases/tag/$tag")
         put("published_at", "2026-10-28T08:00:00Z")
         put("body", "Release notes")
         put("assets", JSONArray())

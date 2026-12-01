@@ -1133,9 +1133,9 @@ private fun releasePublishedDate(release: GitHubReleaseInfo): String {
     return if (date.isBlank()) stringResource(R.string.settings_update_date_unknown) else date
 }
 
-private const val PROJECT_URL = "https://github.com/BH2VSQ/Component_Manager"
-private const val OPEN_SOURCE_URL = "https://github.com/BH2VSQ/Component_Manager/blob/master/LICENSE.txt"
-private const val RELEASES_URL = "https://github.com/BH2VSQ/Component_Manager/releases"
+private const val PROJECT_URL = "https://github.com/Rafael-Ikaros/Component_Manager"
+private const val OPEN_SOURCE_URL = "https://github.com/Rafael-Ikaros/Component_Manager/blob/master/LICENSE.txt"
+private const val RELEASES_URL = "https://github.com/Rafael-Ikaros/Component_Manager/releases"
 
 private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetailItems(
     onSelectSection: (SettingsSection?) -> Unit,

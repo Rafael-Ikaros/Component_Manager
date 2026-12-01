@@ -61,9 +61,9 @@ internal sealed interface ReleaseCheckResult {
 }
 
 internal object GitHubReleaseParser {
-    private const val owner = "BH2VSQ"
+    private const val owner = "Rafael-Ikaros"
     private const val repository = "Component_Manager"
-    private const val apkName = "component-manager-bh2vsq-android-release.apk"
+    private const val apkName = "component-vault-android-release.apk"
 
     fun parse(body: String, channel: UpdateChannel = UpdateChannel.Stable): ReleaseCheckResult {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return ReleaseCheckResult.NetworkFailure
@@ -183,8 +183,8 @@ internal class GitHubReleaseUpdateChecker {
     }
 
     private companion object {
-        const val latestReleaseUrl = "https://api.github.com/repos/BH2VSQ/Component_Manager/releases/latest"
-        const val releasesUrl = "https://api.github.com/repos/BH2VSQ/Component_Manager/releases?per_page=30"
+        const val latestReleaseUrl = "https://api.github.com/repos/Rafael-Ikaros/Component_Manager/releases/latest"
+        const val releasesUrl = "https://api.github.com/repos/Rafael-Ikaros/Component_Manager/releases?per_page=30"
         const val maxResponseBytes = 512 * 1024
     }
 }

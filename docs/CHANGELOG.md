@@ -17,6 +17,8 @@ bump: patch
 
 <!-- Add unreleased notes below this line. -->
 
+- 对齐上游发布身份：更新、反馈与源码链接使用 Rafael-Ikaros/Component_Manager，通用 APK 使用 component-vault-android-release.apk；沿用上游源码默认值及 Tag 版本注入机制（v0.8.0-dev.7 发布为 Android 0.8.0-dev.7 / 800007），恢复上游发布凭据规则，保留裁剪及多架构构建。
+
 - 新增 1Panel 面板与普通 Docker 容器部署流程，涵盖端口、持久化、初始化、账号互通、Android 接入、HTTPS、备份恢复和更新回退；在首页及文档导航增加入口，并说明上游镜像与本分支源码构建的区别。
 
 - 管理员账户设置新增默认开启的“账号仓库互通”：共享模式下所有账号共同管理管理员仓库，关闭后使用各自独立仓库；切换保留原数据并使待确认传输失效，删除账号不会清除共享库存。
@@ -46,8 +48,8 @@ bump: patch
 - 修复仓库树分类重命名联动：同步更新关联元件的种类/封装、耗材的品牌/材料和元件旧库位显示名；零件继续按稳定分类节点 ID 即时显示新路径，并将变更加入设备同步队列。
 - 新增 Android 类型化库存筛选语义测试与服务端分类重命名回归测试，并将 Android 新测试纳入 CI。
 - 对上游共同代码迁移了库存分配按元件 ID 建索引的实现；保留当前分支的类型化库存与仓库树筛选语义。由于上游包的设置/库存页面和 Docker API/Web 拆分结构与当前分支的类型化库存、单容器部署存在冲突，本次未直接覆盖这些文件，详见 `docs/UPSTREAM_MERGE_REPORT.md`。
-- Android 安装包名调整为 `com.bh2vsq.componentmanager`，与上游 `com.componentvault.android` 区分，可并存安装；应用内更新检查、项目链接和问题反馈入口切换到 `BH2VSQ/Component_Manager`。
-- 完善 Android GitHub Actions Release：手动工作流支持 Android-only，固定使用 Gradle Wrapper 构建签名 Release APK，校验应用包名和签名；缺少任一发布签名 Secret 时明确失败，不再生成 Debug 签名备用包。
+- 历史分支曾使用独立 Android 包名和发布来源；当前已恢复上游包名、更新/反馈地址及 APK 附件名称，旧包数据迁移说明见[应用更新](app-updates.md)。
+- 完善 Android GitHub Actions Release：沿用上游 Tag、手动与 CHANGELOG 入口，Android-only 使用上游 CHANGELOG 标记；固定使用 Gradle Wrapper 构建签名 Release APK，校验应用包名和签名，缺少任一发布签名 Secret 时明确失败。
 - 新增 GitHub Actions Android 发布指南，记录签名密钥、Repository Secrets、Tag/手动/CHANGELOG 三种发布入口及首次安装验收。
 
 
@@ -90,7 +92,7 @@ bump: patch
 - 更新 Compose、群晖、Docker Hub、运维文档和 CI 发布演练，验证单容器更新后 `/data`、API/Web 端口映射和库存数据保持不变。
 - 修复 Web 管理台严格 TypeScript 构建：补全登录、导航、PACK 与 BOM 提示的翻译键，修正 API Token 轮换登录凭据类型、图标按钮尺寸和异步详情空值保护。
 - 修复后端账户隔离回归测试的权限前置条件，并将 Android v4 数据库升级测试的目标 schema 版本同步至当前 v11。
-- Docker Hub 未配置发布凭据时仍执行统一镜像构建与启动验证，仅跳过镜像推送；Android Release 需要配置完整签名密钥，缺少任一密钥时停止发布。
+- Docker 镜像与 Android Release 沿用上游发布凭据要求；请求发布但缺少 Docker Hub 凭据或 Android 签名时明确失败。普通未发布的镜像构建仍可执行。
 - 修复 Web 翻译字典中重复的导航键，并让 Android 蓝牙打印 UI 回归测试在未合并语义树中查找纸张摘要，避免 Compose 语义合并导致测试误报。
 - 修复 Docker Compose CI 对 JSON 端口对象的读取，将 published/target 映射规范化后再校验，避免直接将端口字典放入集合触发 TypeError。
 - 修复 Docker Compose CI 将本地构建模板误纳入 Docker Hub 渠道标签检查的问题，仅对 Hub 部署模板验证 latest/dev 镜像标签。
@@ -100,7 +102,9 @@ bump: patch
 - 旧版本配置文件中遗留的 LCSC 合作伙伴凭据会被忽略，并在下一次保存部署设置时清除。旧版多层官方分类会迁移为三级封装节点，保留分类关系、库存数量、成本、流水及物理库位。
 - Web 和 Android 分类界面隐藏历史外部分类 ID；Android 分类标签仅打印本地完整分类路径和本地节点二维码。
 
-## [0.7.10] - 2026-11-29
+### 分支开发记录（未发布）
+
+以下新增功能继续归入 Unreleased，不作为上游已发布的 0.7.10 版本。
 
 ### Added
 - Added LCSC-oriented, extensible component classification trees, automatic package grouping, manual assignment, filament and miscellaneous inventory, Web BOM issue workflow, and typed inventory synchronization across server, Web, and Android.

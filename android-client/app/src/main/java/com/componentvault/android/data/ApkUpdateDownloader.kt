@@ -129,7 +129,7 @@ internal class ApkUpdateDownloader(context: Context) {
         const val KEY_TAG = "tag"
         const val KEY_URL = "url"
         const val UPDATE_DIR = "update"
-        const val APK_NAME = "component-manager-bh2vsq-android-release.apk"
+        const val APK_NAME = "component-vault-android-release.apk"
         const val APK_MIME = "application/vnd.android.package-archive"
     }
 }

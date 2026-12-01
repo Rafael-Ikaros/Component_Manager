@@ -302,7 +302,7 @@ The workflow decodes the keystore into a runner-local temp file and exports:
 
 `release.yml` produces:
 
-- `component-manager-bh2vsq-android-release.apk`
+- `component-vault-android-release.apk`
 - `component-vault-admin-web.zip`
 
 On changelog-driven releases, reusable workflow calls, and `v*` tag runs that

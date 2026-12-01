@@ -5,27 +5,26 @@
 
 ## 1. 应用包名与上游兼容
 
-本分支 APK 的 Android `applicationId` 是：
+APK 的 Android `applicationId` 是：
 
 ```text
 com.componentvault.android
 ```
 
-该包名与上游一致。覆盖安装还需要相同签名和满足版本号要求；本分支发布密钥不一定与上游相同。原独立包名 `com.bh2vsq.componentmanager` 的数据请先导出 PACK，再导入恢复后的应用。
+包名、更新来源和附件名称均使用上游参数。覆盖安装还需要相同签名和满足版本号要求。历史独立包名 `com.bh2vsq.componentmanager` 的数据请先导出 PACK，再导入恢复后的应用。
 源码中的 Kotlin/Compose `namespace` 仍为 `com.componentvault.android`，它用于生成 `R`、`BuildConfig` 和源码引用；
 不需要为了更换安装身份而批量重命名 Kotlin package。
 
-包名改变后，系统会将本分支版本视为一个全新的应用数据沙箱。旧安装的本地 SQLite 库存不会自动迁移；
+从其他包名迁移时，系统会将新包名视为一个全新的应用数据沙箱。旧安装的本地 SQLite 库存不会自动迁移；
 安装前建议从旧版本导出 `.pack`，再在新应用中导入。若连接同一个服务端账户，也可以登录后同步共享库存。
 
-## 2. 一次性创建 Android 发布签名
+## 2. 配置 Android 发布签名
 
-正式 APK 必须使用固定签名密钥。请在可信任的本地电脑上创建一次密钥，后续所有版本都复用同一份 keystore。
-以下示例使用 PKCS#12：
+正式 APK 必须沿用上游已有发布签名，不要为一次更新重新生成密钥。维护者将现有 keystore 配置为下方 Secrets；只有尚无既有安装的新应用才需要一次性创建密钥。新应用示例使用 PKCS#12：
 
 ```powershell
 keytool -genkeypair -v `
-  -keystore component-manager-bh2vsq-release.p12 `
+  -keystore component-vault-release.p12 `
   -storetype PKCS12 `
   -alias component-manager `
   -keyalg RSA -keysize 4096 -validity 10000
@@ -36,7 +35,7 @@ keytool -genkeypair -v `
 
 ### 配置 GitHub Secrets
 
-进入 `BH2VSQ/Component_Manager`：
+进入 `Rafael-Ikaros/Component_Manager`：
 
 `Settings → Secrets and variables → Actions → New repository secret`
 
@@ -52,13 +51,13 @@ keytool -genkeypair -v `
 PowerShell 可用下面命令生成单行 Base64 并复制到剪贴板：
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path '.\component-manager-bh2vsq-release.p12'))) | Set-Clipboard
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path '.\component-vault-release.p12'))) | Set-Clipboard
 ```
 
 Linux/macOS 可用：
 
 ```bash
-base64 -w 0 component-manager-bh2vsq-release.p12
+base64 -w 0 component-vault-release.p12
 ```
 
 工作流会在临时 Runner 目录还原 keystore，构建后由 `apksigner verify` 检查签名，并验证 APK 的 package name 必须是
@@ -82,16 +81,16 @@ git push origin v1.2.3
 
 推送 Tag 后，GitHub Actions 会检出该 Tag 的源码、设置 JDK 21 和 Android SDK、通过 Gradle Wrapper（Gradle 8.11.1）
 执行 `assembleRelease`，并上传 APK。正式版创建普通 Release；`-dev.N` 标签按版本工具配置为 prerelease。
-当前 `release.yml` 的 Tag 推送路径还会构建 Web 静态包；只需 APK 时推荐使用下方的 Android-only 手动方式。
+当前 `release.yml` 的 Tag 推送路径还会构建 Web 静态包；仅 Android 的预发布沿用上游 CHANGELOG 标记方式。
 
-### 方式 B：Actions 页面手动构建 Android-only Release
+### 方式 B：Actions 页面手动构建 Release
 
 `workflow_dispatch` 工作流必须先存在于仓库默认分支，之后才能从 Actions 页面手动启动。
 
 1. 打开仓库的 `Actions`。
 2. 选择 `Release Artifacts` 工作流。
 3. 点击 `Run workflow`。
-4. `android_only` 默认开启；`source_ref` 留空时构建当前工作流所在提交，也可填写分支、Tag 或 commit SHA。
+4. `source_ref` 留空时构建当前工作流所在提交，也可填写分支、Tag 或 commit SHA。手动入口与上游一致，默认同时构建 Android 和 Web；`android_only` 仅保留为可复用工作流输入，由 CHANGELOG 流程传入。
 5. 填写 `release_tag`（例如 `v1.2.3`）才会创建/更新 GitHub Release；留空则只生成 Actions Artifact，不发布 Release。
 6. `release_name` 和 `release_notes` 可选；不填标题时使用 Tag 名称，不填说明时使用 GitHub 自动生成的发布说明。
 
@@ -112,11 +111,15 @@ git push origin v1.2.3
 
 ## 4. 从哪里下载 APK
 
-- **GitHub Release**：`Releases` 页面中的 `component-manager-bh2vsq-android-release.apk`，可作为面向用户的长期下载地址。
+- **GitHub Release**：`Releases` 页面中的 `component-vault-android-release.apk`，可作为面向用户的长期下载地址。
 - **Actions Artifact**：打开工作流运行记录，在 Artifacts 区域下载 `android-release-apk`；适合无 Tag 的测试构建，Artifact 会按 GitHub 保存期限过期。
 
-应用内“检查更新”现在只查询 `BH2VSQ/Component_Manager`，并且只接受本仓库、相同 Tag 下的指定 APK 文件名。
+应用内“检查更新”现在只查询 `Rafael-Ikaros/Component_Manager`，并且只接受本仓库、相同 Tag 下的指定 APK 文件名。
 请勿在 Release 中随意改名，否则应用内更新检查将找不到 APK。
+
+发布同时包含 `component-vault-android-arm64-v8a-release.apk` 等单架构包；应用内下载仍使用上游通用附件名。R8 mapping 保存为独立 Actions Artifact。
+
+上游 `v0.8.0-dev.7` 对应提交为 `9ddc18b`。该提交源码默认值为 Android `versionName = "0.7.9"`、`versionCode = 32`，Web package 元数据为 `0.7.9`；本工作区保留相同默认值与覆盖逻辑。上游发布工作流读取实际 Tag，经 `tools/versioning/release_channel.py` 生成 `0.8.0-dev.7 / 800007`，再通过 `-PcomponentVersionName` 和 `-PcomponentVersionCode` 注入 Gradle。发布 APK 的版本因此是 `0.8.0-dev.7`，不是源码默认的 `0.7.9`；不能把源码默认值当成当前发布版本，也不应将其批量硬编码为预发布值。
 
 ## 5. 推荐的首次发布验收
 

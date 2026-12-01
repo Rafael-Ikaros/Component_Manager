@@ -54,7 +54,7 @@ services:
 
 Entrypoint 和命令保持镜像默认值。无需开启特权、挂载 `/var/run/docker.sock` 或添加 Updater。初次安装无需 `.env` 和预填密钥，后续在 `/setup` 初始化。
 
-`latest` 是上游正式渠道，`dev` 是上游开发渠道，固定版本需使用实际已发布的标签。**本仓库当前分支尚未发布的功能不会随上游 `latest` 自动提供。** 若要部署当前分支，可在相同 Docker 主机按[源码构建步骤](docker-standalone.md#从当前源码构建)生成 `component-vault:local`，再将 `image` 改为该本地镜像；不要为本地镜像启用强制远程拉取。
+`latest` 是上游正式渠道，`dev` 是上游开发渠道，固定版本需使用实际已发布的标签。**尚未发布的功能不会随 `latest` 自动提供。** 若要部署当前源码，可在相同 Docker 主机按[源码构建步骤](docker-standalone.md#从当前源码构建)生成 `component-vault:local`，再将 `image` 改为该本地镜像；不要为本地镜像启用强制远程拉取。
 
 ## 3. 首次初始化
 

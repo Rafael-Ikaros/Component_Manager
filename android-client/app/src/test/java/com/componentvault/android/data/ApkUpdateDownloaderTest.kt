@@ -48,7 +48,7 @@ class ApkUpdateDownloaderTest {
         assertEquals(ApkDownloadState(ApkDownloadPhase.Downloading, release.tagName, 48, 100), recreated.snapshot())
         recreated.start(release)
         assertEquals(1, shadow.requestCount)
-        assertTrue(requestShadow.destination.toString().endsWith("/update/component-manager-bh2vsq-android-release.apk"))
+        assertTrue(requestShadow.destination.toString().endsWith("/update/component-vault-android-release.apk"))
     }
 
     @Test
@@ -130,13 +130,13 @@ class ApkUpdateDownloaderTest {
         version = requireNotNull(NumericSemanticVersion.parse(tag)),
         publishedAt = "",
         releaseNotes = "",
-        pageUrl = "https://github.com/BH2VSQ/Component_Manager/releases/tag/$tag",
-        apkUrl = "https://github.com/BH2VSQ/Component_Manager/releases/download/$tag/component-manager-bh2vsq-android-release.apk",
+        pageUrl = "https://github.com/Rafael-Ikaros/Component_Manager/releases/tag/$tag",
+        apkUrl = "https://github.com/Rafael-Ikaros/Component_Manager/releases/download/$tag/component-vault-android-release.apk",
     )
 
     private fun apkFile() = File(
         requireNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)),
-        "update/component-manager-bh2vsq-android-release.apk",
+        "update/component-vault-android-release.apk",
     )
 
     private fun currentId() = context.getSharedPreferences("apk_update_download", Context.MODE_PRIVATE)

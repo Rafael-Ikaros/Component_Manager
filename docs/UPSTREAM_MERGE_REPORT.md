@@ -24,7 +24,7 @@
 
 - Android `applicationId` 恢复为上游的 `com.componentvault.android`；源码 namespace 相同。
 - 发布工作流的包名断言同步修改；T50 隔离测试包仍为 `com.componentvault.android.supvantest`。
-- 下载附件名称和更新地址保留本分支 `BH2VSQ/Component_Manager`，避免丢失本分支功能的更新渠道。附件文件名不等同于 Android 包名。
+- 合并当时曾保留分支更新来源。后续已按上游要求统一为 `Rafael-Ikaros/Component_Manager` 与 `component-vault-android-release.apk`；当前发布参数以源码和发布文档为准。
 - 覆盖已有上游应用还需相同签名和兼容的 versionCode。旧 `com.bh2vsq.componentmanager` 私有数据不会由 Android 自动迁移；先导出 PACK，保留原应用，导入并核对成功后再决定是否卸载。
 - 具体步骤见 [应用更新](app-updates.md) 与 [Android 发布](android-release-github-actions.md)。
 
