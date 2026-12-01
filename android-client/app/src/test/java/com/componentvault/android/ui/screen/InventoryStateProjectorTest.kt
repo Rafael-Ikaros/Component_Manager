@@ -55,11 +55,11 @@ class InventoryStateProjectorTest {
             ),
         )
 
-        val row = projector.inventory(InventoryFiltersUiState(location = "B"), null).list.items.single()
+        val row = projector.inventory(InventoryFiltersUiState(locationId = "B"), null).list.items.single()
         assertEquals("stocked", row.id)
         assertEquals(listOf("A", "B"), row.inStockLocationIds)
         assertEquals(emptyList(), projector.inventory(
-            InventoryFiltersUiState(location = "C"), null,
+            InventoryFiltersUiState(locationId = "C"), null,
         ).list.items.map { it.id })
         assertEquals(listOf("A", "B", "C"), projector.inventory(
             InventoryFiltersUiState(), null,
@@ -87,9 +87,9 @@ class InventoryStateProjectorTest {
         )
 
         assertEquals(listOf("depleted"), projector.inventory(
-            InventoryFiltersUiState(location = "A"), null,
+            InventoryFiltersUiState(locationId = "A"), null,
         ).list.items.map { it.id })
-        val movedRow = projector.inventory(InventoryFiltersUiState(location = "B"), null).list.items.single()
+        val movedRow = projector.inventory(InventoryFiltersUiState(locationId = "B"), null).list.items.single()
         assertEquals("moved", movedRow.id)
         assertEquals(listOf("B"), movedRow.inStockLocationIds)
         assertEquals(listOf("A", "B"), projector.inventory(
@@ -98,13 +98,24 @@ class InventoryStateProjectorTest {
     }
 
     @Test
-    fun packageFilterIsUniqueAcrossCategoriesAndCombinesWithCategoryFilter() {
-        val resistor = stocked.copy(id = "resistor-0603", category = "电阻", packageName = "0603")
-        val capacitor = stocked.copy(id = "capacitor-0603", category = "电容", packageName = "0603")
-        val capacitor0805 = stocked.copy(id = "capacitor-0805", category = "电容", packageName = "0805")
+    fun physicalLocationAndPackageStayIndependentEvenWhenTheyShareTheSameName() {
+        val resistor = stocked.copy(id = "resistor-0603", category = "电阻", packageName = "0603", location = "A")
+        val capacitor = stocked.copy(id = "capacitor-0603", category = "电容", packageName = " 0603 ", location = "B")
+        val capacitor0805 = stocked.copy(id = "capacitor-0805", category = "电容", packageName = "0805", location = "0603")
         val projector = InventoryStateProjector(
-            components = listOf(resistor, capacitor, capacitor0805),
-            movements = emptyList(), issuedQuantities = emptyMap(), locations = emptyList(), allocations = emptyList(),
+            components = listOf(resistor, capacitor, capacitor0805), movements = emptyList(),
+            issuedQuantities = emptyMap(),
+            locations = listOf(
+                StorageLocationRecord("A", "Drawer", "2026-10-18"),
+                StorageLocationRecord("B", "Drawer", "2026-10-18"),
+                StorageLocationRecord("0603", "Legacy storage", "2026-10-18"),
+            ),
+            allocations = listOf(
+                ComponentAllocationRecord(resistor.id, "A", "Drawer", 4),
+                ComponentAllocationRecord(resistor.id, "B", "Drawer", 4),
+                ComponentAllocationRecord(capacitor.id, "B", "Drawer", 8),
+                ComponentAllocationRecord(capacitor0805.id, "0603", "Legacy storage", 8),
+            ),
             warehouseFilter = WarehouseTreeRepository.ComponentFilterSnapshot(
                 categories = listOf("电容", "电阻"),
                 categoryByComponentId = mapOf(
@@ -113,20 +124,39 @@ class InventoryStateProjectorTest {
                 packageLeafIds = setOf("resistor-0603-leaf", "capacitor-0603-leaf", "capacitor-0805-leaf"),
             ),
         )
+        fun rows(filters: InventoryFiltersUiState) = projector.inventory(filters, null).list.items.map { it.id }.toSet()
+        val initial = InventoryFiltersUiState(query = "C1")
+        val resistorFilters = initial.copy(category = "电阻", locationId = "B", packageName = "0603")
+        assertEquals(listOf("0603", "A", "B"), projector.inventory(initial, null).availableLocations)
+        assertEquals(listOf("0603", "0805"), projector.inventory(initial, null).availablePackages)
+        assertEquals(listOf("0603"), projector.inventory(resistorFilters, null).availablePackages)
+        assertEquals(setOf(capacitor0805.id), rows(InventoryFiltersUiState(locationId = "0603")))
+        assertEquals(setOf(resistor.id, capacitor.id), rows(InventoryFiltersUiState(packageName = "0603")))
+        assertEquals(setOf(resistor.id, capacitor.id), rows(InventoryFiltersUiState(locationId = "B", packageName = "0603")))
+        assertEquals(setOf(resistor.id), rows(resistorFilters))
+        assertEquals(resistorFilters.copy(category = "电容"), projector.changeCategory(resistorFilters, "电容"))
+        val incompatible = resistorFilters.copy(category = "电容", packageName = "0805")
+        assertEquals(resistorFilters.copy(packageName = null), projector.changeCategory(incompatible, "电阻"))
 
-        assertEquals(listOf("0603", "0805"), projector.inventory(InventoryFiltersUiState(), null).availableLocations)
-        assertEquals(listOf("0603"), projector.inventory(InventoryFiltersUiState(category = "电阻"), null).availableLocations)
-        assertEquals(listOf("0603", "0805"), projector.inventory(InventoryFiltersUiState(category = "电容"), null).availableLocations)
-        assertEquals(
-            listOf("capacitor-0603"),
-            projector.inventory(InventoryFiltersUiState(category = "电容", location = "0603"), null).list.items.map { it.id },
+        assertEquals(initial, projector.restoreLegacyLocation(initial, "0603"), "Ambiguous old IDs must not silently filter")
+        assertEquals(initial.copy(locationId = "A"), projector.restoreLegacyLocation(initial, "A"))
+        assertEquals(initial.copy(packageName = "0805"), projector.restoreLegacyLocation(initial, "0805"))
+        assertEquals(initial, projector.restoreLegacyLocation(initial, "unknown"))
+    }
+
+    @Test
+    fun packagesRemainSelectableWithoutWarehouseTreeAndLegacyLocationDoesNotBecomePackage() {
+        val projector = InventoryStateProjector(
+            components = listOf(stocked, low.copy(packageName = "soT-23", location = "SOT-23")),
+            movements = emptyList(), issuedQuantities = emptyMap(), locations = emptyList(), allocations = emptyList(),
         )
-        // Changing the first-level category does not erase the selected package;
-        // the intersection simply has no results when that package is absent.
-        assertEquals(
-            emptyList(),
-            projector.inventory(InventoryFiltersUiState(category = "电阻", location = "0805"), null).list.items,
-        )
+        val initial = InventoryFiltersUiState()
+        assertEquals(listOf("SOT-23"), projector.inventory(initial, null).availablePackages)
+        assertEquals(initial.copy(locationId = "SOT-23"), projector.restoreLegacyLocation(initial, "SOT-23"))
+        assertEquals(setOf(low.id, stocked.id), projector.inventory(
+            initial.copy(packageName = "sot-23"), null,
+        ).list.items.map { it.id }.toSet())
+        assertEquals(low.id, projector.inventory(initial.copy(locationId = "SOT-23"), null).list.items.single().id)
     }
 
     @Test

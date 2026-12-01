@@ -14,6 +14,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,8 +30,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +47,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -120,6 +123,8 @@ internal fun InventoryScreen(
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
+    onPackageChange: (String?) -> Unit = {},
+    onClearFilters: () -> Unit = {},
     onScanInventory: () -> Unit = {},
     onSortChange: (InventorySortOption) -> Unit,
     onSelectComponent: (String) -> Unit,
@@ -144,6 +149,8 @@ internal fun InventoryScreen(
         onStockFilterChange = onStockFilterChange,
         onCategoryChange = onCategoryChange,
         onLocationChange = onLocationChange,
+        onPackageChange = onPackageChange,
+        onClearFilters = onClearFilters,
         onScanInventory = onScanInventory,
         onSortChange = onSortChange,
         onSelectComponent = onSelectComponent,
@@ -172,6 +179,8 @@ internal fun InventoryContent(
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
+    onPackageChange: (String?) -> Unit = {},
+    onClearFilters: () -> Unit = {},
     onScanInventory: () -> Unit = {},
     onSortChange: (InventorySortOption) -> Unit,
     onSelectComponent: (String) -> Unit,
@@ -237,6 +246,8 @@ internal fun InventoryContent(
                             onStockFilterChange = onStockFilterChange,
                             onCategoryChange = onCategoryChange,
                             onLocationChange = onLocationChange,
+                            onPackageChange = onPackageChange,
+                            onClearFilters = onClearFilters,
                             onScanInventory = onScanInventory,
                             onSortChange = onSortChange,
                             onSelectComponent = { componentId ->
@@ -303,6 +314,8 @@ internal fun InventoryContent(
             onStockFilterChange = onStockFilterChange,
             onCategoryChange = onCategoryChange,
             onLocationChange = onLocationChange,
+            onPackageChange = onPackageChange,
+            onClearFilters = onClearFilters,
             onScanInventory = onScanInventory,
             onSortChange = onSortChange,
             onSelectComponent = { componentId ->
@@ -384,6 +397,8 @@ private fun InventoryListPane(
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
+    onPackageChange: (String?) -> Unit = {},
+    onClearFilters: () -> Unit = {},
     onScanInventory: () -> Unit,
     onSortChange: (InventorySortOption) -> Unit,
     onSelectComponent: (String) -> Unit,
@@ -432,6 +447,7 @@ private fun InventoryListPane(
                     onStockFilterChange = onStockFilterChange,
                     onCategoryChange = onCategoryChange,
                     onLocationChange = onLocationChange,
+                    onPackageChange = onPackageChange,
                     onSortChange = onSortChange,
                     lowStockCount = lowStockCount,
                 )
@@ -506,11 +522,22 @@ private fun InventoryListPane(
         }
         if (uiState.list.items.isEmpty()) {
             item {
-                EmptyPane(if (uiState.totalComponentCount == 0) {
-                    stringResource(R.string.batch_transfer_inventory_empty)
-                } else {
-                    strings.common.emptyNoComponentsMatchFilter
-                })
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    EmptyPane(if (uiState.totalComponentCount == 0) {
+                        stringResource(R.string.batch_transfer_inventory_empty)
+                    } else {
+                        strings.common.emptyNoComponentsMatchFilter
+                    })
+                    val filters = uiState.filters
+                    if (uiState.isLoaded && uiState.totalComponentCount > 0 &&
+                        (filters.query.isNotBlank() || filters.stockFilter != InventoryStockFilter.All ||
+                            filters.category != null || filters.locationId != null || filters.packageName != null)
+                    ) {
+                        TextButton(onClick = onClearFilters, modifier = Modifier.testTag("inventory_clear_filters")) {
+                            Text(stringResource(R.string.inventory_ui_clear_filters))
+                        }
+                    }
+                }
             }
         } else {
             items(uiState.list.items, key = { it.id }) { item ->
@@ -556,7 +583,7 @@ private fun InventoryListPane(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InventoryFilterHeader(
     uiState: InventoryScreenUiState,
@@ -565,6 +592,7 @@ internal fun InventoryFilterHeader(
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
+    onPackageChange: (String?) -> Unit = {},
     onSortChange: (InventorySortOption) -> Unit,
     lowStockCount: Int? = null,
 ) {
@@ -610,111 +638,179 @@ internal fun InventoryFilterHeader(
                 }
             },
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("inventory_filter_bar"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            InventoryFilterButton(
-                value = strings.inventory.filterAll,
-                selected = uiState.filters.stockFilter == InventoryStockFilter.All,
-                onClick = { onStockFilterChange(InventoryStockFilter.All) },
-            )
-            InventoryFilterButton(
-                value = strings.inventory.filterLowStock,
-                selected = uiState.filters.stockFilter == InventoryStockFilter.LowStock,
-                warning = true,
-                count = lowStockCount,
-                onClick = { onStockFilterChange(InventoryStockFilter.LowStock) },
-            )
-            InventoryDropdownFilters(
-                uiState = uiState, category = uiState.filters.category,
-                location = uiState.filters.location, sort = uiState.filters.sort,
-                onCategoryChange = onCategoryChange, onLocationChange = onLocationChange,
-                onSortChange = onSortChange,
-            )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compact = maxWidth < 480.dp || LocalDensity.current.fontScale > 1.25f
+            var showFilters by rememberSaveable { mutableStateOf(false) }
+            val filters = uiState.filters
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().testTag("inventory_filter_bar"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    InventoryFilterButton(
+                        value = strings.inventory.filterAll,
+                        selected = filters.stockFilter == InventoryStockFilter.All,
+                        onClick = { onStockFilterChange(InventoryStockFilter.All) },
+                    )
+                    InventoryFilterButton(
+                        value = strings.inventory.filterLowStock,
+                        selected = filters.stockFilter == InventoryStockFilter.LowStock,
+                        warning = true,
+                        count = lowStockCount,
+                        onClick = { onStockFilterChange(InventoryStockFilter.LowStock) },
+                    )
+                    if (compact) {
+                        InventoryFilterButton(
+                            value = stringResource(R.string.inventory_ui_filters),
+                            selected = showFilters,
+                            onClick = {
+                                focusManager.clearFocus()
+                                showFilters = true
+                            },
+                            modifier = Modifier.testTag("inventory_filter_panel_button"),
+                            dropdown = true,
+                        )
+                    } else {
+                        InventoryDropdownFilters(uiState, onCategoryChange, onLocationChange, onPackageChange, onSortChange)
+                    }
+                }
+                if (compact && (filters.category != null || filters.locationId != null || filters.packageName != null)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        filters.category?.let {
+                            ActiveInventoryFilter(strings.inventory.filterCategoryLabel, localizedCategoryLabel(it),
+                                "inventory_remove_category") { onCategoryChange(null) }
+                        }
+                        filters.locationId?.let {
+                            ActiveInventoryFilter(strings.inventory.filterLocationLabel, inventoryFilterLocationName(it, uiState.storageLocations),
+                                "inventory_remove_location") { onLocationChange(null) }
+                        }
+                        filters.packageName?.let {
+                            ActiveInventoryFilter(stringResource(R.string.filter_package_label), it,
+                                "inventory_remove_package") { onPackageChange(null) }
+                        }
+                    }
+                }
+                if (uiState.packageClearedForCategory && !(compact && showFilters)) {
+                    PackageClearedNotice()
+                }
+            }
+            if (compact && showFilters) {
+                AlertDialog(
+                    onDismissRequest = { showFilters = false },
+                    modifier = Modifier.testTag("inventory_filter_panel"),
+                    title = { Text(stringResource(R.string.inventory_ui_filters)) },
+                    text = {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            InventoryDropdownFilters(uiState, onCategoryChange, onLocationChange, onPackageChange,
+                                onSortChange, fullWidth = true)
+                            if (uiState.packageClearedForCategory) PackageClearedNotice()
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showFilters = false }) {
+                            Text(stringResource(R.string.inventory_ui_filters_done))
+                        }
+                    },
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun PackageClearedNotice() {
+    Text(
+        stringResource(R.string.inventory_ui_incompatible_package_cleared),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+private fun inventoryFilterLocationName(id: String, locations: List<StorageLocationRecord>): String {
+    val name = locations.firstOrNull { !it.deleted && it.id == id }?.name?.trim()
+        ?.takeIf { it.isNotBlank() } ?: return id
+    return if (!name.equals(id, ignoreCase = true) &&
+        locations.count { !it.deleted && it.name.trim().equals(name, ignoreCase = true) } > 1
+    ) "$name ($id)" else name
+}
+
+@Composable
+private fun ActiveInventoryFilter(label: String, value: String, tag: String, onRemove: () -> Unit) {
+    val remove = stringResource(R.string.inventory_ui_remove_filter, label, value)
+    TextButton(
+        onClick = onRemove,
+        modifier = Modifier.testTag(tag).semantics { contentDescription = remove },
+    ) {
+        Text("$label: $value", maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
+        Icon(painterResource(R.drawable.v2_x), contentDescription = null,
+            modifier = Modifier.padding(start = 3.dp).size(14.dp))
     }
 }
 
 @Composable
 private fun InventoryDropdownFilters(
     uiState: InventoryScreenUiState,
-    category: String?,
-    location: String?,
-    sort: InventorySortOption,
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
+    onPackageChange: (String?) -> Unit,
     onSortChange: (InventorySortOption) -> Unit,
+    fullWidth: Boolean = false,
 ) {
     val strings = vaultStrings()
-    var categoryMenuExpanded by rememberSaveable { mutableStateOf(false) }
-    var locationMenuExpanded by rememberSaveable { mutableStateOf(false) }
-    var sortMenuExpanded by rememberSaveable { mutableStateOf(false) }
-    val categoryValue = category?.let { localizedCategoryLabel(it) } ?: strings.inventory.filterCategoryAll
-    val locationValue = location?.let { selected ->
-        if (uiState.availableLocations.any { it.equals(selected, ignoreCase = true) }) selected
-        else displayLocationName(selected, uiState.storageLocations, strings.common.labelNotConfigured)
-    } ?: strings.inventory.filterLocationAll
-    FilterMenuButton(
+    val filters = uiState.filters
+    val modifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier
+    StringInventoryFilter(
         label = strings.inventory.filterCategoryLabel,
-        value = categoryValue,
-        visibleValue = if (category == null) stringResource(R.string.filter_category_compact_all) else categoryValue,
-        expanded = categoryMenuExpanded,
-        onExpandedChange = { categoryMenuExpanded = it },
-    ) {
-        DropdownMenuItem(
-            text = { FilterMenuItemText(strings.inventory.filterCategoryAll) },
-            onClick = {
-                onCategoryChange(null)
-                categoryMenuExpanded = false
-            },
-        )
-        uiState.availableCategories.forEach { category ->
-            DropdownMenuItem(
-                text = { FilterMenuItemText(localizedCategoryLabel(category)) },
-                onClick = {
-                    onCategoryChange(category)
-                    categoryMenuExpanded = false
-                },
-            )
-        }
-    }
-    FilterMenuButton(
+        allLabel = strings.inventory.filterCategoryAll,
+        value = filters.category,
+        options = uiState.availableCategories,
+        name = { localizedCategoryLabel(it) },
+        onChange = onCategoryChange,
+        modifier = modifier,
+        tag = "inventory_filter_category",
+    )
+    StringInventoryFilter(
         label = strings.inventory.filterLocationLabel,
-        value = locationValue,
-        visibleValue = if (location == null) stringResource(R.string.filter_location_compact_all) else locationValue,
-        expanded = locationMenuExpanded,
-        onExpandedChange = { locationMenuExpanded = it },
-    ) {
-        DropdownMenuItem(
-            text = { FilterMenuItemText(strings.inventory.filterLocationAll) },
-            onClick = {
-                onLocationChange(null)
-                locationMenuExpanded = false
-            },
-        )
-        uiState.availableLocations.forEach { location ->
-            DropdownMenuItem(
-                text = { FilterMenuItemText(if (uiState.storageLocations.any { it.id == location }) displayLocationName(location, uiState.storageLocations, strings.common.labelNotConfigured) else location) },
-                onClick = {
-                    onLocationChange(location)
-                    locationMenuExpanded = false
-                },
-            )
-        }
-    }
+        allLabel = strings.inventory.filterLocationAll,
+        value = filters.locationId,
+        options = uiState.availableLocations,
+        name = { inventoryFilterLocationName(it, uiState.storageLocations) },
+        onChange = onLocationChange,
+        modifier = modifier,
+        tag = "inventory_filter_location",
+    )
+    StringInventoryFilter(
+        label = stringResource(R.string.filter_package_label),
+        allLabel = stringResource(R.string.filter_package_all),
+        value = filters.packageName,
+        options = uiState.availablePackages,
+        name = { it },
+        onChange = onPackageChange,
+        modifier = modifier,
+        tag = "inventory_filter_package",
+    )
+    var sortMenuExpanded by remember { mutableStateOf(false) }
     FilterMenuButton(
         label = strings.inventory.filterSortLabel,
-        value = inventorySortLabel(sort),
+        value = inventorySortLabel(filters.sort),
         visibleValue = strings.inventory.filterSortLabel,
         expanded = sortMenuExpanded,
         onExpandedChange = { sortMenuExpanded = it },
+        modifier = modifier.testTag("inventory_filter_sort"),
     ) {
         InventorySortOption.entries.forEach { option ->
             DropdownMenuItem(
                 text = { FilterMenuItemText(inventorySortLabel(option)) },
-                trailingIcon = if (option == sort) {
+                trailingIcon = if (option == filters.sort) {
                     { Icon(painterResource(R.drawable.v2_check), contentDescription = null, modifier = Modifier.size(16.dp)) }
                 } else null,
                 onClick = {
@@ -727,12 +823,47 @@ private fun InventoryDropdownFilters(
 }
 
 @Composable
+private fun StringInventoryFilter(
+    label: String,
+    allLabel: String,
+    value: String?,
+    options: List<String>,
+    name: @Composable (String) -> String,
+    onChange: (String?) -> Unit,
+    modifier: Modifier,
+    tag: String,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val shown = if (value == null) allLabel else name(value)
+    FilterMenuButton(
+        label = label,
+        value = shown,
+        visibleValue = if (value == null) allLabel else "$label: $shown",
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier.testTag(tag),
+    ) {
+        DropdownMenuItem(text = { FilterMenuItemText(allLabel) }, onClick = {
+            onChange(null)
+            expanded = false
+        })
+        options.forEach { option ->
+            DropdownMenuItem(text = { FilterMenuItemText(name(option)) }, onClick = {
+                onChange(option)
+                expanded = false
+            })
+        }
+    }
+}
+
+@Composable
 private fun FilterMenuButton(
     label: String,
     value: String,
     visibleValue: String = value,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
     menuContent: @Composable ColumnScope.() -> Unit,
 ) {
     val configuration = LocalConfiguration.current
@@ -744,7 +875,7 @@ private fun FilterMenuButton(
             value = visibleValue,
             selected = expanded,
             onClick = { onExpandedChange(true) },
-            modifier = Modifier.widthIn(max = maxMenuWidth).semantics { contentDescription = "$label: $value" },
+            modifier = modifier.widthIn(max = maxMenuWidth).semantics { contentDescription = "$label: $value" },
             dropdown = true,
         )
         DropdownMenu(

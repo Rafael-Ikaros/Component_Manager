@@ -1,5 +1,7 @@
 import { useMemo, useState, type ChangeEvent } from "react";
-import { FileUp, PackageCheck, Plus, Save, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ChevronRight, FileUp, PackageCheck, Plus, Save, Trash2 } from "lucide-react";
+import { newBomLine, useBomDraft, type BomLine } from "@/components/layout/bom-workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,26 +10,26 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useAuth } from "@/hooks/use-auth";
 import { importBomFile, postJson } from "@/lib/api";
+import { BOM_PRESETS_PATH, hasBomPermission } from "@/lib/bom-navigation";
+import { useI18n } from "@/lib/i18n";
+import { createRequestId } from "@/lib/request-id";
 
-type BomLine = { id: string; sku: string; name: string; model: string; package_name: string; quantity_per_set: number; reference: string; component_id?: string | null; excluded?: boolean };
 type PreviewLine = { line_id: string; sku: string | null; name: string | null; model: string | null; package_name: string | null; quantity_per_set: number; requested: number; excluded: boolean; matched: boolean; available: number; shortage: number; reference: string | null; component: null | { id: string; sku: string; name: string; category: string; package_name: string; updated_at: string; inventory_managed: boolean; allocations: { location_id: string; quantity: number }[] } };
 type BomPreview = { project_name: string; production_sets: number; lines: PreviewLine[]; matched_count: number; unmatched_count: number; shortage_count: number; can_issue: boolean; total_requested: number };
 type PresetContent = { project_name: string; production_sets: number; lines: Array<{ id: string; sku: string | null; name: string | null; model: string | null; package_name: string | null; quantity_per_set: number; selection: string | null; excluded: boolean }> };
 type PresetResponse = { presets: Array<{ id: string; name: string; deleted: boolean; content: PresetContent | null }> };
 
-const newLine = (): BomLine => ({ id: crypto.randomUUID(), sku: "", name: "", model: "", package_name: "", quantity_per_set: 1, reference: "" });
-
 export function BomManagementPage() {
-  const { session } = useAuth();
+  const { session, identity } = useAuth();
+  const { t } = useI18n();
+  const canWriteBom = hasBomPermission(identity, "bom.write");
+  const canIssueBom = hasBomPermission(identity, "bom.issue");
   const presets = useAdminResource<PresetResponse>("/admin-api/bom-presets");
-  const [projectName, setProjectName] = useState("新项目");
-  const [productionSets, setProductionSets] = useState("1");
-  const [lines, setLines] = useState<BomLine[]>([newLine()]);
+  const { projectName, setProjectName, productionSets, setProductionSets, lines, setLines, presetName, setPresetName } = useBomDraft();
   const [preview, setPreview] = useState<BomPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [presetName, setPresetName] = useState("");
 
   const payload = useMemo(() => ({ project_name: projectName.trim(), production_sets: Number(productionSets), lines }), [projectName, productionSets, lines]);
 
@@ -38,7 +40,7 @@ export function BomManagementPage() {
 
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (!file || !session) return;
+    if (!file || !session || !canWriteBom) return;
     setBusy(true); setError(null); setMessage(null);
     try {
       const imported = await importBomFile<{ source_name: string; project_name: string; production_sets: number; lines: BomLine[] }>(session, file);
@@ -49,7 +51,7 @@ export function BomManagementPage() {
   }
 
   async function runPreview() {
-    if (!session) return;
+    if (!session || !canWriteBom) return;
     setBusy(true); setError(null); setMessage(null);
     try {
       const result = await postJson<BomPreview>(session, "/admin-api/bom/preview", payload);
@@ -59,12 +61,12 @@ export function BomManagementPage() {
   }
 
   async function issue() {
-    if (!session || !preview?.can_issue) return;
+    if (!session || !canIssueBom || !preview?.can_issue) return;
     const expected_updated_at = Object.fromEntries(preview.lines.flatMap((line) => line.component ? [[line.component.id, line.component.updated_at]] : []));
     setBusy(true); setError(null); setMessage(null);
     try {
       const result = await postJson<{ project_name: string; replayed: boolean; issued: Array<{ sku: string; name: string; quantity: number; remaining: number }>; movement_count: number }>(session, "/admin-api/bom/issue", {
-        ...payload, request_id: `web-bom-${crypto.randomUUID()}`, expected_updated_at,
+        ...payload, request_id: `web-bom-${createRequestId()}`, expected_updated_at,
       });
       setMessage(`BOM 出库完成：${result.issued.length} 种元件，生成 ${result.movement_count} 条库存流水。`);
       setPreview(null); await runPreview();
@@ -73,10 +75,10 @@ export function BomManagementPage() {
   }
 
   async function savePreset() {
-    if (!session || !presetName.trim()) return;
+    if (!session || !canWriteBom || !presetName.trim()) return;
     setBusy(true); setError(null); setMessage(null);
     try {
-      await postJson(session, "/admin-api/bom/presets", { id: `web-preset-${crypto.randomUUID()}`, name: presetName.trim(), content: payload });
+      await postJson(session, "/admin-api/bom/presets", { id: `web-preset-${createRequestId()}`, name: presetName.trim(), content: payload });
       setMessage("BOM 预设已保存，并可通过现有多设备 BOM 同步协议共享。"); setPresetName(""); await presets.reload();
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
@@ -95,6 +97,7 @@ export function BomManagementPage() {
       <h2 className="text-2xl font-semibold tracking-tight lg:text-3xl">BOM 配料与出库</h2>
       <p className="max-w-3xl text-sm text-slate-600">导入 BOM，匹配元件库存与物理库位，检查缺料后原子化批量出库。预览阶段不会修改库存。</p>
     </header>
+    {!canWriteBom ? <Alert><AlertDescription>{t("当前账户不能导入、预览或保存 BOM。")}</AlertDescription></Alert> : null}
     {error ? <Alert variant="destructive"><AlertTitle>操作失败</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
     {message ? <Alert><AlertDescription>{message}</AlertDescription></Alert> : null}
 
@@ -103,13 +106,26 @@ export function BomManagementPage() {
       <CardContent className="grid gap-3 md:grid-cols-3">
         <label className="space-y-1 text-sm"><span className="font-medium">项目名称</span><Input value={projectName} onChange={(event) => { setProjectName(event.target.value); setPreview(null); }}/></label>
         <label className="space-y-1 text-sm"><span className="font-medium">生产套数</span><Input type="number" min="1" step="1" value={productionSets} onChange={(event) => { setProductionSets(event.target.value); setPreview(null); }}/></label>
-        <label className="space-y-1 text-sm"><span className="font-medium">导入 BOM 文件</span><Input type="file" accept=".xlsx,.xlsm,.csv" onChange={(event) => void importFile(event)} disabled={busy}/></label>
-        <label className="space-y-1 text-sm md:col-span-3"><span className="font-medium">载入已有预设</span><select className="min-h-10 w-full rounded-md border bg-background px-3 text-sm" defaultValue="" onChange={(event) => loadPreset(event.target.value)}><option value="">选择 BOM 预设</option>{(presets.data?.presets ?? []).filter((preset) => !preset.deleted && preset.content).map((preset) => <option key={preset.id} value={preset.id}>{preset.name} · {preset.content?.project_name}</option>)}</select></label>
+        <label className="space-y-1 text-sm"><span className="font-medium">导入 BOM 文件</span><Input type="file" accept=".xlsx,.xlsm,.csv" onChange={(event) => void importFile(event)} disabled={busy || !canWriteBom}/></label>
+        <div className="space-y-1 md:col-span-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <label htmlFor="bom-load-preset" className="text-sm font-medium">{t("载入已有预设")}</label>
+            <Link to={BOM_PRESETS_PATH} className="inline-flex min-h-11 items-center gap-0.5 rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring lg:hidden">
+              {t("查看已保存预设")}<ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+            </Link>
+          </div>
+          <select id="bom-load-preset" className="min-h-10 w-full rounded-md border bg-background px-3 text-sm" defaultValue="" onChange={(event) => loadPreset(event.target.value)}>
+            <option value="">{t("选择 BOM 预设")}</option>
+            {(presets.data?.presets ?? []).filter((preset) => !preset.deleted && preset.content).map((preset) =>
+              <option key={preset.id} value={preset.id}>{preset.name} · {preset.content?.project_name}</option>
+            )}
+          </select>
+        </div>
       </CardContent>
     </Card>
 
     <Card>
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0"><div><CardTitle>BOM 需求行</CardTitle><CardDescription>支持按立创料号精确匹配，也可指定库存元件 ID。</CardDescription></div><Button variant="outline" size="sm" onClick={() => { setLines((current) => [...current, newLine()]); setPreview(null); }}><Plus className="mr-1 h-4 w-4"/>添加行</Button></CardHeader>
+      <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0"><div><CardTitle>BOM 需求行</CardTitle><CardDescription>支持按立创料号精确匹配，也可指定库存元件 ID。</CardDescription></div><Button variant="outline" size="sm" onClick={() => { setLines((current) => [...current, newBomLine()]); setPreview(null); }}><Plus className="mr-1 h-4 w-4"/>添加行</Button></CardHeader>
       <CardContent className="space-y-3">
         {lines.map((line, index) => <div key={line.id} className="grid gap-2 rounded-lg border p-3 md:grid-cols-[1fr_1fr_1fr_1fr_110px_1fr_44px]">
           <label className="space-y-1 text-xs"><span>立创料号 / SKU</span><Input value={line.sku} onChange={(event) => changeLine(line.id, { sku: event.target.value })} placeholder="Cxxxx"/></label>
@@ -123,9 +139,9 @@ export function BomManagementPage() {
           <label className="flex items-center gap-2 text-xs md:col-span-7"><input type="checkbox" checked={!!line.excluded} onChange={(event) => changeLine(line.id, { excluded: event.target.checked })}/>将此 BOM 行标记为不参与出库</label>
         </div>)}
         <div className="flex flex-wrap items-end gap-2 border-t pt-3">
-          <Button onClick={() => void runPreview()} disabled={busy || !projectName.trim() || !lines.length}><FileUp className="mr-2 h-4 w-4"/>匹配库存并预览</Button>
+          <Button onClick={() => void runPreview()} disabled={busy || !canWriteBom || !projectName.trim() || !lines.length}><FileUp className="mr-2 h-4 w-4"/>匹配库存并预览</Button>
           <Input className="max-w-xs" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder="保存为预设名称"/>
-          <Button variant="outline" onClick={() => void savePreset()} disabled={busy || !presetName.trim()}><Save className="mr-2 h-4 w-4"/>保存预设</Button>
+          <Button variant="outline" onClick={() => void savePreset()} disabled={busy || !canWriteBom || !presetName.trim()}><Save className="mr-2 h-4 w-4"/>保存预设</Button>
         </div>
       </CardContent>
     </Card>
@@ -137,7 +153,7 @@ export function BomManagementPage() {
           <Metric label="匹配成功" value={preview.matched_count}/><Metric label="未匹配" value={preview.unmatched_count}/><Metric label="缺料行" value={preview.shortage_count}/><Metric label="总需求" value={preview.total_requested}/>
         </div>
         <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>需求</TableHead><TableHead>匹配库存元件</TableHead><TableHead>请求数量</TableHead><TableHead>可用数量</TableHead><TableHead>缺料</TableHead><TableHead>物理库位</TableHead></TableRow></TableHeader><TableBody>{preview.lines.map((line) => <TableRow key={line.line_id}><TableCell className="min-w-40"><div className="font-medium">{line.sku || line.name || line.model || line.line_id}</div><div className="text-xs text-muted-foreground">{line.reference || line.package_name || ""}</div></TableCell><TableCell className="min-w-44">{line.component ? <><div className="font-medium">{line.component.name}</div><div className="text-xs text-muted-foreground">{line.component.sku} · {line.component.package_name}</div></> : line.excluded ? "已排除" : "未匹配"}</TableCell><TableCell>{line.excluded ? "不出库" : line.requested}</TableCell><TableCell>{line.available}</TableCell><TableCell className={line.shortage ? "font-semibold text-destructive" : "text-muted-foreground"}>{line.shortage}</TableCell><TableCell>{line.component?.allocations.length ? line.component.allocations.map((item) => `${item.location_id}: ${item.quantity}`).join("，") : "未分配封装库位"}</TableCell></TableRow>)}</TableBody></Table></div>
-        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">出库时会再次检查库存版本和数量，所有元件及流水在同一事务中提交。</p><Button onClick={() => void issue()} disabled={busy || !preview.can_issue}><PackageCheck className="mr-2 h-4 w-4"/>确认 BOM 批量出库</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">出库时会再次检查库存版本和数量，所有元件及流水在同一事务中提交。</p><Button onClick={() => void issue()} disabled={busy || !canIssueBom || !preview.can_issue}><PackageCheck className="mr-2 h-4 w-4"/>确认 BOM 批量出库</Button></div>
       </CardContent>
     </Card> : null}
   </section>;
