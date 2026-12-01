@@ -21,6 +21,16 @@
       <div class="row"><button class="primary" type="submit">登录</button></div>
     </form>
   </section>
+  <section id="legacyCard" class="card" hidden>
+    <h2>旧版升级：设置管理员密码</h2>
+    <p>请输入原管理员 API Token 设置首个登录密码。现有令牌、库存和其他服务器设置不会改变。</p>
+    <form id="legacyForm">
+      <div class="field"><label for="legacyToken">管理员 API Token</label><input id="legacyToken" type="password" autocomplete="off" maxlength="4096" required></div>
+      <div class="field"><label for="legacyUsername">管理员用户名</label><input id="legacyUsername" autocomplete="username" value="admin" minlength="3" maxlength="120" required></div>
+      <div class="field"><label for="legacyPassword">管理员密码</label><input id="legacyPassword" type="password" autocomplete="new-password" minlength="10" maxlength="256" required></div>
+      <div class="row"><button class="primary" type="submit">设置密码并登录</button></div>
+    </form>
+  </section>
   <form id="configuration" hidden>
     <section class="card"><h2>管理员账户</h2><p>首次设置时请创建真正的管理员用户名和密码。管理员 API Token 作为设备、自动化及旧版本客户端凭据保留。</p><div class="field"><label for="adminUsername">管理员用户名</label><input id="adminUsername" autocomplete="username" minlength="3" maxlength="120" required></div><div class="field"><label for="adminPassword">管理员密码</label><input id="adminPassword" type="password" autocomplete="new-password" minlength="10" maxlength="256"><p class="hint" id="adminPasswordHelp">首次设置必填，至少 10 个字符。已设置时留空表示保持原密码。</p></div><h2>设备与兼容凭据</h2><p id="tokenHelp">生成令牌，或填写至少 16 个可见 ASCII 字符。</p>
       <div class="field"><label for="apiToken">管理员 API Token</label><input id="apiToken" type="password" autocomplete="new-password" aria-describedby="tokenHelp tokenLock"><p id="tokenLock" class="hint" hidden>此项为只读。要更改令牌，请更新 API_TOKEN 环境变量并重新创建容器。</p></div>
@@ -49,6 +59,15 @@
     '管理管理员凭据、Web 管理台访问和运行日志。':'Manage administrator credentials, Web console access, and operational logs.',
     '正在检查服务端状态…':'Checking server status…',
     '管理员登录':'Administrator sign-in',
+    '旧版升级：设置管理员密码':'Upgrade setup: create an administrator password',
+    '请输入原管理员 API Token 设置首个登录密码。现有令牌、库存和其他服务器设置不会改变。':'Enter the existing administrator API Token to set the first sign-in password. The token, inventory, and other server settings will not change.',
+    '设置密码并登录':'Set password and sign in',
+    '检测到仅配置了 API Token 的旧版部署，请先设置管理员密码。':'This installation only has an API Token. Set the administrator password first.',
+    '无法设置管理员密码。请核对原管理员 API Token；如已设置密码，请刷新后登录。':'Could not set the administrator password. Check the existing administrator API Token. If a password has already been set, refresh and sign in.',
+    '旧版部署仍在使用默认 Token。请先在宿主机设置非默认的 API_TOKEN 并重启，再回来设置管理员密码。':'This installation is still using the default token. Set a non-default API_TOKEN on the host, restart the server, and then create the administrator password.',
+    '密码已设置。请使用新密码登录。':'Password set. Sign in with your new password.',
+    '已通过管理员账户登录。':'Signed in as the administrator.',
+    '登录失败，请检查管理员用户名和密码。':'Sign-in failed. Check the administrator username and password.',
     '使用服务端配置的管理员用户名和密码登录。API Token 仅用于设备及自动化兼容。':'Sign in with the administrator username and password. API tokens are reserved for device and automation compatibility.',
     '管理员 API Token':'Administrator API Token', '管理员用户名':'Administrator username', '管理员密码':'Administrator password', '登录':'Sign in', '显示令牌':'Show token', '隐藏令牌':'Hide token',
     '在哪里查找管理员令牌？':'Where can I find the administrator token?',
@@ -141,17 +160,17 @@
   window.addEventListener('languagechange', () => { if (languageChoice === 'system') applyLanguage(); });
   // Resolve relative to the page so a reverse-proxy path prefix also works.
   const base = location.pathname.replace(/\/$/, '').replace(/\/setup$/, '');
-  let token = '', configured = false, locked = [], sessionCsrf = ''; 
+  let token = '', configured = false, locked = [], sessionCsrf = '';
   applyLanguage();
   async function request(path, options = {}) {
     const method = (options.method || 'GET').toUpperCase();
-    const response = await fetch(base + path, {...options, credentials:'include', headers: {...(token ? {Authorization:'Bearer ' + token} : {}), ...(sessionCsrf && !['GET','HEAD','OPTIONS'].includes(method) ? {'X-CSRF-Token':sessionCsrf} : {}), ...(options.body ? {'Content-Type':'application/json'} : {})}, signal: AbortSignal.timeout(15000)});
+    const response = await fetch(base + path, {...options, credentials:'include', headers: {...(token ? {Authorization:'Bearer ' + token} : {}), ...(sessionCsrf && !['GET','HEAD','OPTIONS'].includes(method) ? {'X-CSRF-Token':sessionCsrf} : {}), ...(options.body ? {'Content-Type':'application/json'} : {}), ...options.headers}, signal: AbortSignal.timeout(15000)});
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : translate('请求未成功，请检查配置。HTTP ') + response.status);
     return body;
   }
   function renderConfig(data) {
-    el('configuration').hidden = false; el('loginCard').hidden = true;
+    el('configuration').hidden = false; el('loginCard').hidden = true; el('legacyCard').hidden = true;
     el('filesCard').hidden = !configured; el('logout').hidden = !configured;
     locked = data.environment_overrides || [];
     el('apiToken').value = configured ? token : el('apiToken').value;
@@ -183,18 +202,50 @@
   }
   async function start() {
     try { const state = await request('/setup/status'); configured = state.configured;
-      if (configured) { el('loginCard').hidden = false; applyLanguage(); message('服务端已配置。请登录以管理配置或查看日志。'); }
+      if (state.legacy_admin_requires_token) {
+        applyLanguage(); message('旧版部署仍在使用默认 Token。请先在宿主机设置非默认的 API_TOKEN 并重启，再回来设置管理员密码。', true);
+      } else if (state.legacy_admin_bootstrap) {
+        el('legacyCard').hidden = false; applyLanguage(); message('检测到仅配置了 API Token 的旧版部署，请先设置管理员密码。');
+      } else if (configured) { el('loginCard').hidden = false; applyLanguage(); message('服务端已配置。请登录以管理配置或查看日志。'); }
       else { renderConfig({}); message('首次设置尚未完成。'); }
     } catch { message('暂时无法读取服务端状态，请刷新页面重试。', true); }
   }
+  async function signIn(username, password) {
+    const session = await request('/auth/session', {method:'POST', body:JSON.stringify({username, password})});
+    sessionCsrf = session.csrf_token || '';
+    renderConfig(await request('/setup/config'));
+    el('loginPassword').value = '';
+    message('已通过管理员账户登录。');
+  }
   el('loginForm').onsubmit = async event => { event.preventDefault(); const button = event.submitter; button.disabled = true;
     try {
-      const session = await request('/auth/session', {method:'POST', body:JSON.stringify({username:el('loginUsername').value.trim(), password:el('loginPassword').value})});
-      sessionCsrf = session.csrf_token || '';
-      renderConfig(await request('/setup/config'));
-      el('loginPassword').value = '';
-      message('已通过管理员账户登录。');
+      await signIn(el('loginUsername').value.trim(), el('loginPassword').value);
     } catch (error) { sessionCsrf = ''; message('登录失败，请检查管理员用户名和密码。', true, error.message); } finally { button.disabled = false; }
+  };
+  el('legacyForm').onsubmit = async event => {
+    event.preventDefault();
+    const button = event.submitter;
+    button.disabled = true;
+    const legacyToken = el('legacyToken').value.trim();
+    const username = el('legacyUsername').value.trim();
+    const password = el('legacyPassword').value;
+    let updated = false;
+    try {
+      await request('/setup/config', {
+        method: 'POST',
+        headers: {Authorization: 'Bearer ' + legacyToken},
+        body: JSON.stringify({legacy_admin_bootstrap: true, admin_username: username, admin_password: password})
+      });
+      updated = true;
+      el('legacyForm').reset();
+      el('legacyCard').hidden = true;
+      el('loginCard').hidden = false;
+      el('loginUsername').value = username;
+      await signIn(username, password);
+    } catch (error) {
+      sessionCsrf = '';
+      message(updated ? '密码已设置。请使用新密码登录。' : '无法设置管理员密码。请核对原管理员 API Token；如已设置密码，请刷新后登录。', true, error.message);
+    } finally { button.disabled = false; }
   };
   el('generate').onclick = () => {
     if (!globalThis.crypto?.getRandomValues) { message('当前浏览器无法生成随机令牌，请手动填写至少 16 个字符。', true); return; }

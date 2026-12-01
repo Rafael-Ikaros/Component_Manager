@@ -10,6 +10,8 @@ import sqlite3
 from urllib.parse import quote, urlsplit
 
 
+LEGACY_DEFAULT_API_TOKEN = "change-me"
+
 DEFAULT_ADMIN_WEB_ORIGINS = (
     "http://localhost:5173", "http://127.0.0.1:5173",
     "http://localhost:8081", "http://127.0.0.1:8081",
@@ -286,7 +288,7 @@ def get_settings() -> Settings:
         persisted.get("api_token", "")
     ).strip()
     if not api_token and _legacy_database_has_business_data(Path(db_path)):
-        api_token = "change-me"
+        api_token = LEGACY_DEFAULT_API_TOKEN
     env_origins = os.getenv("ADMIN_WEB_ORIGINS", "").strip()
     saved_origins = persisted.get("admin_web_origins", DEFAULT_ADMIN_WEB_ORIGINS)
     origins = _csv_value(env_origins) if env_origins else tuple(saved_origins)

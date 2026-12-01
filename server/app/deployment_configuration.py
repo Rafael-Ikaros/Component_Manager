@@ -19,6 +19,7 @@ from .auth import _extract_token
 from .web_sessions import COOKIE_NAME, authenticate_session, csrf_for_token
 from .accounts import hash_password, revoke_admin_password_sessions_and_devices
 from .config import (
+    LEGACY_DEFAULT_API_TOKEN,
     PERSISTED_ENVIRONMENT_FIELDS,
     config_path,
     environment_overrides,
@@ -42,6 +43,7 @@ class DeploymentConfigurationUpdate(BaseModel):
     web_inventory_enabled: bool = False
     admin_username: str | None = Field(default=None, min_length=3, max_length=120)
     admin_password: str = Field(default="", max_length=256)
+    legacy_admin_bootstrap: bool = False
 
     @field_validator("admin_username")
     @classmethod
@@ -160,7 +162,11 @@ def setup_page() -> FileResponse:
 
 @router.get("/setup/status")
 def setup_status() -> dict[str, bool]:
-    return {"configured": _configured()}
+    settings = get_settings()
+    state = {"configured": bool(settings.api_token)}
+    if settings.api_token and not settings.admin_password_hash:
+        state["legacy_admin_requires_token" if settings.api_token == LEGACY_DEFAULT_API_TOKEN else "legacy_admin_bootstrap"] = True
+    return state
 
 
 @router.get("/setup/config")
@@ -192,6 +198,14 @@ def update_setup_config(
     x_api_token: Annotated[str | None, Header()] = None,
 ) -> dict[str, object]:
     was_configured = _configured()
+    legacy_bootstrap = update.legacy_admin_bootstrap
+    if legacy_bootstrap:
+        if not was_configured:
+            raise HTTPException(status_code=409, detail="This deployment is not a legacy Token-only installation.")
+        if not _extract_token(authorization, x_api_token):
+            raise HTTPException(status_code=401, detail="The existing administrator API Token is required.")
+        if update.model_fields_set - {"legacy_admin_bootstrap", "admin_username", "admin_password"}:
+            raise HTTPException(status_code=422, detail="Legacy setup may only set the administrator credentials.")
     if was_configured:
         _require_current_token(request, authorization, x_api_token)
     with _exclusive_configuration_write():
@@ -199,6 +213,8 @@ def update_setup_config(
         current = get_settings()
         if was_configured:
             _require_current_token(request, authorization, x_api_token)
+        if legacy_bootstrap and (not current.api_token or current.admin_password_hash):
+            raise HTTPException(status_code=409, detail="The administrator password is already set; sign in with it.")
         if not was_configured and current.api_token:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -212,6 +228,8 @@ def update_setup_config(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="The first API token must contain at least 16 characters.",
             )
+        if not current.admin_password_hash and current.api_token == LEGACY_DEFAULT_API_TOKEN:
+            raise HTTPException(status_code=409, detail="Configure a non-default API_TOKEN on the server before setting the first administrator password.")
         if not current.admin_password_hash and len(update.admin_password) < 10:
             raise HTTPException(status_code=422, detail="首次设置必须配置至少 10 个字符的管理员密码。")
         if update.admin_password and len(update.admin_password) < 10:
@@ -235,9 +253,9 @@ def update_setup_config(
                 raise HTTPException(status_code=422, detail=str(error)) from error
         candidate = {
             "api_token": requested_token or current.api_token,
-            "admin_web_origins": update.admin_web_origins,
+            "admin_web_origins": list(current.admin_web_origins) if legacy_bootstrap else update.admin_web_origins,
             "admin_web_url": (update.admin_web_url if "admin_web_url" in update.model_fields_set else current.admin_web_url),
-            "web_inventory_enabled": update.web_inventory_enabled,
+            "web_inventory_enabled": current.web_inventory_enabled if legacy_bootstrap else update.web_inventory_enabled,
             "admin_username": update.admin_username or current.admin_username,
             "admin_password_salt": next_password_salt,
             "admin_password_hash": next_password_hash,

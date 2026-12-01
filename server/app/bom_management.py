@@ -238,7 +238,8 @@ def issue_bom(draft: BomIssueDraft, settings: Settings = Depends(get_settings), 
                         raise AdminOperationConflict("Allocated inventory is insufficient.")
                     allocations = updated_allocations
                 now = _now_datetime_after(str(row["updated_at"]))
-                unit_cost, _ = movement_cost(int(row["quantity"]), row["inventory_unit_cost"], quantity, None, False)
+                original_unit_cost = row["inventory_unit_cost"]
+                unit_cost, cost_amount = movement_cost(int(row["quantity"]), original_unit_cost, quantity, None, False)
                 components.append(ComponentPayload(
                     id=component_id, sku=str(row["sku"]), name=str(row["name"]), category=str(row["category"]),
                     package_name=str(row["package_name"]), location=str(row["location"]), description=row["description"],
@@ -247,21 +248,35 @@ def issue_bom(draft: BomIssueDraft, settings: Settings = Depends(get_settings), 
                 ))
                 if consumed_by_location:
                     for location_id, used in consumed_by_location:
+                        # A split issue records only this location's share, valued at
+                        # the same pre-issue average even when stock reaches zero.
+                        _, location_cost = movement_cost(int(row["quantity"]), original_unit_cost, used, None, False)
                         movements.append(StockMovementPayload(
                             id=f"web-bom-{uuid4()}", component_id=component_id, movement_type="outbound", quantity=used,
+                            cost_amount=location_cost,
                             reason=f"BOM 出库：{draft.project_name}", note="位号/需求：" + ", ".join(references.get(component_id, [])),
                             happened_at=now, updated_at=now, location_id=location_id,
                         ))
                 else:
                     movements.append(StockMovementPayload(
                         id=f"web-bom-{uuid4()}", component_id=component_id, movement_type="outbound", quantity=quantity,
+                        cost_amount=cost_amount,
                         reason=f"BOM 出库：{draft.project_name}", note="位号/需求：" + ", ".join(references.get(component_id, [])),
                         happened_at=now, updated_at=now,
                     ))
                 issued.append({"component_id": component_id, "sku": row["sku"], "name": row["name"], "quantity": quantity, "remaining": new_quantity})
-            payload = PushRequest(device_id="admin-web-bom", cost_protocol=1, inventory_protocol=1,
-                                  components=components, stock_movements=movements)
-            save_sync_payload_in_transaction(db, payload)
+            # Legacy scalar stock and managed allocations require different
+            # protocol versions. Save both groups in this same transaction.
+            for protocol in (0, 1):
+                batch = [component for component in components
+                         if int(component.allocations is not None) == protocol]
+                if not batch:
+                    continue
+                component_ids = {component.id for component in batch}
+                payload = PushRequest(device_id="admin-web-bom", cost_protocol=1, inventory_protocol=protocol,
+                                      components=batch,
+                                      stock_movements=[move for move in movements if move.component_id in component_ids])
+                save_sync_payload_in_transaction(db, payload)
             target = json.dumps(issued, ensure_ascii=False, separators=(",", ":"))
             db.execute("INSERT INTO admin_operation_receipts(request_id,operation,target_id,payload_json,created_at) VALUES(?,?,?,?,?)",
                        (draft.request_id, "bom_issue", target, canonical, datetime.now(timezone.utc).isoformat()))
