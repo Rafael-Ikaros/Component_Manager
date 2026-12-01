@@ -10,7 +10,6 @@ import com.componentvault.android.model.ComponentDraft
 import com.componentvault.android.model.MovementBatchStage
 import com.componentvault.android.model.MovementQuickAction
 import com.componentvault.android.model.MovementScanMatchStatus
-import com.componentvault.android.model.StorageLocationSaveIntent
 import com.componentvault.android.ui.screen.InventoryViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -40,10 +39,9 @@ class MovementLabelResolutionTest {
         }
         return InventoryRepository(context).also { repository ->
             runBlocking {
-                assertTrue(repository.saveStorageLocation("A", "A", StorageLocationSaveIntent.Create).isSuccess)
                 assertTrue(repository.saveComponent(ComponentDraft(
                     sku = "C30926", name = "Local capacitor", category = "Capacitor",
-                    packageName = "0603", location = "A", description = "",
+                    packageName = "0603", location = "", description = "",
                     quantity = 10, minStock = 1,
                 )).isSuccess)
             }

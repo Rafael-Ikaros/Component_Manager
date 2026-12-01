@@ -33,14 +33,11 @@ Vite 构建参数只影响源码构建，不会在已构建的 Hub 镜像中随�
 
 ## 部署与接口
 
-正式版从 `0.7.9` 起使用统一镜像，开发版从 `0.7.9-dev.30` 起使用同一布局。`web-*` 兼容标签默认启动 Web，可供之前的配套镜像部署继续使用。
+当前正式版和开发版默认使用单容器布局。`app` 容器内同时运行 API 和 Nginx Web：容器端口分别为 `8787` 和 `80`，Compose 将它们映射到宿主机 `8787` 和 `8081`。`web-*` 兼容标签仍可供历史拆分部署使用，但新部署不再创建独立 Web 容器。
 
-从 dev.31 起，「关于服务端」分别显示当前 Web 构建和 API 构建。Docker 和 GitHub 静态包各自在构建时写入 Web 版本，API 版本来自实际连上的服务端。页面显示 `dw31` 时，发布和镜像仍使用 `0.7.9-dev.31`。
-统一镜像包含 API、Web 和可选 Updater，默认启动 API。Web 容器通过 `command: [web]` 启动 Nginx，Updater 容器通过 `command: [updater]` 启动更新服务。只有 Updater 容器挂载 Docker socket、更新任务卷及原 Compose 部署目录。
+「关于服务端」显示 Web 构建版本和 API 构建版本，分别来自镜像中的 Web 构建产物与 API `/health`。单容器默认命令为 `all`，由进程监管器同时启动 API 和 Nginx；任意一个必要进程异常退出，容器都会退出并交由 Docker 重启。可选 `updater` 仍通过独立命令运行，但它只承担更新任务。
 
-从仓库根目录运行 `docker build -t component-vault:local .`，使用根目录的 Dockerfile 构建统一镜像。
-维护兼容标签时使用 `--target legacy-web`，该构建目标默认启动 Web。
+从仓库根目录运行 `docker build -t component-vault:local .`，默认构建目标就是单容器 `app`。维护历史 Web 兼容标签时使用 `--target legacy-web`，该目标只启动 Web。
 
-Hub 模板的 Web 使用 `web` profile，端口为 `8081:80`；
-完整网页更新模板默认启动 Web。普通部署见[快速部署](../docs/docker-quickstart.md)。
+普通部署只需 `docker-compose.hub.yml` 中的 `app` 服务；需要网页触发容器更新时，使用包含 `app` 和辅助 `updater` 的模板。见[快速部署](../docs/docker-quickstart.md)。
 接口契约以[集成指南](../docs/integration-guide.md)为准，不以本页维护一份不完整的端点清单。

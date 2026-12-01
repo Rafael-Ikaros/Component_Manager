@@ -22,6 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.runtime.DisposableEffect
+import com.componentvault.android.data.InventoryDatabaseHelper
+import com.componentvault.android.data.InventoryPackLocalOperations
+import com.componentvault.android.data.WarehouseWorkbookSnapshot
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +61,15 @@ internal fun InventoryBackupScreen(
     var labelExportBusy by remember { mutableStateOf(false) }
     var selectedLocationsOnly by remember { mutableStateOf(false) }
     var selectedLocationIds by remember { mutableStateOf<Set<String?>>(emptySet()) }
+    var packBusy by remember { mutableStateOf(false) }
+    var packMessage by remember { mutableStateOf("") }
+    var packRestoreMode by remember { mutableStateOf("replace") }
+    var confirmPackReplace by remember { mutableStateOf(false) }
+    val packDatabase = remember(context.applicationContext) { InventoryDatabaseHelper(context.applicationContext) }
+    val packOperations = remember(packDatabase) {
+        InventoryPackLocalOperations(context.applicationContext, packDatabase)
+    }
+    DisposableEffect(packDatabase) { onDispose { packDatabase.close() } }
     var pendingLabelRows by remember { mutableStateOf<List<LabelWorkbookExporter.Row>>(emptyList()) }
     var pendingLabelColumns by remember { mutableStateOf<Set<LabelWorkbookColumn>>(emptySet()) }
     val allocations = viewModel.uiState.inventory.allocations
@@ -78,6 +91,40 @@ internal fun InventoryBackupScreen(
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::previewInventoryBackup)
     }
+    val createPack = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.component-vault.pack+zip"),
+    ) { uri ->
+        if (uri != null) {
+            packBusy = true
+            packMessage = ""
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        packOperations.export(uri)
+                    }
+                }.onSuccess { packMessage = "本机 PACK 完整备份已导出。" }
+                    .onFailure { packMessage = it.message ?: "PACK 备份导出失败。" }
+                packBusy = false
+            }
+        }
+    }
+    val openPack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            packBusy = true
+            packMessage = ""
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        packOperations.restore(uri, packRestoreMode)
+                    }
+                }.onSuccess { result ->
+                    viewModel.refresh()
+                    packMessage = "本机 PACK ${if (result.mode == "merge") "合并" else "完整恢复"}完成：${result.rows} 条记录，${result.photos} 张图片。未连接同步服务器。"
+                }.onFailure { packMessage = it.message ?: "PACK 导入失败。" }
+                packBusy = false
+            }
+        }
+    }
     val createLabels = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     ) { uri ->
@@ -86,14 +133,15 @@ internal fun InventoryBackupScreen(
         pendingLabelRows = emptyList()
         pendingLabelColumns = emptySet()
         if (uri != null) {
-            if (selectedRows.isEmpty() || selectedColumns.isEmpty()) {
+            if (selectedColumns.isEmpty()) {
                 labelExportMessage = context.getString(R.string.label_workbook_export_retry)
             } else {
                 labelExportBusy = true
                 scope.launch {
                     runCatching {
                         val bytes = withContext(Dispatchers.Default) {
-                            LabelWorkbookExporter.exportRows(selectedRows, selectedColumns)
+                            LabelWorkbookExporter.exportRows(selectedRows, selectedColumns,
+                                withContext(Dispatchers.IO) { WarehouseWorkbookSnapshot.read(context.applicationContext) })
                         }
                         withContext(Dispatchers.IO) {
                             context.contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
@@ -108,6 +156,22 @@ internal fun InventoryBackupScreen(
                 }
             }
         }
+    }
+    if (confirmPackReplace) {
+        AlertDialog(
+            onDismissRequest = { confirmPackReplace = false },
+            title = { Text("确认完整恢复 PACK？") },
+            text = { Text("此操作会完整替换本机元件、耗材、零件库存、仓库分类树、库存流水、BOM 预设和本地图片。不会修改服务器数据。建议先导出当前 PACK 备份。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmPackReplace = false
+                    // Document providers may report .pack as octet-stream or an unknown MIME.
+                    // Validate the archive contents in restore(), rather than filtering by MIME.
+                    openPack.launch(arrayOf("*/*"))
+                }) { Text("继续选择文件") }
+            },
+            dismissButton = { TextButton(onClick = { confirmPackReplace = false }) { Text("取消") } },
+        )
     }
     if (labelExportVisible) {
         LabelWorkbookFilterPage(
@@ -196,6 +260,32 @@ internal fun InventoryBackupScreen(
                 .padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("PACK 完整备份（本机快照）", style = MaterialTheme.typography.titleMedium)
+                    Text("适合完整迁移或灾难恢复。直接从本机数据库、BOM 预设和本地图片生成文件，不需要同步服务器、账户或网络。", style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = { createPack.launch("component-vault-backup.pack") },
+                        enabled = !packBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("导出 PACK") }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        RadioButton(selected = packRestoreMode == "merge", onClick = { packRestoreMode = "merge" },
+                            modifier = Modifier.testTag("pack_restore_merge"))
+                        Text("合并导入")
+                        RadioButton(selected = packRestoreMode == "replace", onClick = { packRestoreMode = "replace" })
+                        Text("完整恢复")
+                    }
+                    OutlinedButton(
+                        onClick = { if (packRestoreMode == "replace") confirmPackReplace = true else openPack.launch(arrayOf("*/*")) },
+                        enabled = !packBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("选择 PACK 并导入") }
+                    Text("合并恢复会按记录 ID 写入备份内容并保留其他本机记录；完整恢复会替换本机库存、分类树、流水和 BOM 预设。PACK 不会自动连接或触发同步服务器。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (packBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (packMessage.isNotBlank()) Text(packMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
             Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
                 Column {
                     SettingsSectionCard(
@@ -221,7 +311,7 @@ internal fun InventoryBackupScreen(
                         supporting = stringResource(R.string.v2_backup_labels_hint),
                         icon = R.drawable.v2_file_spreadsheet,
                         selected = false,
-                        enabled = !state.loading && !labelExportBusy && activeComponents.isNotEmpty(),
+                        enabled = !state.loading && !labelExportBusy,
                         onClick = { labelExportVisible = true },
                     )
                 }
@@ -318,7 +408,7 @@ private fun LabelWorkbookFilterPage(
                 cancelLabel = stringResource(R.string.label_workbook_export_cancel),
                 onConfirm = onConfirm,
                 confirmLabel = stringResource(R.string.label_workbook_export_confirm),
-                confirmEnabled = labelColumns.isNotEmpty() && previewRowCount > 0,
+                confirmEnabled = labelColumns.isNotEmpty(),
             )
         }
     }

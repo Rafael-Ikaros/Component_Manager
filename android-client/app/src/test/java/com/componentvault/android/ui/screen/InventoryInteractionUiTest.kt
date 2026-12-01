@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -544,35 +545,79 @@ class InventoryInteractionUiTest {
     }
 
     @Test
-    fun componentEditorKeepsManualCategoryAndSelectsLocationByName() {
-        val repository = com.componentvault.android.data.InventoryRepository(context)
-        kotlinx.coroutines.runBlocking {
-            repository.saveStorageLocation("A", "Shelf A", com.componentvault.android.model.StorageLocationSaveIntent.Create)
-            repository.saveStorageLocation("B", "Shelf B", com.componentvault.android.model.StorageLocationSaveIntent.Create)
+    fun componentEditorKeepsManualCategoryAndSelectsPackageByName() {
+        val packageAId = "component-editor-package-a"
+        val packageBId = "component-editor-package-b"
+        val helper = com.componentvault.android.data.InventoryDatabaseHelper(context)
+        try {
+            val db = helper.writableDatabase
+            db.insertWithOnConflict(
+                "inventory_groups", null,
+                android.content.ContentValues().apply {
+                    put("id", "lcsc-root-resistor")
+                    put("inventory_type", "component")
+                    put("parent_id", "lcsc-component-library")
+                    put("name", "电阻")
+                    put("source", "custom")
+                    put("source_key", "resistor")
+                    put("sort_order", 0)
+                    put("updated_at", "2026-11-29T00:00:00Z")
+                    put("deleted", 0)
+                },
+                android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            listOf(packageAId to "0603 封装", packageBId to "0805 封装").forEachIndexed { index, (id, name) ->
+                db.insertWithOnConflict(
+                    "inventory_groups",
+                    null,
+                    android.content.ContentValues().apply {
+                        put("id", id)
+                        put("inventory_type", "component")
+                        put("parent_id", "lcsc-root-resistor")
+                        put("name", name)
+                        put("source", "custom")
+                        put("source_key", "test-component-package:$id")
+                        put("sort_order", index)
+                        put("updated_at", "2026-11-29T00:00:00Z")
+                        put("deleted", 0)
+                    },
+                    android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+        } finally {
+            helper.close()
         }
+
         var saved: ComponentDraft? = null
         val component = ComponentRecord(id = "part-editor", sku = "C-42", name = "Maker R42",
-            category = "Resistor", packageName = "0603", location = "A", description = "",
+            category = "Resistor", packageName = "0603", location = packageAId, description = "",
             quantity = 4, minStock = 0, updatedAt = "2026-09-27", deleted = false)
         setInventoryContent {
             MaterialTheme {
                 ComponentEditorSurface(existing = component, availableCategories = listOf("Widget"),
-                    storageLocations = listOf(StorageLocationRecord("A", "Shelf A", ""),
-                        StorageLocationRecord("B", "Shelf B", "")),
+                    storageLocations = listOf(
+                        StorageLocationRecord(packageAId, "Widget / 0603 封装", "2026-11-29T00:00:00Z"),
+                        StorageLocationRecord(packageBId, "Widget / 0805 封装", "2026-11-29T00:00:00Z"),
+                    ),
                     layoutMode = compactMode, onDismiss = {}, onSave = { draft, _ -> saved = draft })
             }
         }
-        compose.onNodeWithTag("component_editor_fields").performScrollToNode(androidx.compose.ui.test.hasTestTag("component_editor_category_choices"))
+        compose.onNodeWithTag("component_editor_fields")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("component_editor_category_choices"))
         compose.onNodeWithTag("component_editor_category_choices").performClick()
         compose.onNodeWithText("Widget").performClick()
         compose.onNodeWithTag("component_editor_fields")
-            .performScrollToNode(hasText("Shelf A"))
-        compose.onNodeWithText("Shelf A").performClick()
-        compose.onNodeWithText("Shelf B").performClick()
+            .performScrollToNode(hasTestTag("component_package_picker"))
+        compose.onNodeWithTag("component_package_choices").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("component_package_option_$packageBId")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("component_package_option_$packageBId").performClick()
         compose.onNodeWithText(context.getString(R.string.action_save)).performClick()
         compose.runOnIdle {
             assertEquals("Widget", saved?.category)
-            assertEquals("B", saved?.location)
+            assertEquals(packageBId, saved?.location)
         }
     }
     private val compactMode = InventoryLayoutMode(

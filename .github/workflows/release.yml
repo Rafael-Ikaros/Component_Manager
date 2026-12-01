@@ -179,10 +179,6 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -197,8 +193,7 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
-        with:
-          gradle-version: '8.11.1'
+        # The Gradle Wrapper in android-client pins the build to Gradle 8.11.1.
 
       - name: Add Android SDK tools to PATH
         run: |
@@ -218,42 +213,96 @@ jobs:
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Validate Android signing secrets
+      - name: Configure Android release signing
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          for key in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!key}" ]; then
-              echo "Missing required GitHub secret: $key"
-              exit 1
-            fi
+          set -euo pipefail
+          keys=(ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD)
+          missing=()
+          for key in "${keys[@]}"; do
+            if [[ -z "${!key:-}" ]]; then missing+=("$key"); fi
           done
+          if (( ${#missing[@]} > 0 )); then
+            printf '::error::Missing required repository secrets: %s\n' "${missing[*]}"
+            echo 'Create all four Android signing secrets before publishing a Release. Debug-signed fallback APKs are disabled.'
+            exit 1
+          fi
 
-      - name: Decode Android keystore
-        run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-release.keystore"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/android-release.keystore" >> "$GITHUB_ENV"
+          KEYSTORE_PATH="$RUNNER_TEMP/android-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo 'signed=true' >> "$GITHUB_OUTPUT"
 
       - name: Build signed Android release APK
+        id: build_android
         env:
           COMPONENT_VERSION: ${{ needs.prepare.outputs.component_version }}
           ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.android_version_code }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        working-directory: android-client
         run: |
+          set -euo pipefail
           version_args=()
-          if [ -n "$COMPONENT_VERSION" ]; then
+          if [[ -n "$COMPONENT_VERSION" ]]; then
             version_args+=("-PcomponentVersionName=$COMPONENT_VERSION" "-PcomponentVersionCode=$ANDROID_VERSION_CODE")
           fi
-          gradle -p android-client assembleRelease "${version_args[@]}"
+          bash ./gradlew --no-daemon --stacktrace assembleRelease -PsplitApks=true "${version_args[@]}"
 
-      - name: Normalize Android artifact name
+      - name: Verify package identity and APK signature
+        id: normalize_android_artifact
+        shell: bash
         run: |
+          set -euo pipefail
+          APK_PATH='android-client/app/build/outputs/apk/release/app-universal-release.apk'
+          if [[ -z "$APK_PATH" || ! -f "$APK_PATH" ]]; then
+            echo '::error::Android release APK output was not found.'
+            exit 1
+          fi
+
+          AAPT="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt"
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+          PACKAGE_NAME=$("$AAPT" dump badging "$APK_PATH" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+          if [[ "$PACKAGE_NAME" != 'com.componentvault.android' ]]; then
+            echo "::error::Unexpected APK applicationId: $PACKAGE_NAME"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+
           mkdir -p artifacts/android
-          APK_PATH=$(find android-client/app/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
-          cp "$APK_PATH" artifacts/android/component-vault-android-release.apk
+          ASSET_NAME='component-vault-android-release.apk'
+          cp "$APK_PATH" "artifacts/android/$ASSET_NAME"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            SPLIT_APK="android-client/app/build/outputs/apk/release/app-$abi-release.apk"
+            test -s "$SPLIT_APK"
+            SPLIT_PACKAGE=$("$AAPT" dump badging "$SPLIT_APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+            test "$SPLIT_PACKAGE" = 'com.componentvault.android'
+            "$APKSIGNER" verify --verbose "$SPLIT_APK"
+            cp "$SPLIT_APK" "artifacts/android/component-vault-android-$abi-release.apk"
+          done
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v7
         with:
           name: android-release-apk
-          path: artifacts/android/component-vault-android-release.apk
+          path: artifacts/android/*.apk
+          if-no-files-found: error
+
+      - name: Upload R8 mapping for release crash diagnosis
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-release-mapping
+          path: android-client/app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error
 
   admin-web-release:
@@ -340,7 +389,7 @@ jobs:
           COMPONENT_VERSION: ${{ needs.prepare.outputs.component_version }}
           ANDROID_ONLY: ${{ inputs.android_only }}
         run: |
-          release_assets=(release-assets/android/component-vault-android-release.apk)
+          release_assets=(release-assets/android/*.apk)
           if [ "$ANDROID_ONLY" != "true" ]; then
             release_assets+=(release-assets/admin-web/component-vault-admin-web.zip)
           fi
@@ -351,6 +400,21 @@ jobs:
             cp "docs/releases/${COMPONENT_VERSION}.md" "$NOTES_FILE"
           else
             : > "$NOTES_FILE"
+          fi
+
+          # The release job has checked out SOURCE_REF already. Resolve it to the
+          # exact commit so a manually supplied branch/ref can safely create a tag.
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+
+          # Never attach an APK built from one commit to a tag that points to
+          # another commit. This matters when manually updating an existing Release.
+          if git ls-remote --exit-code origin "refs/tags/$TAG_NAME" >/dev/null 2>&1; then
+            git fetch --no-tags origin "refs/tags/$TAG_NAME:refs/tags/$TAG_NAME"
+            RELEASE_TAG_COMMIT="$(git rev-parse "$TAG_NAME^{commit}")"
+            if [[ "$RELEASE_TAG_COMMIT" != "$SOURCE_COMMIT" ]]; then
+              echo "::error::Tag $TAG_NAME points to $RELEASE_TAG_COMMIT but this run built $SOURCE_COMMIT."
+              exit 1
+            fi
           fi
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
@@ -368,11 +432,13 @@ jobs:
             if [ -s "$NOTES_FILE" ]; then
               gh release create "$TAG_NAME" "${release_assets[@]}" \
                 --title "$RELEASE_NAME" \
+                --target "$SOURCE_COMMIT" \
                 $prerelease_flag \
                 --notes-file "$NOTES_FILE"
             else
               gh release create "$TAG_NAME" "${release_assets[@]}" \
                 --title "$RELEASE_NAME" \
+                --target "$SOURCE_COMMIT" \
                 $prerelease_flag \
                 --generate-notes
             fi

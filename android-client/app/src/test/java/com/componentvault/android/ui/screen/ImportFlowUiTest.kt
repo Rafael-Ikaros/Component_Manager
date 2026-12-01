@@ -87,7 +87,6 @@ class ImportFlowUiTest {
                         layoutMode = rememberInventoryLayoutMode(),
                         syncConfiguration = com.componentvault.android.model.SyncConfiguration("test", "", "", false, "", ""),
                         appPreferences = com.componentvault.android.model.AppPreferences(),
-                        onCreateStorageLocation = { _, _, _ -> },
                         onDismiss = {},
                         onSaveImportedComponent = { _, _, _ -> error("Opening the form must not save") },
                         onOpenFullEditor = { _, _ -> },

@@ -27,6 +27,7 @@ import com.componentvault.android.model.ComponentImportFieldOrigins
 import com.componentvault.android.model.ComponentImportSourceType
 import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.StorageLocationSaveIntent
+import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.ui.screen.preview.CompactPreviewLayout
 import com.componentvault.android.ui.screen.preview.ExpandedPreviewLayout
 import kotlinx.coroutines.runBlocking
@@ -58,7 +59,7 @@ class InventoryDraftRecoveryTest {
 
     @Test
     fun importedEditorSeedAndLearningOriginSurviveSavedStateRoundTrip() {
-        val draft = ComponentDraft(null, "C123", "Part", "IC", "SOT", "A", "notes", 3, 1)
+        val draft = ComponentDraft(null, "C123", "Part", "IC", "SOT", "", "notes", 3, 1)
         val candidate = ComponentImportCandidate(
             sourceType = ComponentImportSourceType.JlcQr,
             rawPayload = "raw", sourceLabel = "JLC", sku = "C123", name = "Part",
@@ -82,8 +83,8 @@ class InventoryDraftRecoveryTest {
     fun restoredEditKeepsOpeningVersionAndRemainsAnEditWhenComponentDisappears() {
         val tester = StateRestorationTester(compose)
         val original = ComponentRecord(
-            id = "edit-part", sku = "C123", name = "Original", category = "IC",
-            packageName = "SOT-23", location = "A", description = "", quantity = 10,
+            id = "edit-part", sku = "C123", name = "Original", category = "集成电路",
+            packageName = "SOT-23", location = "edit-package-sot23", description = "", quantity = 10,
             minStock = 0, updatedAt = "2026-11-13T00:00:00Z", deleted = false,
         )
         val current = mutableStateOf<ComponentRecord?>(original)
@@ -100,7 +101,12 @@ class InventoryDraftRecoveryTest {
                 ProvideComponentVaultStrings(runtimeComponentVaultStrings()) {
                     ComponentEditorRoute(
                         visible = true, scannerVisible = false, existing = current.value,
-                        initialDraft = null, availableCategories = emptyList(), storageLocations = emptyList(),
+                        initialDraft = null,
+                        availableCategories = listOf("集成电路"),
+                        storageLocations = listOf(StorageLocationRecord(
+                            id = "edit-package-sot23", name = "集成电路 / SOT-23",
+                            updatedAt = "2026-11-13T00:00:00Z", deleted = false,
+                        )),
                         layoutMode = compactMode,
                         onDismiss = {}, onSave = { draft, _ -> submitted.add(draft) },
                         onSaveAndGenerateLabel = { draft, _ -> submitted.add(draft) },
@@ -148,7 +154,7 @@ class InventoryDraftRecoveryTest {
                         visible = true,
                         scannerVisible = false,
                         existing = null,
-                        initialDraft = ComponentDraft(null, "C123", "Seed", "IC", "SOT", "A", "", 1, 0),
+                        initialDraft = ComponentDraft(null, "C123", "Seed", "IC", "SOT", "", "", 1, 0),
                         availableCategories = emptyList(),
                         storageLocations = emptyList(),
                         layoutMode = mode.value,
@@ -232,8 +238,8 @@ class InventoryDraftRecoveryTest {
         compose.runOnIdle {
             original.updateComponentQuery("Restore part")
             original.setLowStockOnly(true)
-            original.updateCategoryFilter("IC")
-            original.updateLocationFilter("STATE")
+            original.updateCategoryFilter(original.uiState.inventory.availableCategories.first { it != "待分配分类" })
+            original.updateLocationFilter("SOT-23")
             original.updateSort(com.componentvault.android.model.InventorySortOption.Name)
             original.selectComponent(ids[1])
         }
@@ -252,12 +258,33 @@ class InventoryDraftRecoveryTest {
     fun scanReviewRestoresWithoutWritingStockAndDiscardClearsSnapshot() {
         val helper = InventoryDatabaseHelper(context)
         try { context.deleteDatabase(helper.databaseName) } finally { helper.close() }
+        val packageLeafId = "recovery-test-package-sot23"
+        val treeHelper = InventoryDatabaseHelper(context)
+        try {
+            val db = treeHelper.writableDatabase
+            val now = "2026-11-29T00:00:00Z"
+            db.execSQL(
+                "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                    "VALUES('lcsc-root-ic','component','lcsc-component-library','IC','custom','ic',0,?,0)",
+                arrayOf(now),
+            )
+            db.execSQL(
+                "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                    "VALUES(?,'component','lcsc-root-ic','SOT-23','custom','package:SOT-23',0,?,0)",
+                arrayOf(packageLeafId, now),
+            )
+            db.execSQL(
+                "INSERT OR REPLACE INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)",
+                arrayOf(packageLeafId, "集成电路 / SOT-23", now),
+            )
+        } finally {
+            treeHelper.close()
+        }
         val repository = InventoryRepository(context)
         runBlocking {
-            assertTrue(repository.saveStorageLocation("A", "Shelf A", StorageLocationSaveIntent.Create).isSuccess)
             assertTrue(repository.saveComponent(ComponentDraft(
-                sku = "C70565", name = "Existing part", category = "IC", packageName = "SOT-23",
-                location = "A", description = "", quantity = 10, minStock = 1,
+                sku = "C70565", name = "Existing part", category = "集成电路", packageName = "SOT-23",
+                location = packageLeafId, description = "", quantity = 10, minStock = 1,
             )).isSuccess)
         }
         val handle = SavedStateHandle()

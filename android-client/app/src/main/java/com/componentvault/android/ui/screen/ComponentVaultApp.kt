@@ -93,6 +93,7 @@ internal fun ComponentVaultApp(
     var importSurfaceVisible by rememberSaveable { mutableStateOf(false) }
     var bomImportVisible by rememberSaveable { mutableStateOf(false) }
     var bomImportInitialMode by rememberSaveable { mutableStateOf<BomImportMode?>(null) }
+    var physicalLocationsVisible by rememberSaveable { mutableStateOf(false) }
     var storageLocationsVisible by rememberSaveable { mutableStateOf(false) }
     var inventoryScannerVisible by rememberSaveable { mutableStateOf(false) }
     var inventoryScanMessage by remember { mutableStateOf<String?>(null) }
@@ -113,6 +114,8 @@ internal fun ComponentVaultApp(
     var labelToolTemplate by rememberSaveable { mutableStateOf(LabelToolTemplate.Component) }
     var labelPrintFromToolPicker by rememberSaveable { mutableStateOf(false) }
     var locationLabelTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var inventoryGroupLabelTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var inventoryGroupLabelPayload by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(inventoryScanMessage) {
         inventoryScanMessage?.let { message ->
@@ -152,6 +155,7 @@ internal fun ComponentVaultApp(
     }
 
     fun openSettingsRoute(section: SettingsSection? = null) {
+        physicalLocationsVisible = false
         destination = InventoryDestination.Settings
         compactDetailComponentId = null
         compactMovementDetailId = null
@@ -422,9 +426,6 @@ internal fun ComponentVaultApp(
                     syncConfiguration = uiState.syncConfiguration,
                     appPreferences = uiState.appPreferences,
                     storageLocations = uiState.inventory.storageLocations,
-                    onCreateStorageLocation = { id, name, complete ->
-                        viewModel.saveStorageLocation(id, name, com.componentvault.android.model.StorageLocationSaveIntent.Create, complete)
-                    },
                     onDismiss = ::closeImportSurface,
                     onLocationCodeScan = ::applyScannedLocation,
                     onSaveImportedComponent = { draft, sourceCandidate, onComplete ->
@@ -453,18 +454,35 @@ internal fun ComponentVaultApp(
                 )
             }
 
-            storageLocationsVisible -> {
-                shellStateHolder.SaveableStateProvider("storage-locations") {
+            physicalLocationsVisible -> {
+                shellStateHolder.SaveableStateProvider("physical-locations") {
                     StorageLocationsScreen(
                         locations = uiState.inventory.storageLocations,
-                        onDismiss = {
-                            storageLocationsVisible = false
-                            shellStateHolder.removeState("storage-locations")
-                        },
+                        onDismiss = { physicalLocationsVisible = false },
                         onSave = viewModel::saveStorageLocation,
                         onDelete = viewModel::deleteStorageLocation,
                         onPrintLabel = { location ->
                             locationLabelTargetId = location.id
+                            physicalLocationsVisible = false
+                            storageLocationsVisible = false
+                            labelPrintSeed = null
+                            labelToolTemplate = LabelToolTemplate.Qr
+                            labelPrintFromToolPicker = false
+                            labelPrintVisible = true
+                        },
+                    )
+                }
+            }
+
+            storageLocationsVisible -> {
+                shellStateHolder.SaveableStateProvider("storage-locations") {
+                    WarehouseTreeScreen(
+                        onManageStorageLocations = { physicalLocationsVisible = true },
+                        onDismiss = { storageLocationsVisible = false },
+                        onInventoryChanged = viewModel::refresh,
+                        onPrintLabel = { groupId, path ->
+                            inventoryGroupLabelTitle = path
+                            inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
                             storageLocationsVisible = false
                             labelPrintSeed = null
                             labelToolTemplate = LabelToolTemplate.Qr
@@ -489,7 +507,6 @@ internal fun ComponentVaultApp(
             batchJlcVisible -> BatchJlcInboundScreen(
                 appPreferences=uiState.appPreferences,
                 syncConfiguration=uiState.syncConfiguration,
-                defaultLocation=uiState.appPreferences.suggestedImportLocation,
                 onDismiss={batchJlcVisible=false},
                 onCommitted=viewModel::onBatchJlcCommitted,
             )
@@ -546,12 +563,12 @@ internal fun ComponentVaultApp(
                     else -> LabelPrintEntry.Default
                 },
                 initialToolTemplate = if (labelPrintSeed != null) LabelToolTemplate.Component else labelToolTemplate,
-                initialFreeTitle = locationLabelTargetId?.let { id ->
+                initialFreeTitle = inventoryGroupLabelTitle ?: locationLabelTargetId?.let { id ->
                     uiState.inventory.storageLocations.firstOrNull { it.id == id }?.let { location ->
                         context.getString(R.string.location_qr_label_description, location.name, location.id)
                     }
                 },
-                initialFreeQrPayload = locationLabelTargetId?.let(LocationQrCodec::encode),
+                initialFreeQrPayload = inventoryGroupLabelPayload ?: locationLabelTargetId?.let(LocationQrCodec::encode),
                 onDismiss = {
                     labelPrintVisible = false
                     labelPrintEntry = LabelPrintEntry.Default
@@ -559,6 +576,8 @@ internal fun ComponentVaultApp(
                     labelPrintComponentIds = emptyList()
                     if (locationLabelTargetId != null && !locationLabelPickerVisible) storageLocationsVisible = true
                     locationLabelTargetId = null
+                    inventoryGroupLabelTitle = null
+                    inventoryGroupLabelPayload = null
                     if (labelPrintFromToolPicker) labelToolPickerVisible = true
                 },
             )
@@ -627,7 +646,33 @@ internal fun ComponentVaultApp(
                                 labelPrintVisible = true
                             }
                         },
-                        onOpenBluetoothPrint = ::openLabelTools,
+                        onTypedInventoryChanged = viewModel::refresh,
+                        onPrintTypedItemLabel = { seed ->
+                            inventoryGroupLabelTitle = null
+                            inventoryGroupLabelPayload = null
+                            locationLabelTargetId = null
+                            labelPrintComponentIds = emptyList()
+                            labelPrintSeed = seed
+                            labelToolTemplate = LabelToolTemplate.Component
+                            labelPrintFromToolPicker = false
+                            labelPrintVisible = true
+                        },
+                        onPrintInventoryGroupLabel = { groupId, path ->
+                            inventoryGroupLabelTitle = path
+                            inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
+                            locationLabelTargetId = null
+                            labelPrintSeed = null
+                            labelPrintComponentIds = emptyList()
+                            labelToolTemplate = LabelToolTemplate.Qr
+                            labelPrintFromToolPicker = false
+                            labelPrintVisible = true
+                        },
+                        onOpenBluetoothPrint = {
+                            locationLabelTargetId = null
+                            labelPrintSeed = null
+                            labelPrintFromToolPicker = false
+                            labelToolPickerVisible = true
+                        },
                         onDetailAction = ::openDetailAction,
                         onPrintSelectedComponents = { ids ->
                             locationLabelTargetId = null
@@ -703,6 +748,7 @@ internal fun ComponentVaultApp(
                         onOpenMovementDetail = ::openCompactMovementDetail,
                         onOpenSettingsHome = { openSettingsRoute() },
                         onOpenSyncSettings = { openSettingsRoute(SettingsSection.Sync) },
+                        onOpenQuotePricingSettings = { openSettingsRoute(SettingsSection.QuotePricing) },
                         selectedSettingsSection = selectedSettingsSection,
                         onBackFromSettingsSection = { selectedSettingsSectionName = selectedSettingsSection?.parent?.name },
                         settingsTwoPane = settingsTwoPane,
@@ -722,6 +768,9 @@ internal fun ComponentVaultApp(
                                 onSaveAppPreferences = viewModel::saveAppPreferences,
                                 onTestConnection = viewModel::testConnection,
                                 onSyncNow = viewModel::runSync,
+                                onSyncBomPresets = viewModel::syncBomPresetsOnly,
+                                onPushInventory = { viewModel.prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Push) },
+                                onPullInventory = { viewModel.prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Pull) },
                                 onReviewSyncConflict = { syncConflictReviewVisible = true },
                                 onClearImportLearningMappings = viewModel::clearImportLearningMappings,
                                 onManageLocations = { storageLocationsVisible = true },
@@ -735,6 +784,11 @@ internal fun ComponentVaultApp(
                     )
                 }
             }
+        }
+
+        uiState.inventoryTransferReview?.let { review ->
+            InventoryTransferConfirmDialog(review, viewModel::dismissInventoryTransfer,
+                { mode -> viewModel.transferInventory(review, mode) })
         }
 
         ComponentEditorRoute(
@@ -787,9 +841,6 @@ internal fun ComponentVaultApp(
                     syncConfiguration = uiState.syncConfiguration,
                     appPreferences = uiState.appPreferences,
                     storageLocations = uiState.inventory.storageLocations,
-                    onCreateStorageLocation = { id, name, complete ->
-                        viewModel.saveStorageLocation(id, name, com.componentvault.android.model.StorageLocationSaveIntent.Create, complete)
-                    },
                     onDismiss = ::closeImportSurface,
                     onLocationCodeScan = ::applyScannedLocation,
                     onSaveImportedComponent = { draft, sourceCandidate, onComplete ->

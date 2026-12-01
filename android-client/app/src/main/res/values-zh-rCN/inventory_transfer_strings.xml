@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_push">推送库存</string>
+    <string name="transfer_pull">拉取库存</string>
+    <string name="transfer_scope">推送修改服务器库存，拉取修改本机库存。范围包含三类库存、仓库分类、流水与照片；BOM 预设和报价设置独立保留。</string>
+    <string name="transfer_push_title">选择推送方式</string>
+    <string name="transfer_pull_title">选择拉取方式</string>
+    <string name="transfer_push_target">目标服务器账户已有库存数据。</string>
+    <string name="transfer_pull_target">目标本机已有库存数据。</string>
+    <string name="transfer_counts">元件：%1$d · 耗材：%2$d · 零件：%3$d · 流水：%4$d</string>
+    <string name="transfer_merge_help">合并保留双方独有记录；同一记录采用较新版本，数量不会相加。</string>
+    <string name="transfer_replace_server_help">覆盖将以本机快照替换目标服务器库存，移除来源中没有的目标记录。开启仓库互通时，会影响所有账号看到的共享仓库；其他设备本机数据保持不变。</string>
+    <string name="transfer_replace_local_help">覆盖将以服务器快照替换本机库存，包括尚未推送的本机变更。</string>
+    <string name="transfer_merge">合并</string>
+    <string name="transfer_replace">覆盖目标库存</string>
+    <string name="transfer_cancel_push">取消推送</string>
+    <string name="transfer_cancel_pull">取消拉取</string>
+    <string name="transfer_changed">连接或库存数据已变化，请重新检查并确认传输，未执行过期覆盖。</string>
+    <string name="transfer_http_error">库存传输失败（HTTP %1$d），请检查服务端版本和账户权限。</string>
+    <string name="transfer_too_large">库存快照超过 128 MiB。</string>
+    <string name="transfer_push_complete">库存推送完成，未拉取或替换本机库存。</string>
+    <string name="transfer_pull_complete">库存拉取完成，未修改服务器库存。</string>
+    <string name="transfer_sync_bom">同步 BOM 预设</string>
+    <string name="transfer_bind_inventory_first">请先为当前账户完成一次库存推送或拉取，再同步 BOM 预设。</string>
+</resources>

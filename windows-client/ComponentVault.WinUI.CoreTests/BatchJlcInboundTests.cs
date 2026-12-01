@@ -36,6 +36,24 @@ public sealed class BatchJlcInboundTests : IDisposable
     public void DraftRecovery_PreservesEditsAndNeverSilentlyOverwritesCorruption()
     { Directory.CreateDirectory(_root); var path = Path.Combine(_root, "state.json"); var store = new BatchInboundDraftStore(path); var item = new BatchScanItem(Guid.NewGuid().ToString("D"), "raw") { Status = "pending", Sku = "C7", QuantityText = "9", LocationId = "A", Name = "edited", Category = "cat", PackageName = "pkg", Description = "notes", Error = "retry" }; store.Save([item]); Assert.Equal(item, Assert.Single(new BatchInboundDraftStore(path).Load())); File.WriteAllText(path, "{broken"); Assert.Throws<InvalidDataException>(() => store.Load()); Assert.Equal("{broken", File.ReadAllText(path)); }
     private InventoryStore Store() { Directory.CreateDirectory(_root); var store = new InventoryStore(Path.Combine(_root, "db.sqlite")); store.Initialize(); return store; }
+    [Fact]
+    public void LocationResolver_UsesCategoryAndPackageAndIgnoresRetiredDefaultLocations()
+    {
+        var locations = new[]
+        {
+            new StorageLocationRecord("old-default", "统一默认库位", "2026-01-01T00:00:00Z", false),
+            new StorageLocationRecord("r-0603", "电阻 / 0603", "2026-01-01T00:00:00Z", false),
+            new StorageLocationRecord("c-0603", "电容 / 0603", "2026-01-01T00:00:00Z", false),
+            new StorageLocationRecord("power-sot", "电源管理 / SOT-23", "2026-01-01T00:00:00Z", false),
+            new StorageLocationRecord("deleted", "电阻 / 0805", "2026-01-01T00:00:00Z", true),
+        };
+
+        Assert.Equal("r-0603", BatchInboundLocationResolver.Resolve("电阻器", "0603", locations));
+        Assert.Equal("c-0603", BatchInboundLocationResolver.Resolve("Capacitors", "0603", locations));
+        Assert.Equal("power-sot", BatchInboundLocationResolver.Resolve("Power Management", "SOT-23", locations));
+        Assert.Null(BatchInboundLocationResolver.Resolve("电阻", "0805", locations));
+    }
+
     private static BatchInboundLine Line(string sku, int qty, string location, string? receipt = null, string name = "part") => new(receipt ?? Guid.NewGuid().ToString("D"), "private raw", sku, qty, location, name, "cat", "0603", "");
     public void Dispose() { SqliteConnection.ClearAllPools(); if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }

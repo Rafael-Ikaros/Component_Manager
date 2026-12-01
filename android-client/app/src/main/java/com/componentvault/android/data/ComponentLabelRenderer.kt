@@ -118,6 +118,11 @@ internal object ComponentLabelRenderer {
         seed: ComponentLabelSeed,
         template: ComponentTextLabelTemplate = ComponentTextLabelTemplate.default,
     ): String {
+        if (seed.sourceLabel == "耗材库存") {
+            return listOf(seed.brand, seed.name, seed.color)
+                .map { it.orEmpty().trim() }.filter(String::isNotBlank)
+                .distinct().joinToString(" | ")
+        }
         val primaryName = seed.name.ifBlank {
             seed.model?.takeUnless(String::isBlank) ?: seed.sku
         }
@@ -479,33 +484,37 @@ internal object ComponentLabelRenderer {
             bold = true,
         )
 
-        cursorTop += drawTextBlock(
-            canvas = canvas,
-            text = seed.name.ifBlank { seed.sku },
-            paint = titlePaint,
-            x = contentLeft,
-            y = cursorTop,
-            width = contentWidth,
-            maxLines = 2,
-        )
-        cursorTop += mm(0.35f, unitsPerMm)
-        cursorTop += drawSingleLine(
-            canvas = canvas,
-            text = "SKU ${seed.sku}",
-            paint = metaPaint,
-            x = contentLeft,
-            y = cursorTop,
-            width = contentWidth,
-        )
-        cursorTop += mm(0.2f, unitsPerMm)
-        drawSingleLine(
-            canvas = canvas,
-            text = "QTY ${seed.quantity}",
-            paint = emphasisPaint,
-            x = contentLeft,
-            y = cursorTop,
-            width = contentWidth,
-        )
+        if (seed.sourceLabel == "耗材库存") {
+            cursorTop += drawTextBlock(
+                canvas = canvas,
+                text = seed.brand.orEmpty(),
+                paint = titlePaint,
+                x = contentLeft,
+                y = cursorTop,
+                width = contentWidth,
+                maxLines = 1,
+            )
+            cursorTop += mm(0.25f, unitsPerMm)
+            cursorTop += drawSingleLine(canvas, seed.name, metaPaint, contentLeft, cursorTop, contentWidth)
+            seed.color?.trim()?.takeIf(String::isNotBlank)?.let { colorName ->
+                cursorTop += mm(0.12f, unitsPerMm)
+                drawSingleLine(canvas, colorName, metaPaint, contentLeft, cursorTop, contentWidth)
+            }
+        } else {
+            cursorTop += drawTextBlock(
+                canvas = canvas,
+                text = seed.name.ifBlank { seed.sku },
+                paint = titlePaint,
+                x = contentLeft,
+                y = cursorTop,
+                width = contentWidth,
+                maxLines = 2,
+            )
+            cursorTop += mm(0.35f, unitsPerMm)
+            cursorTop += drawSingleLine(canvas, "SKU ${seed.sku}", metaPaint, contentLeft, cursorTop, contentWidth)
+            cursorTop += mm(0.2f, unitsPerMm)
+            drawSingleLine(canvas, "QTY ${seed.quantity}", emphasisPaint, contentLeft, cursorTop, contentWidth)
+        }
     }
 
     private fun drawLandscapeLeftQrRightStackLabel(
@@ -708,7 +717,9 @@ internal object ComponentLabelRenderer {
         maxHeight: Float,
         unitsPerMm: Float,
     ): LandscapeStackLayoutPlan {
-        val packageText = seed.packageName.trim().takeIf { it.isNotBlank() }
+        val filamentLabel = seed.sourceLabel == "耗材库存"
+        val packageText = if (filamentLabel) seed.brand?.trim()?.takeIf(String::isNotBlank)
+            else seed.packageName.trim().takeIf { it.isNotBlank() }
         val nameText = seed.name.ifBlank { seed.sku }
         val secondaryCandidates = buildLandscapeStackSecondaryCandidates(seed)
         var fallbackPlan: LandscapeStackLayoutPlan? = null
@@ -833,6 +844,15 @@ internal object ComponentLabelRenderer {
     private fun buildLandscapeStackSecondaryCandidates(
         seed: ComponentLabelSeed,
     ): List<List<SecondaryLineSpec>> {
+        if (seed.sourceLabel == "耗材库存") {
+            val colorName = seed.color?.trim()?.takeIf(String::isNotBlank)
+                ?: return listOf(emptyList())
+            return listOf(listOf(SecondaryLineSpec(
+                text = colorName,
+                role = SecondaryLineRole.Meta,
+                required = true,
+            )))
+        }
         val all = buildList {
             add(SecondaryLineSpec(text = "QTY ${seed.quantity}", role = SecondaryLineRole.Quantity, required = true))
             add(SecondaryLineSpec(text = "SKU ${seed.sku}", role = SecondaryLineRole.Meta, required = true))

@@ -12,6 +12,7 @@ from .storage import (
     save_locations, validate_inventory_push,
 )
 from .sync_observability import record_conflict, record_entity_source, record_push
+from .typed_inventory_sync import save_typed_inventory_payload, pull_typed_inventory
 
 
 def save_components(
@@ -58,7 +59,7 @@ def save_sync_payload(
     payload: PushRequest,
     *,
     mqtt_topic_prefix: str | None = None,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     """Save an entire push in one transaction so retries see no partial state."""
     try:
         with connection:
@@ -79,7 +80,7 @@ def save_sync_payload_in_transaction(
     payload: PushRequest,
     *,
     mqtt_topic_prefix: str | None = None,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     """Save a push inside a transaction already owned by the caller."""
     if not connection.in_transaction:
         raise RuntimeError("An active caller-owned transaction is required.")
@@ -96,6 +97,11 @@ def save_sync_payload_in_transaction(
         payload.stock_movements,
         device_id=payload.device_id,
     )
+    accepted_typed_inventory = save_typed_inventory_payload(connection, payload)
+    # First honour explicit client assignments, then automatically classify only
+    # components that still have no assignment. Manual choices are never replaced.
+    from .inventory_types import classify_missing_components
+    classify_missing_components(connection, [item.id for item in payload.components])
     record_push(connection, payload.device_id, accepted_components, accepted_stock_movements)
     invalid_location = connection.execute("""
         SELECT a.location_id FROM component_allocations a
@@ -105,7 +111,7 @@ def save_sync_payload_in_transaction(
     """).fetchone()
     if invalid_location:
         raise ValueError("A location with positive inventory cannot be deleted.")
-    return accepted_components, accepted_stock_movements
+    return accepted_components, accepted_stock_movements, accepted_typed_inventory
 
 
 def pull_sync_snapshot(
@@ -114,6 +120,7 @@ def pull_sync_snapshot(
     cursor: int | None,
     since: datetime | None,
     locations_out: list[StorageLocationPayload] | None = None,
+    typed_out: dict[str, list] | None = None,
 ) -> tuple[int, list[ComponentPayload], list[StockMovementPayload]]:
     """Read both entity types and the returned cursor from one DB snapshot."""
     connection.execute("BEGIN")
@@ -143,7 +150,7 @@ def pull_sync_snapshot(
             ).fetchall()
         components = [
             _row_to_component(
-                row, load_allocations(connection, row["id"])
+                row, (load_allocations(connection, row["id"]) or None)
                 if row["inventory_managed"] else None,
             )
             for row in component_rows
@@ -153,6 +160,8 @@ def pull_sync_snapshot(
                 StorageLocationPayload.model_validate(dict(row))
                 for row in connection.execute("SELECT * FROM storage_locations ORDER BY id")
             )
+        if typed_out is not None:
+            typed_out.update(pull_typed_inventory(connection, cursor, sync_cursor))
     finally:
         connection.rollback()
 

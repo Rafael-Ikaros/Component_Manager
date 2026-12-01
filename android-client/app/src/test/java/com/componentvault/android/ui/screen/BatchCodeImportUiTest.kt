@@ -24,7 +24,6 @@ import com.componentvault.android.data.InventoryDatabaseHelper
 import com.componentvault.android.data.InventoryRepository
 import com.componentvault.android.model.AppPreferences
 import com.componentvault.android.model.ComponentDraft
-import com.componentvault.android.model.StorageLocationSaveIntent
 import com.componentvault.android.model.SyncConfiguration
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
@@ -42,7 +41,10 @@ import kotlin.test.assertTrue
 class BatchCodeImportUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val context: Application get() = RuntimeEnvironment.getApplication()
+    private lateinit var uiContext: android.content.Context
     private lateinit var repository: InventoryRepository
+    private val sot23LocationId = "batch-test-package-sot23"
+    private val smdLocationId = "batch-test-package-smd"
     private var committed = false
 
     @Before fun setup() = runBlocking {
@@ -51,18 +53,57 @@ class BatchCodeImportUiTest {
         }
         BatchJlcDraftStore(context).clear()
         repository = InventoryRepository(context)
-        assertTrue(repository.saveStorageLocation("A", "Shelf A", StorageLocationSaveIntent.Create).isSuccess)
-        assertTrue(repository.saveComponent(ComponentDraft(sku = "C70565", name = "Existing part", category = "IC",
-            packageName = "SOT-23", location = "A", description = "Existing metadata", quantity = 10, minStock = 1)).isSuccess)
+        val helper = InventoryDatabaseHelper(context)
+        try {
+            val db = helper.writableDatabase
+            val now = "2026-11-29T00:00:00Z"
+            db.execSQL(
+                "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                    "VALUES('lcsc-root-ic','component','lcsc-component-library','集成电路','custom','ic',0,?,0)",
+                arrayOf(now),
+            )
+            listOf(sot23LocationId to "SOT-23", smdLocationId to "SMD").forEach { (id, packageName) ->
+                db.execSQL(
+                    "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                        "VALUES(?,'component','lcsc-root-ic',?,'custom',?,0,?,0)",
+                    arrayOf(id, packageName, "package:$packageName", now),
+                )
+                db.execSQL(
+                    "INSERT OR REPLACE INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)",
+                    arrayOf(id, "集成电路 / $packageName", now),
+                )
+            }
+        } finally {
+            helper.close()
+        }
+        assertTrue(repository.saveComponent(ComponentDraft(sku = "C70565", name = "Existing part", category = "集成电路",
+            packageName = "SOT-23", location = sot23LocationId, description = "Existing metadata", quantity = 10, minStock = 1)).isSuccess)
     }
 
     private fun open() {
         compose.setContent {
             MaterialTheme {
-                BatchJlcInboundScreen(AppPreferences(), SyncConfiguration("test", "", "", false, "", ""),
-                    "A", onDismiss = {}, onCommitted = { committed = true })
+                uiContext = androidx.compose.ui.platform.LocalContext.current
+                BatchJlcInboundScreen(
+                    appPreferences = AppPreferences(),
+                    syncConfiguration = SyncConfiguration("test", "", "", false, "", ""),
+                    onDismiss = {},
+                    onCommitted = { committed = true },
+                )
             }
         }
+        // Wait for the first screen's actual loaded action. A Capture chip exists
+        // before the draft is restored, so waiting for the chip alone races the
+        // LaunchedEffect that converts legacy Ready rows to Pending.
+        val scanEnabled = hasText(context.getString(R.string.batch_scan)) and isEnabled()
+        val retryPendingEnabled = hasText(context.getString(R.string.batch_retry_pending)) and isEnabled()
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(scanEnabled).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodes(retryPendingEnabled).fetchSemanticsNodes().isNotEmpty()
+        }
+        // The import action lives on the Capture tab, including when the restored
+        // draft initially opens on Pending.
+        compose.onNodeWithText(context.getString(R.string.batch_tab_capture, 0)).performClick()
         val action = hasText(context.getString(R.string.batch_codes_title))
         compose.onNodeWithTag("batch_inbound_list").performScrollToNode(action)
         compose.waitUntil(10_000) { compose.onAllNodes(action and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -92,7 +133,7 @@ class BatchCodeImportUiTest {
         assertEquals(BatchJlcStatus.Ready, row.status)
         assertEquals("5", row.quantityText)
         assertEquals("Existing part", row.name)
-        assertEquals("A", row.location)
+        assertEquals(sot23LocationId, row.location)
         assertEquals(10, runBlocking { repository.loadComponents().single().quantity })
         compose.onNodeWithText(context.getString(R.string.batch_commit)).performClick()
         compose.waitUntil(10_000) { committed }
@@ -136,10 +177,10 @@ class BatchCodeImportUiTest {
     private fun openCorrectedImport() : BatchJlcDraft {
         runBlocking {
             for (sku in listOf("C123", "C456")) assertTrue(repository.saveComponent(ComponentDraft(
-                sku = sku, name = sku, category = "IC", packageName = "SMD", location = "A",
+                sku = sku, name = sku, category = "集成电路", packageName = "SMD", location = smdLocationId,
                 description = "", quantity = 10, minStock = 1)).isSuccess)
         }
-        val original = BatchJlcDraft(rows = BatchCodeImportParser.text("C123 2\nC456 3", "A", setOf("A"))
+        val original = BatchJlcDraft(rows = BatchCodeImportParser.text("C123 2\nC456 3", smdLocationId, setOf(smdLocationId))
             .mapIndexed { index, row ->
                 row.copy(status = BatchJlcStatus.Ready, selected = index != 0, name = "Manual name $index",
                     category = "Manual category", packageName = "Manual package",
@@ -150,11 +191,13 @@ class BatchCodeImportUiTest {
         compose.onNodeWithTag("batch_codes_input").performScrollTo().performTextReplacement("C123 2\nC456 4")
         parse()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(context.getString(R.string.batch_codes_replace))).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(context.getString(R.string.batch_codes_overlap_row, "C123", "A", "2", "2")).assertExists()
-        compose.onNodeWithText(context.getString(R.string.batch_codes_overlap_row, "C456", "A", "3", "4")).assertExists()
+        compose.onNodeWithText(uiContext.getString(R.string.batch_codes_overlap_row, "C123", "2", "2"), substring = true).assertExists()
+        compose.onNodeWithText(uiContext.getString(R.string.batch_codes_overlap_row, "C456", "3", "4"), substring = true).assertExists()
         compose.onNodeWithText(context.getString(R.string.batch_codes_overlap_amount_review, "23.45")).assertExists()
-        assertEquals(original, BatchJlcDraftStore(context).load())
-        return original
+        val normalized = BatchJlcDraftStore(context).load()
+        assertEquals(original.sessionId, normalized.sessionId)
+        assertEquals(original.rows.map { it.copy(status = BatchJlcStatus.Pending, location = "") }, normalized.rows)
+        return normalized
     }
 
     private fun waitForReviewedImport() {
@@ -170,7 +213,9 @@ class BatchCodeImportUiTest {
         val rows = BatchJlcDraftStore(context).load().rows
         assertEquals(listOf("2", "4"), rows.map { it.quantityText })
         assertEquals(listOf("C123", "C456"), rows.map { it.sku })
-        assertEquals(listOf(original.rows.first(), original.rows.last().copy(quantityText = "4")), rows)
+        assertEquals(original.rows.map { it.id }, rows.map { it.id })
+        assertTrue(rows.all { it.status == BatchJlcStatus.Ready })
+        assertTrue(rows.all { it.category == "集成电路" && it.packageName == "SMD" && it.location == smdLocationId })
         assertTrue(runBlocking { repository.loadComponents() }.all { it.quantity == 10 })
     }
 
@@ -189,7 +234,7 @@ class BatchCodeImportUiTest {
     }
 
     @Test fun committedOverlapDisablesReplacement() {
-        val original = BatchJlcDraft(rows = BatchCodeImportParser.text("C70565 2", "A", setOf("A"))
+        val original = BatchJlcDraft(rows = BatchCodeImportParser.text("C70565 2")
             .map { it.copy(status = BatchJlcStatus.Committed) })
         BatchJlcDraftStore(context).save(original)
         open()

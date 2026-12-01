@@ -70,6 +70,8 @@ def test_admin_cookie_accesses_setup_then_logout_and_expiry(
         assert client.get("/setup/logs").status_code == 200
         settings_update = {
             "api_token": "test-admin-key",
+            "admin_username": "vaultadmin",
+            "admin_password": "correct-horse-battery-staple",
             "admin_web_origins": ["http://localhost:5173"],
             "web_inventory_enabled": True,
         }
@@ -78,8 +80,15 @@ def test_admin_cookie_accesses_setup_then_logout_and_expiry(
             "/setup/config", json=settings_update,
             headers={"X-CSRF-Token": csrf},
         ).status_code == 200
+        # Changing the administrator password invalidates prior browser sessions.
+        assert client.get("/auth/session").status_code == 401
+        reauthenticated = client.post("/auth/session", json={
+            "username": "vaultadmin", "password": "correct-horse-battery-staple",
+        })
+        assert reauthenticated.status_code == 200
+        current_csrf = reauthenticated.json()["csrf_token"]
         assert client.delete("/auth/session").status_code == 403
-        assert client.delete("/auth/session", headers={"X-CSRF-Token": csrf}).status_code == 200
+        assert client.delete("/auth/session", headers={"X-CSRF-Token": current_csrf}).status_code == 200
         assert client.get("/auth/session").status_code == 401
         client.post("/auth/session", json={"api_key": "test-admin-key"})
         with _connect(get_settings().database_path) as connection:
@@ -92,6 +101,7 @@ def test_delete_account_waits_for_enrichment_and_removes_only_its_database(
 ) -> None:
     entered, release = Event(), Event()
     with _client(tmp_path, monkeypatch) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=ADMIN, json={"shared": False}).status_code == 200
         alice = client.post("/admin-api/accounts", headers=ADMIN, json={"name": "Alice"}).json()
         bob = client.post("/admin-api/accounts", headers=ADMIN, json={"name": "Bob"}).json()
         alice_headers = {"Authorization": f"Bearer {alice['api_token']}"}

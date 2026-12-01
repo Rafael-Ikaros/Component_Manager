@@ -313,6 +313,7 @@ def test_enrichment_job_is_private_to_current_account(
     tmp_path: Path, monkeypatch,
 ) -> None:
     with _client(tmp_path, monkeypatch) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=HEADERS, json={"shared": False}).status_code == 200
         _component(client, "C555", "Admin cap", "admin note")
         account = client.post(
             "/admin-api/accounts", headers=HEADERS, json={"name": "Other"},

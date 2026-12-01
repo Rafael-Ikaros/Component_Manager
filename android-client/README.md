@@ -26,7 +26,20 @@
 .\android-client\gradlew.bat -p android-client assembleRelease --no-daemon
 ```
 
-Windows 也可使用 `scripts/android-gradle.ps1`。签名发布所需的四个 Secrets、工具链和排障见
+Windows 也可使用 `scripts/android-gradle.ps1`。安装包名（`applicationId`）和源码 `namespace` 均为上游的 `com.componentvault.android`。
+
+Release 默认启用 R8 代码和资源裁剪；Debug 保留调试能力。离线 OCR/扫码模型仍随包提供。
+发布工作流使用 `-PsplitApks=true` 同时生成通用 APK 和 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 单架构 APK，并验证每个包的签名。
+普通 64 位 Android 手机优先选择文件名带 `arm64-v8a` 的版本；不确定架构时使用原文件名的通用版本。
+应用 ID、版本和签名相同的单架构包可覆盖更新兼容架构上的通用包。R8 mapping 作为 CI 附件保留以便还原崩溃堆栈。
+
+仅本机构建指定架构时可使用（不与 `splitApks` 同时指定）：
+
+```powershell
+.\android-client\gradlew.bat -p android-client assembleRelease -PtargetAbis=arm64-v8a
+```
+
+签名发布所需的四个 Secrets、Workflow 触发方式和首次发布验收见[Android GitHub Actions 发布指南](../docs/android-release-github-actions.md)及
 [运维手册](../docs/runbook.md#android-release-secrets)。构建成功不代表相机、键盘或打印机已经实测。
 
 ## 界面开发与设备验证

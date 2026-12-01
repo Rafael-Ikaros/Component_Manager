@@ -17,6 +17,7 @@ import com.componentvault.android.model.ComponentOfficialLookupResult
 import com.componentvault.android.model.ComponentOfficialMetadata
 import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.DashboardSnapshot
+import com.componentvault.android.model.TypedLowStockItem
 import com.componentvault.android.model.ImportLearningSummary
 import com.componentvault.android.model.MovementEntryDraft
 import com.componentvault.android.model.OperationResult
@@ -107,8 +108,9 @@ class InventoryRepository(
                 DashboardSnapshot(
                     componentCount = cursor.getInt(cursor.getColumnIndexOrThrow("component_count")),
                     totalUnits = cursor.getInt(cursor.getColumnIndexOrThrow("total_units")),
-                    lowStockCount = cursor.getInt(cursor.getColumnIndexOrThrow("low_stock_count")),
+                    lowStockCount = cursor.getInt(cursor.getColumnIndexOrThrow("low_stock_count")) + countTypedLowStock(db),
                     movementCount = countMovements(db),
+                    typedLowStockItems = loadTypedLowStockItems(db),
                 )
             }
         }
@@ -168,32 +170,51 @@ class InventoryRepository(
 
     suspend fun loadMovements(limit: Int = 200): List<StockMovementRecord> = withContext(Dispatchers.IO) {
         databaseHelper.readableDatabase.use { db ->
-            db.rawQuery(
+            val componentItems = db.rawQuery(
                 """
                 SELECT
-                    m.id,
-                    m.component_id,
-                    COALESCE(c.sku, m.component_id) AS component_sku,
-                    COALESCE(c.name, m.component_id) AS component_name,
-                    m.movement_type,
-                    m.quantity,
-                    m.reason,
-                    COALESCE(m.note, '') AS note,
-                    m.happened_at,
-                    m.updated_at,
-                    m.deleted,
-                    m.location_id,
-                    m.destination_location_id,
-                    m.purchase_amount,
-                    m.cost_amount
+                    m.id, m.component_id, COALESCE(c.sku, m.component_id) AS component_sku,
+                    COALESCE(c.name, m.component_id) AS component_name, m.movement_type, m.quantity,
+                    m.reason, COALESCE(m.note, '') AS note, m.happened_at, m.updated_at, m.deleted,
+                    m.location_id, m.destination_location_id, m.purchase_amount, m.cost_amount,
+                    'component' AS inventory_type, CAST(m.quantity AS TEXT) AS quantity_text, '' AS quantity_unit
                 FROM stock_movements m
                 LEFT JOIN components c ON c.id = m.component_id
                 WHERE m.deleted = 0
-                ORDER BY m.happened_at DESC, m.updated_at DESC
-                LIMIT ?
-                """.trimIndent(),
-                arrayOf(limit.toString()),
+                """.trimIndent(), null,
             ).use(::readMovements)
+            val typedItems = db.rawQuery(
+                """
+                SELECT tm.id, tm.item_id AS component_id,
+                    COALESCE(f.sku, m.sku, '') AS component_sku,
+                    CASE WHEN tm.inventory_type='filament'
+                        THEN COALESCE(f.brand,'') || ' ' || COALESCE(f.material,'') || ' ' || COALESCE(f.color_name,'')
+                        ELSE COALESCE(m.name,'') END AS component_name,
+                    tm.movement_type, CAST(COALESCE(NULLIF(tm.quantity,''),'0') AS INTEGER) AS quantity,
+                    tm.reason, COALESCE(tm.note,'') AS note, tm.happened_at, tm.updated_at, tm.deleted,
+                    tm.source_group_id AS location_id, tm.destination_group_id AS destination_location_id,
+                    NULL AS purchase_amount, NULL AS cost_amount, tm.inventory_type,
+                    tm.quantity AS quantity_text, tm.unit AS quantity_unit
+                FROM typed_inventory_movements tm
+                LEFT JOIN filament_inventory f ON tm.inventory_type='filament' AND f.id=tm.item_id
+                LEFT JOIN misc_inventory m ON tm.inventory_type='misc' AND m.id=tm.item_id
+                WHERE tm.deleted=0
+                """.trimIndent(), null,
+            ).use(::readMovements)
+            val locatedTypedItems = typedItems.map { movement ->
+                fun path(id: String?): String? = id?.let { key ->
+                    db.rawQuery("SELECT parent.name,leaf.name FROM inventory_groups leaf LEFT JOIN inventory_groups parent ON parent.id=leaf.parent_id WHERE leaf.id=?", arrayOf(key)).use { cursor ->
+                        if (!cursor.moveToFirst()) null else listOfNotNull(cursor.getString(0), cursor.getString(1))
+                            .filter(String::isNotBlank).joinToString(" - ")
+                    }
+                }
+                movement.copy(componentName = movement.componentName.trim().ifBlank { appContext.getString(if (movement.inventoryType == "filament") R.string.feature_filament_21 else R.string.feature_parts_23) },
+                    sourceWarehousePath = path(movement.locationId),
+                    destinationWarehousePath = path(movement.destinationLocationId))
+            }
+            (componentItems + locatedTypedItems).sortedWith(
+                compareByDescending<StockMovementRecord> { it.happenedAt }.thenByDescending { it.updatedAt },
+            ).take(limit.coerceAtLeast(1))
         }
     }
 
@@ -312,10 +333,10 @@ class InventoryRepository(
     fun loadAppPreferences(): AppPreferences {
         ensureDefaultSettings()
         return AppPreferences(
-            defaultImportLocation = preferences.getString(KEY_DEFAULT_IMPORT_LOCATION, "") ?: "",
-            lastImportLocation = preferences.getString(KEY_LAST_IMPORT_LOCATION, "") ?: "",
-            defaultImportMinStock = preferences.getInt(KEY_DEFAULT_IMPORT_MIN_STOCK, 0),
+            defaultImportLocation = preferences.getString(KEY_DEFAULT_IMPORT_LOCATION, "").orEmpty(),
+            lastImportLocation = preferences.getString(KEY_LAST_IMPORT_LOCATION, "").orEmpty(),
             rememberLastImportLocation = preferences.getBoolean(KEY_REMEMBER_LAST_IMPORT_LOCATION, true),
+            defaultImportMinStock = preferences.getInt(KEY_DEFAULT_IMPORT_MIN_STOCK, 0),
             syncAfterLocalChanges = preferences.getBoolean(
                 KEY_SYNC_AFTER_LOCAL_CHANGES,
                 preferences.getBoolean(InventoryPreferenceKeys.AUTO_SYNC_ENABLED, false),
@@ -374,8 +395,8 @@ class InventoryRepository(
         if (languageChanged) clearLookupCache()
         preferences.edit()
             .putString(KEY_DEFAULT_IMPORT_LOCATION, preferencesState.defaultImportLocation.trim())
-            .putInt(KEY_DEFAULT_IMPORT_MIN_STOCK, preferencesState.defaultImportMinStock.coerceAtLeast(0))
             .putBoolean(KEY_REMEMBER_LAST_IMPORT_LOCATION, preferencesState.rememberLastImportLocation)
+            .putInt(KEY_DEFAULT_IMPORT_MIN_STOCK, preferencesState.defaultImportMinStock.coerceAtLeast(0))
             .putBoolean(KEY_SYNC_AFTER_LOCAL_CHANGES, preferencesState.syncAfterLocalChanges)
             .putBoolean(KEY_ENABLE_LOCAL_AUTO_RECOGNITION, preferencesState.enableLocalAutoRecognition)
             .putBoolean(
@@ -404,11 +425,9 @@ class InventoryRepository(
         return appContext.createConfigurationContext(configuration)
     }
 
+
     fun rememberLastImportLocation(location: String) {
-        ensureDefaultSettings()
-        preferences.edit()
-            .putString(KEY_LAST_IMPORT_LOCATION, location.trim())
-            .apply()
+        preferences.edit().putString(KEY_LAST_IMPORT_LOCATION, location.trim()).apply()
     }
 
     suspend fun saveComponent(draft: ComponentDraft): OperationResult = writeService.saveComponent(draft)
@@ -417,7 +436,11 @@ class InventoryRepository(
         draft: ComponentDraft,
         sourceCandidate: ComponentImportCandidate?,
         appPreferences: AppPreferences,
-    ): OperationResult = writeService.saveImportedComponent(draft, sourceCandidate, appPreferences)
+    ): OperationResult {
+        val result = writeService.saveImportedComponent(draft, sourceCandidate, appPreferences)
+        if (result.isSuccess && draft.location.isNotBlank()) rememberLastImportLocation(draft.location)
+        return result
+    }
 
     suspend fun softDeleteComponent(componentId: String): OperationResult = writeService.softDeleteComponent(componentId)
 
@@ -430,8 +453,13 @@ class InventoryRepository(
     internal suspend fun loadBatchJlcReceipts(sessionId: String): Set<String> =
         writeService.loadBatchJlcReceipts(sessionId)
 
-    internal suspend fun commitBatchJlc(sessionId: String, rows: List<BatchJlcRow>): OperationResult =
-        writeService.commitBatchJlc(sessionId, rows)
+    internal suspend fun commitBatchJlc(
+        sessionId: String, rows: List<BatchJlcRow>, importLocation: String? = null,
+    ): OperationResult {
+        val result = writeService.commitBatchJlc(sessionId, rows, importLocation)
+        if (result.isSuccess && !importLocation.isNullOrBlank()) rememberLastImportLocation(importLocation)
+        return result
+    }
 
     suspend fun saveStorageLocation(
         id: String, name: String, intent: StorageLocationSaveIntent,
@@ -458,14 +486,30 @@ class InventoryRepository(
                 ))
             } }
         }
-        // Imported defaults can outlive a locally deleted or synced-away location.
-        // Clear only the stale remembered choice; keep the user's configured default.
-        val last = preferences.getString(KEY_LAST_IMPORT_LOCATION, "").orEmpty()
-        if (last.isNotBlank() && locations.none { it.id == last }) {
-            preferences.edit().remove(KEY_LAST_IMPORT_LOCATION).apply()
-        }
         locations
     }
+
+    internal suspend fun loadComponentWarehouseFilterSnapshot(): WarehouseTreeRepository.ComponentFilterSnapshot =
+        withContext(Dispatchers.IO) {
+            databaseHelper.readableDatabase.use(WarehouseTreeRepository::componentFilterSnapshot)
+        }
+
+    /** Ensures the scanned category/package leaf exists before a batch row is reviewed. */
+    internal suspend fun ensureComponentPackageLocation(category: String, packageName: String): String =
+        withContext(Dispatchers.IO) {
+            databaseHelper.writableDatabase.use { db ->
+                db.beginTransaction()
+                try {
+                    val locationId = WarehouseTreeRepository.ensureComponentPackageLeaf(
+                        db, category, packageName, utcNow(), enqueueChanges = true,
+                    )
+                    db.setTransactionSuccessful()
+                    locationId
+                } finally {
+                    db.endTransaction()
+                }
+            }
+        }
 
     internal suspend fun findExistingImportTarget(sku: String): ExistingImportTarget? = withContext(Dispatchers.IO) {
         val normalized = LcscPublicCatalog.normalizeSku(sku) ?: return@withContext null
@@ -558,7 +602,13 @@ class InventoryRepository(
         }
     }
 
+    suspend fun syncBomPresetsOnly() = syncService.syncBomOnly(::loadSyncConfiguration)
+
     fun cancelSyncRequests() = syncService.cancelActiveRequests()
+
+    suspend fun prepareInventoryTransfer(direction: com.componentvault.android.model.InventoryTransferDirection) = syncService.prepareTransfer(direction)
+
+    suspend fun transferInventory(review: com.componentvault.android.model.InventoryTransferReview, mode: com.componentvault.android.model.InventoryTransferMode) = syncService.transfer(review, mode)
 
     suspend fun runSync(): OperationResult = syncService.runSync(configuration = ::loadSyncConfiguration)
 
@@ -669,9 +719,46 @@ class InventoryRepository(
     ): com.componentvault.android.data.bom.ComponentHubImportResult =
         componentHubImporter.importComponentHub(preview)
 
+    private fun countTypedLowStock(db: SQLiteDatabase): Int = db.rawQuery(
+        "SELECT " +
+            "(SELECT COUNT(*) FROM filament_inventory WHERE deleted=0 AND CAST(min_stock_g AS REAL)>0 AND CAST(remaining_weight_g AS REAL)<=CAST(min_stock_g AS REAL)) + " +
+            "(SELECT COUNT(*) FROM misc_inventory WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock)",
+        null,
+    ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+
+    private fun loadTypedLowStockItems(db: SQLiteDatabase): List<TypedLowStockItem> {
+        val result = mutableListOf<TypedLowStockItem>()
+        db.rawQuery(
+            """
+            SELECT * FROM (
+                SELECT id, 'filament' AS inventory_type,
+                    COALESCE(brand,'') || ' / ' || COALESCE(material,'') || ' / ' || COALESCE(color_name,'') AS name,
+                    COALESCE(sku,'') AS subtitle, remaining_weight_g AS quantity, 'g' AS unit, min_stock_g AS minimum
+                FROM filament_inventory
+                WHERE deleted=0 AND CAST(min_stock_g AS REAL)>0 AND CAST(remaining_weight_g AS REAL)<=CAST(min_stock_g AS REAL)
+                UNION ALL
+                SELECT id, 'misc' AS inventory_type, name, COALESCE(sku,'') AS subtitle,
+                    CAST(quantity AS TEXT) AS quantity, unit, CAST(min_stock AS TEXT) AS minimum
+                FROM misc_inventory
+                WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock
+            ) AS typed_low_stock
+            ORDER BY CAST(quantity AS REAL) ASC
+            LIMIT 6
+            """.trimIndent(), null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) result += TypedLowStockItem(
+                id = cursor.getString(0), inventoryType = cursor.getString(1), name = cursor.getString(2),
+                subtitle = cursor.getString(3), quantity = cursor.getString(4), unit = cursor.getString(5),
+                minimum = cursor.getString(6),
+            )
+        }
+        return result
+    }
+
     private fun countMovements(db: SQLiteDatabase): Int {
         db.rawQuery(
-            "SELECT COUNT(*) AS movement_count FROM stock_movements WHERE deleted = 0",
+            "SELECT (SELECT COUNT(*) FROM stock_movements WHERE deleted=0) + " +
+                "(SELECT COUNT(*) FROM typed_inventory_movements WHERE deleted=0) AS movement_count",
             null,
         ).use { cursor ->
             cursor.moveToFirst()
@@ -719,6 +806,9 @@ class InventoryRepository(
                 deleted = cursor.getInt(cursor.getColumnIndexOrThrow("deleted")) == 1,
                 locationId = cursor.getString(cursor.getColumnIndexOrThrow("location_id")),
                 destinationLocationId = cursor.getString(cursor.getColumnIndexOrThrow("destination_location_id")),
+                inventoryType = cursor.getString(cursor.getColumnIndexOrThrow("inventory_type")) ?: "component",
+                quantityText = cursor.getString(cursor.getColumnIndexOrThrow("quantity_text")),
+                quantityUnit = cursor.getString(cursor.getColumnIndexOrThrow("quantity_unit")),
             )
         }
         return items
@@ -777,20 +867,8 @@ class InventoryRepository(
             editor.putString(InventoryPreferenceKeys.LAST_SYNC_MESSAGE, text(R.string.sync_no_sync_yet))
             changed = true
         }
-        if (!preferences.contains(KEY_DEFAULT_IMPORT_LOCATION)) {
-            editor.putString(KEY_DEFAULT_IMPORT_LOCATION, "")
-            changed = true
-        }
-        if (!preferences.contains(KEY_LAST_IMPORT_LOCATION)) {
-            editor.putString(KEY_LAST_IMPORT_LOCATION, "")
-            changed = true
-        }
         if (!preferences.contains(KEY_DEFAULT_IMPORT_MIN_STOCK)) {
             editor.putInt(KEY_DEFAULT_IMPORT_MIN_STOCK, 0)
-            changed = true
-        }
-        if (!preferences.contains(KEY_REMEMBER_LAST_IMPORT_LOCATION)) {
-            editor.putBoolean(KEY_REMEMBER_LAST_IMPORT_LOCATION, true)
             changed = true
         }
         if (!preferences.contains(KEY_SYNC_AFTER_LOCAL_CHANGES)) {
@@ -879,8 +957,8 @@ class InventoryRepository(
         const val PREFS_NAME = "component_vault_sync"
         const val KEY_DEFAULT_IMPORT_LOCATION = "default_import_location"
         const val KEY_LAST_IMPORT_LOCATION = "last_import_location"
-        const val KEY_DEFAULT_IMPORT_MIN_STOCK = "default_import_min_stock"
         const val KEY_REMEMBER_LAST_IMPORT_LOCATION = "remember_last_import_location"
+        const val KEY_DEFAULT_IMPORT_MIN_STOCK = "default_import_min_stock"
         const val KEY_SYNC_AFTER_LOCAL_CHANGES = "sync_after_local_changes"
         const val KEY_ENABLE_LOCAL_AUTO_RECOGNITION = "enable_local_auto_recognition"
         const val KEY_PREFER_AGGRESSIVE_AUTO_RECOGNITION = "prefer_aggressive_auto_recognition"

@@ -652,8 +652,9 @@ private fun InventoryDropdownFilters(
     var locationMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var sortMenuExpanded by rememberSaveable { mutableStateOf(false) }
     val categoryValue = category?.let { localizedCategoryLabel(it) } ?: strings.inventory.filterCategoryAll
-    val locationValue = location?.let {
-        displayLocationName(it, uiState.storageLocations, strings.common.labelNotConfigured)
+    val locationValue = location?.let { selected ->
+        if (uiState.availableLocations.any { it.equals(selected, ignoreCase = true) }) selected
+        else displayLocationName(selected, uiState.storageLocations, strings.common.labelNotConfigured)
     } ?: strings.inventory.filterLocationAll
     FilterMenuButton(
         label = strings.inventory.filterCategoryLabel,
@@ -695,7 +696,7 @@ private fun InventoryDropdownFilters(
         )
         uiState.availableLocations.forEach { location ->
             DropdownMenuItem(
-                text = { FilterMenuItemText(displayLocationName(location, uiState.storageLocations, strings.common.labelNotConfigured)) },
+                text = { FilterMenuItemText(if (uiState.storageLocations.any { it.id == location }) displayLocationName(location, uiState.storageLocations, strings.common.labelNotConfigured) else location) },
                 onClick = {
                     onLocationChange(location)
                     locationMenuExpanded = false

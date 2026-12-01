@@ -3,12 +3,14 @@
     <string name="label_supvan_test_hint">Experimental T50 Pro printing. Load matching die-cut labels and verify each printed label before continuing.</string>
     <string name="label_supvan_print_area">Keep the label contents within the centered 48 mm print area and clear of the top and bottom edges.</string>
     <string name="importer_create_location">Create storage location</string>
-    <string name="importer_select_location">Select an existing location</string>
+    <string name="importer_select_location">Select a storage location</string>
     <string name="importer_location_name">Location name</string>
     <string name="importer_location_duplicate">A location with this name already exists. Select it from the list.</string>
     <string name="top_bar_title">元件仓库</string>
 
-    <string name="destination_inventory">Inventory</string>
+    <string name="destination_inventory">Component inventory</string>
+    <string name="destination_filament">Filament inventory</string>
+    <string name="destination_parts">Parts inventory</string>
     <string name="destination_movements">Records</string>
     <string name="destination_overview">Home</string>
     <string name="destination_settings">Settings</string>
@@ -66,9 +68,9 @@
     <string name="filter_category_label">Category</string>
     <string name="filter_category_compact_all">Category</string>
     <string name="filter_category_all">All categories</string>
-    <string name="filter_location_label">Location</string>
-    <string name="filter_location_compact_all">Location</string>
-    <string name="filter_location_all">All locations</string>
+    <string name="filter_location_label">Package</string>
+    <string name="filter_location_all">All packages</string>
+    <string name="filter_location_compact_all">Package</string>
     <string name="filter_sort_label">Sort</string>
     <string name="sort_updated_newest">Recently updated</string>
     <string name="sort_name">Name A-Z</string>
@@ -151,7 +153,7 @@
     <string name="field_category">Category</string>
     <string name="field_component">Component</string>
     <string name="field_description">Description</string>
-    <string name="field_location">Location</string>
+    <string name="field_location">Package</string>
     <string name="field_minimum_stock">Minimum stock</string>
     <string name="field_name">Name</string>
     <string name="field_note">Note</string>
@@ -177,7 +179,7 @@
     <string name="component_form_basic_title">Basic identification</string>
     <string name="component_form_basic_subtitle">Used for quick search and location lookup.</string>
     <string name="component_form_stock_title">Stock threshold</string>
-    <string name="component_form_storage_title">Storage and notes</string>
+    <string name="component_form_storage_title">Package and notes</string>
     <string name="movement_form_scope_title">Movement scope</string>
     <string name="movement_form_scope_subtitle">Select the component and movement type before entering quantity.</string>
     <string name="movement_form_entry_title">Movement details</string>
@@ -288,8 +290,6 @@
     <string name="settings_sync_on_launch_description">Try syncing automatically when the app launches.</string>
     <string name="settings_sync_after_writes">Sync after local writes</string>
     <string name="settings_sync_after_writes_description">Push changes automatically after create, edit, delete, and movement writes.</string>
-    <string name="settings_remember_last_import_location">Remember last import location</string>
-    <string name="settings_remember_last_import_location_description">Reuse the most recent import location as the next default.</string>
     <string name="settings_local_auto_recognition">Local auto recognition</string>
     <string name="settings_local_auto_recognition_description">Use built-in package and model-family rules even when no server recognition is available.</string>
     <string name="settings_aggressive_recognition">Aggressive recognition</string>
@@ -535,9 +535,9 @@
     <string name="locations_delete_title">Delete empty location?</string>
     <string name="locations_delete_description">Delete %1$s (%2$s)? Locations with inventory cannot be deleted.</string>
     <string name="bom_import_title">BOM and Component Hub import</string>
-    <string name="backup_title">Excel backup and restore</string>
+    <string name="backup_title">Backup and restore</string>
     <string name="backup_back">Back</string>
-    <string name="backup_description">Exports a component-vault schemaVersion=1 workbook containing locations, allocations, movement history, and persisted images.</string>
+    <string name="backup_description">Choose a complete local PACK snapshot or a portable Excel workbook.</string>
     <string name="backup_create">Create backup file</string>
     <string name="backup_choose">Choose backup and preview</string>
     <string name="backup_own_source">Component Vault backup</string>
@@ -582,15 +582,14 @@
     <string name="batch_clear_confirm">Clear</string>
     <string name="batch_processing">Processing packages…</string>
     <string name="batch_committing">Committing inventory…</string>
-    <string name="batch_default_location">Default storage location</string>
-    <string name="batch_unrecognized">Unrecognized part number</string>
+        <string name="batch_unrecognized">Unrecognized part number</string>
     <string name="batch_row_summary">Quantity %1$s · Location %2$s</string>
     <string name="batch_edit_title">Review package</string>
     <string name="batch_sku">C part number</string>
     <string name="batch_quantity">Package quantity</string>
     <string name="batch_invalid_selection">A selected row has an invalid or overflowing quantity. Edit it before committing.</string>
     <string name="batch_positive_quantity">Enter a positive whole-number package quantity.</string>
-    <string name="batch_complete_required">Complete the quantity, location, name, category, and package.</string>
+    <string name="batch_complete_required">Complete the component name, category, and package.</string>
     <string name="batch_catalog_review">Catalog lookup did not match or failed. Review the fields, then mark the row ready.</string>
     <string name="batch_parse_failed">The QR payload could not be parsed.</string>
     <string name="batch_process_failed">Package processing failed. Pending rows were retained.</string>
@@ -718,4 +717,6 @@
     <string name="label_media_gap">Gap labels</string>
     <string name="label_media_continuous">Continuous paper</string>
     <string name="label_hm_printable_width">Printable width: 25–72 mm (paper roll: 25–80 mm). Height: 10–300 mm, an initial app limit. Black mark media is not supported yet.</string>
+    <string name="settings_remember_last_import_location">Remember last import location</string>
+    <string name="settings_remember_last_import_location_description">Reuse the most recent import location as the next default.</string>
 </resources>

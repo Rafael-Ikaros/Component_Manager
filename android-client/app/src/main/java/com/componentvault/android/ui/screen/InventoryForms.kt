@@ -86,7 +86,6 @@ internal fun ComponentEditorSurface(
     var packageName by rememberSaveable(stateKey) {
         mutableStateOf(existing?.packageName ?: initialDraft?.packageName.orEmpty())
     }
-    var location by rememberSaveable(stateKey) { mutableStateOf(existing?.location ?: initialDraft?.location.orEmpty()) }
     var description by rememberSaveable(stateKey) {
         mutableStateOf(existing?.description ?: initialDraft?.description.orEmpty())
     }
@@ -109,6 +108,19 @@ internal fun ComponentEditorSurface(
     fun valuationUnit(text: String): String? = com.componentvault.android.data.InventoryCost.text(com.componentvault.android.data.InventoryCost.decimal(text)?.let { if (valuationIsTotal) it.divide(java.math.BigDecimal(quantityText.toInt()), 16, java.math.RoundingMode.HALF_EVEN) else it })
     var valuationText by rememberSaveable(stateKey) { mutableStateOf((initialDraft?.purchaseAmount ?: initialDraft?.valuationUnitCost).orEmpty()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val componentKinds = availableCategories.filterNot { it == "待分配分类" }.distinct()
+    val packageLocations = remember(category, storageLocations) {
+        storageLocations.filter { location ->
+            !location.deleted && location.name.substringBefore(" / ", "") == category &&
+                location.name.contains(" / ")
+        }.sortedBy { it.name.substringAfterLast(" / ").lowercase() }
+    }
+    val resolvedLocation = remember(category, packageName, storageLocations) {
+        com.componentvault.android.data.WarehouseTreeRepository.resolveComponentLocation(
+            category, packageName, storageLocations,
+        )
+    }
 
     val title = if (!isEditing) {
         strings.forms.addComponentTitle
@@ -136,7 +148,7 @@ internal fun ComponentEditorSurface(
                 name = name,
                 category = category,
                 packageName = packageName,
-                location = location,
+                location = resolvedLocation.orEmpty(),
                 description = description,
                 quantityText = quantityText,
                 minStockText = minStockText,
@@ -162,7 +174,7 @@ internal fun ComponentEditorSurface(
                 name = name,
                 category = category,
                 packageName = packageName,
-                location = location,
+                location = resolvedLocation.orEmpty(),
                 description = description,
                 quantityText = quantityText,
                 minStockText = minStockText,
@@ -188,24 +200,43 @@ internal fun ComponentEditorSurface(
                 title = strings.forms.componentBasicTitle.takeUnless { compactEdit },
                 supporting = strings.forms.componentBasicSubtitle.takeUnless { compactEdit },
             ) {
-                SettingsTextField(name, { name = it }, label = { Text(strings.common.fieldName) }, singleLine = true)
-                val skuHelp: (@Composable () -> Unit)? = if (compactEdit) null else {
-                    { Text(stringResource(R.string.component_internal_sku_help)) }
-                }
-                SettingsTextField(sku, { sku = it }, label = { Text(strings.common.fieldSku) },
-                    supportingText = skuHelp, singleLine = true)
-                if (!compactEdit) {
-                    EditableChoiceField(
-                        value = category,
-                        onValueChange = { category = it },
-                        label = strings.common.fieldCategory,
-                        options = availableCategories.distinct(),
-                        optionLabel = { localizedCategoryLabel(it) },
-                        tag = "component_editor_category",
-                    )
-                }
-                SettingsTextField(packageName, { packageName = it }, label = { Text(strings.common.fieldPackage) },
-                    singleLine = true)
+                SettingsTextField(
+                    value = sku,
+                    onValueChange = { sku = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(strings.common.fieldSku) },
+                    supportingText = { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.component_internal_sku_help)) },
+                    singleLine = true,
+                )
+                SettingsTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(strings.common.fieldName) },
+                    singleLine = true,
+                )
+                EditableChoiceField(
+                    value = category,
+                    onValueChange = {
+                        if (category != it) packageName = ""
+                        category = it
+                    },
+                    label = strings.common.fieldCategory,
+                    options = componentKinds,
+                    optionLabel = { localizedCategoryLabel(it) },
+                    tag = "component_editor_category",
+                    readOnly = false,
+                )
+                PackageLeafPicker(
+                    value = packageName,
+                    options = packageLocations,
+                    onValueChange = { packageName = it },
+                )
+                Text(
+                    "可直接输入新的元件种类和封装；保存或扫码入库时会自动补齐仓库树节点。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (compactEdit) {
                     SettingsTextField(
                         value = minStockText,
@@ -248,20 +279,11 @@ internal fun ComponentEditorSurface(
         }
         item {
             SettingsFormSection(title = strings.forms.componentStorageTitle) {
-                if (compactEdit) {
-                    EditableChoiceField(
-                        value = category,
-                        onValueChange = { category = it },
-                        label = strings.common.fieldCategory,
-                        options = availableCategories.distinct(),
-                        optionLabel = { localizedCategoryLabel(it) },
-                        tag = "component_editor_category",
-                    )
-                }
-                ImportLocationPicker(
-                    value = location,
-                    onValueChange = { location = it },
-                    storageLocations = storageLocations,
+                Text(
+                    resolvedLocation?.let { selectedId ->
+                        "自动入库位置：${storageLocations.firstOrNull { it.id == selectedId }?.name.orEmpty()}"
+                    } ?: "入库位置根据上方元件种类和封装自动匹配。",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 if (!photoFirst) ComponentPhotoEditor(description, { description = it }, session = photoSession)
                 if (!compactEdit) {
@@ -295,6 +317,46 @@ internal fun ComponentEditorSurface(
 }
 
 @Composable
+private fun PackageLeafPicker(
+    value: String,
+    options: List<StorageLocationRecord>,
+    onValueChange: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        SettingsTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth().testTag("component_package_picker"),
+            label = { Text("封装") },
+            singleLine = true,
+            trailingIcon = {
+                IconButton(
+                    onClick = { expanded = true },
+                    enabled = options.isNotEmpty(),
+                    modifier = Modifier.testTag("component_package_choices"),
+                ) {
+                    Icon(painterResource(R.drawable.v2_chevron_down), contentDescription = "选择已有封装", modifier = Modifier.size(16.dp))
+                }
+            },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { location ->
+                val packageLabel = location.name.substringAfterLast(" / ")
+                DropdownMenuItem(
+                    text = { Text(packageLabel) },
+                    modifier = Modifier.testTag("component_package_option_${location.id}"),
+                    onClick = {
+                        onValueChange(packageLabel)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EditableChoiceField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -302,12 +364,14 @@ private fun EditableChoiceField(
     options: List<String>,
     optionLabel: @Composable (String) -> String,
     tag: String,
+    readOnly: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         SettingsTextField(
             value = if (value in options) optionLabel(value) else value,
-            onValueChange = onValueChange,
+            onValueChange = if (readOnly) ({}) else onValueChange,
+            readOnly = readOnly,
             modifier = Modifier.fillMaxWidth().testTag(tag),
             label = { Text(label) },
             singleLine = true,
@@ -346,7 +410,7 @@ private fun validateComponentDraft(
 ): ComponentDraft? {
     val quantity = quantityText.toIntOrNull()
     val minStock = minStockText.toIntOrNull()
-    if (sku.isBlank() || name.isBlank() || category.isBlank() || packageName.isBlank() || location.isBlank()) {
+    if (sku.isBlank() || name.isBlank() || category.isBlank() || packageName.isBlank()) {
         onError(strings.forms.componentRequiredFields)
         return null
     }
@@ -420,10 +484,10 @@ internal fun validateMovementEditorState(
         if (state.movementType != "adjustment" && quantity <= 0) {
             throw IllegalStateException(strings.forms.movementQuantityPositive)
         }
-        if (state.locationId.isBlank()) throw IllegalStateException("请选择发生库存变动的库位。")
+        if (state.locationId.isBlank()) throw IllegalStateException("请选择发生库存变动的封装。")
         if (state.movementType == "transfer" &&
             (state.destinationLocationId.isBlank() || state.destinationLocationId == state.locationId)
-        ) throw IllegalStateException("调拨必须选择两个不同库位。")
+        ) throw IllegalStateException("调拨必须选择两个不同封装。")
         MovementEntryDraft(
             purchaseAmount = if (state.movementType == "inbound") com.componentvault.android.data.InventoryCost.text(com.componentvault.android.data.InventoryCost.decimal(state.purchaseText)?.let { if (state.purchaseIsUnit) it.multiply(java.math.BigDecimal(quantity)) else it }) else null,
             componentId = selectedComponentId,
@@ -965,6 +1029,7 @@ internal fun AdaptiveFormSurface(
     fun Header() {
         VaultScreenHeader(title = title, caption = caption, onBack = onDismiss) {
             if (footerSaveLabel == null) {
+                TextButton(onClick = onDismiss, enabled = dismissEnabled) { Text(strings.common.actionCancel) }
                 if (saveLabel != null && onSecondarySave != null) {
                     TextButton(onClick = onSecondarySave, enabled = saveEnabled) { Text(saveLabel) }
                 }

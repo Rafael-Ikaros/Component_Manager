@@ -85,7 +85,8 @@ internal class ComponentSaveCoordinator(
         val pending = pendingSingleAppend ?: return
         if (singleAppendBusy || appendTotal(pending) == null || pending.draft.quantity <= 0) return
         singleAppendBusy = true
-        appendImportedStock(pending.target, pending.draft.quantity, pending.draft.location, pending.draft.purchaseAmount) { result ->
+        appendImportedStock(pending.target, pending.draft.quantity,
+            pending.draft.location.ifBlank { pending.target.location }, pending.draft.purchaseAmount) { result ->
             singleAppendBusy = false
             pending.onComplete(result)
             if (result.isSuccess) {
@@ -120,7 +121,7 @@ internal fun SingleAppendConfirmationDialog(
                     pending.draft.quantity,
                     total,
                     displayLocationName(
-                        pending.draft.location,
+                        pending.draft.location.ifBlank { pending.target.location },
                         storageLocations,
                         vaultStrings().common.labelNotConfigured,
                     ),

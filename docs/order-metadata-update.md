@@ -22,4 +22,4 @@ Web 库存页提供“从订单更新资料”。本工具只修改当前账户�
 
 ## 部署与验证
 
-此功能已包含在 0.7.8 正式版。更新时选择同一渠道的配套 API 和 Web 版本，并沿用原项目及完整的 `/data` 挂载。Compose 与独立容器分别见 [Compose 更新](docker-quickstart.md#更新-api-和-web)和[群晖手动更新](docker-manual.md#更新-api-容器)。[历史验证记录](history/verification.md)
+此功能已包含在 0.7.8 正式版。当前 Docker 部署由一个 `app` 容器同时运行 API 与 Web，更新时沿用原项目及完整的 `/data` 挂载。Compose 与群晖独立容器分别见 [Compose 单容器更新](docker-quickstart.md#7-更新单容器)和[群晖单容器更新](docker-manual.md#5-更新单容器)。[历史验证记录](history/verification.md)

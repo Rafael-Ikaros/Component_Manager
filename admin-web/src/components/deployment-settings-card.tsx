@@ -53,7 +53,7 @@ export function DeploymentSettingsCard() {
         web_inventory_enabled: form.web_inventory_enabled,
       });
       saved = true;
-      if (newToken) await login(session.apiBaseUrl, newToken);
+      if (newToken) await login(session.apiBaseUrl, { api_key: newToken });
       setForm(next);
       setOrigins(next.admin_web_origins.join("\n"));
       setNewToken("");

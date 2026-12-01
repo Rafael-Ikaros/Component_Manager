@@ -1,0 +1,835 @@
+{
+  "source": "3DPrint-Filament-RFID-Tool creality_material_list.json",
+  "materials": [
+    {
+      "id": "E4001",
+      "brand": "eSUN",
+      "meterialType": "ASA",
+      "name": "eSUN ASA+",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E3001",
+      "brand": "eSUN",
+      "meterialType": "ABS",
+      "name": "eSUN ABS+",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E8001",
+      "brand": "eSUN",
+      "meterialType": "PET",
+      "name": "eSUN PET-Basic",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E2003",
+      "brand": "eSUN",
+      "meterialType": "PETG",
+      "name": "eSUN PETG-Basic",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "06005",
+      "brand": "Creality",
+      "meterialType": "PETG",
+      "name": "Soleyin Basic PETG",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "01003",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "Hyper Luminous",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E2002",
+      "brand": "eSUN",
+      "meterialType": "PETG",
+      "name": "eSUN PETG+HS",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E2001",
+      "brand": "eSUN",
+      "meterialType": "PETG",
+      "name": "eSUN PETG",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E1005",
+      "brand": "eSUN",
+      "meterialType": "PLA-CF",
+      "name": "eSUN PLA-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E1006",
+      "brand": "eSUN",
+      "meterialType": "PLA",
+      "name": "eSUN PLA-HS",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E1004",
+      "brand": "eSUN",
+      "meterialType": "PLA",
+      "name": "eSUN PLA-Lite",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E1003",
+      "brand": "eSUN",
+      "meterialType": "PLA",
+      "name": "eSUN PLA-Matte",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E1002",
+      "brand": "eSUN",
+      "meterialType": "PLA",
+      "name": "eSUN PLA-Silk",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "P1004",
+      "brand": "Polymaker",
+      "meterialType": "PLA",
+      "name": "PolySonic PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "P1003",
+      "brand": "Polymaker",
+      "meterialType": "PLA",
+      "name": "Panchroma PLA Matte",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "P1002",
+      "brand": "Polymaker",
+      "meterialType": "PLA",
+      "name": "PolySonic PLA Pro",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "P1001",
+      "brand": "Polymaker",
+      "meterialType": "PLA",
+      "name": "Panchroma PLA Satin",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "E1001",
+      "brand": "eSUN",
+      "meterialType": "PLA",
+      "name": "eSUN PLA+",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "12005",
+      "brand": "Creality",
+      "meterialType": "PA-CF",
+      "name": "Hyper PA6-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "12004",
+      "brand": "Creality",
+      "meterialType": "PA-CF",
+      "name": "Hyper PA612-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "29001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "Hyper Marble",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "06004",
+      "brand": "Creality",
+      "meterialType": "PETG-GF",
+      "name": "Hyper PETG-GF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "01004",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "Hyper Stardust",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "06003",
+      "brand": "Creality",
+      "meterialType": "PETG-CF",
+      "name": "Hyper PETG-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00032",
+      "brand": "Generic",
+      "meterialType": "PCTG",
+      "name": "Generic PCTG",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00031",
+      "brand": "Generic",
+      "meterialType": "PP-CF",
+      "name": "Generic PP-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00030",
+      "brand": "Generic",
+      "meterialType": "PP-GF",
+      "name": "Generic PP-GF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00028",
+      "brand": "Generic",
+      "meterialType": "PA-GF",
+      "name": "Generic PA-GF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00027",
+      "brand": "Generic",
+      "meterialType": "PETG-GF",
+      "name": "Generic PETG-GF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00035",
+      "brand": "eSUN",
+      "meterialType": "PLA",
+      "name": "eSUN PLA-LW",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00034",
+      "brand": "Generic",
+      "meterialType": "PA-GF",
+      "name": "Generic PA6-GF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00033",
+      "brand": "Generic",
+      "meterialType": "ASA-CF",
+      "name": "Generic ASA-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "01601",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "Soleyin Ultra PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "07002",
+      "brand": "Creality",
+      "meterialType": "PC",
+      "name": "Hyper PC",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00026",
+      "brand": "Generic",
+      "meterialType": "TPU",
+      "name": "Generic TPU 64D",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00025",
+      "brand": "Generic",
+      "meterialType": "PA-CF",
+      "name": "Generic PA12-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00024",
+      "brand": "Generic",
+      "meterialType": "PLA",
+      "name": "Generic Support for PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00023",
+      "brand": "Generic",
+      "meterialType": "PA",
+      "name": "Generic Support for PA",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "12002",
+      "brand": "Creality",
+      "meterialType": "PA-CF",
+      "name": "Hyper PPA-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "12003",
+      "brand": "Creality",
+      "meterialType": "PA-CF",
+      "name": "Hyper PAHT-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00022",
+      "brand": "Generic",
+      "meterialType": "PA-CF",
+      "name": "Generic PA612-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "09002",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "ENDER FAST PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "06002",
+      "brand": "Creality",
+      "meterialType": "PETG",
+      "name": "Hyper PETG",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "00014",
+      "brand": "Generic",
+      "meterialType": "PETG-CF",
+      "name": "Generic PETG-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00007",
+      "brand": "Generic",
+      "meterialType": "ASA",
+      "name": "Generic ASA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "01002",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "Hyper L-W PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00021",
+      "brand": "Generic",
+      "meterialType": "PC",
+      "name": "Generic PC",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00020",
+      "brand": "Generic",
+      "meterialType": "PET",
+      "name": "Generic PET",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00019",
+      "brand": "Generic",
+      "meterialType": "PP",
+      "name": "Generic PP",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00018",
+      "brand": "Generic",
+      "meterialType": "PPS-CF",
+      "name": "Generic PPS-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00017",
+      "brand": "Generic",
+      "meterialType": "PPS",
+      "name": "Generic PPS",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00016",
+      "brand": "Generic",
+      "meterialType": "PA-CF",
+      "name": "Generic PAHT-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00015",
+      "brand": "Generic",
+      "meterialType": "PA-CF",
+      "name": "Generic PA6-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00013",
+      "brand": "Generic",
+      "meterialType": "PET-CF",
+      "name": "Generic PET-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00012",
+      "brand": "Generic",
+      "meterialType": "HIPS",
+      "name": "Generic HIPS",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00011",
+      "brand": "Generic",
+      "meterialType": "PVA",
+      "name": "Generic PVA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00010",
+      "brand": "Generic",
+      "meterialType": "BVOH",
+      "name": "Generic BVOH",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00009",
+      "brand": "Generic",
+      "meterialType": "PA-CF",
+      "name": "Generic PA-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00008",
+      "brand": "Generic",
+      "meterialType": "PA",
+      "name": "Generic PA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "19001",
+      "brand": "Creality",
+      "meterialType": "ASA",
+      "name": "HP-ASA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "18001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "HP Ultra PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "17001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "CR-Wood",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "16001",
+      "brand": "Creality",
+      "meterialType": "TPU",
+      "name": "CR-TPU",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "15001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "CR-PLA Fluo",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "14001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "CR-PLA Matte",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "13001",
+      "brand": "Creality",
+      "meterialType": "PLA-CF",
+      "name": "CR-PLA Carbon",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "11001",
+      "brand": "Creality",
+      "meterialType": "PA",
+      "name": "CR-Nylon",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "10001",
+      "brand": "Creality",
+      "meterialType": "TPU",
+      "name": "HP-TPU",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "09001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "EN-PLA+",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "08001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "Ender-PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00006",
+      "brand": "Generic",
+      "meterialType": "PLA-CF",
+      "name": "Generic PLA-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00005",
+      "brand": "Generic",
+      "meterialType": "TPU",
+      "name": "Generic TPU",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00004",
+      "brand": "Generic",
+      "meterialType": "ABS",
+      "name": "Generic ABS",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00003",
+      "brand": "Generic",
+      "meterialType": "PETG",
+      "name": "Generic PETG",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00002",
+      "brand": "Generic",
+      "meterialType": "PLA",
+      "name": "Generic PLA-Silk",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "00001",
+      "brand": "Generic",
+      "meterialType": "PLA",
+      "name": "Generic PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "07001",
+      "brand": "Creality",
+      "meterialType": "ABS",
+      "name": "CR-ABS",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "06001",
+      "brand": "Creality",
+      "meterialType": "PETG",
+      "name": "CR-PETG",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "05001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "CR-Silk",
+      "diameter": "1.75",
+      "colors": [
+        "#000000"
+      ]
+    },
+    {
+      "id": "04001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "CR-PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "03001",
+      "brand": "Creality",
+      "meterialType": "ABS",
+      "name": "Hyper ABS",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "02001",
+      "brand": "Creality",
+      "meterialType": "PLA-CF",
+      "name": "Hyper PLA-CF",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "01001",
+      "brand": "Creality",
+      "meterialType": "PLA",
+      "name": "Hyper PLA",
+      "diameter": "1.75",
+      "colors": [
+        "#ffffff"
+      ]
+    }
+  ]
+}

@@ -76,7 +76,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.UUID
 
 private enum class ImportScannerMode {
     Qr,
@@ -91,11 +90,11 @@ internal fun JlcImportSurface(
     syncConfiguration: SyncConfiguration,
     appPreferences: AppPreferences,
     storageLocations: List<StorageLocationRecord> = emptyList(),
-    onCreateStorageLocation: (String, String, (OperationResult) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSaveImportedComponent: (ComponentDraft, ComponentImportCandidate, (OperationResult) -> Unit) -> Unit,
     onOpenFullEditor: (ComponentDraft, ComponentImportCandidate) -> Unit,
     onLocationCodeScan: (String) -> Unit = {},
+
 ) {
     val context = LocalContext.current
     val repository = remember(context) { InventoryRepository(context) }
@@ -133,10 +132,6 @@ internal fun JlcImportSurface(
         mutableStateOf(appPreferences.suggestedImportLocation)
     }
     var availableLocations by remember(storageLocations) { mutableStateOf(storageLocations.filterNot { it.deleted }) }
-    var creatingLocation by remember { mutableStateOf(false) }
-    var newLocationName by remember { mutableStateOf("") }
-    var locationCreationBusy by remember { mutableStateOf(false) }
-    var locationCreationError by remember { mutableStateOf<String?>(null) }
     var minStockText by remember(appPreferences.defaultImportMinStock) {
         mutableStateOf(appPreferences.defaultImportMinStock.toString())
     }
@@ -414,8 +409,7 @@ internal fun JlcImportSurface(
 
         val quantity = quantityText.toIntOrNull()
         val minStock = minStockText.toIntOrNull()
-        if (name.isBlank() || category.isBlank() || packageName.isBlank() ||
-            availableLocations.none { it.id == location }) {
+        if (name.isBlank() || category.isBlank() || packageName.isBlank()) {
             feedbackMessage = strings.forms.componentRequiredFields
             return null
         }
@@ -431,7 +425,9 @@ internal fun JlcImportSurface(
         sku = LocalComponentSku.ensure(sku)
         return candidate.toComponentDraft(
             quantity = quantity,
-            location = location,
+            location = location.ifBlank {
+                com.componentvault.android.data.WarehouseTreeRepository.resolveComponentLocation(category, packageName, availableLocations).orEmpty()
+            },
             minStock = minStock,
             skuOverride = sku,
             nameOverride = name,
@@ -458,7 +454,7 @@ internal fun JlcImportSurface(
         return candidate.toComponentDraft(
             quantity = quantityText.toIntOrNull()?.takeIf { it >= 0 }
                 ?: (candidate.suggestedQuantity ?: 0).coerceAtLeast(0),
-            location = location.ifBlank { appPreferences.suggestedImportLocation },
+            location = location,
             minStock = minStockText.toIntOrNull()?.takeIf { it >= 0 }
                 ?: appPreferences.defaultImportMinStock.coerceAtLeast(0),
             skuOverride = sku,
@@ -476,7 +472,7 @@ internal fun JlcImportSurface(
         val minStock = minStockText.toIntOrNull()?.coerceAtLeast(0) ?: 0
         return candidate.toComponentDraft(
             quantity = quantity,
-            location = location.ifBlank { appPreferences.suggestedImportLocation },
+            location = location,
             minStock = minStock,
             skuOverride = sku.ifBlank { candidate.sku },
             nameOverride = name.ifBlank { candidate.name.ifBlank { candidate.referenceDisplayName().orEmpty() } },
@@ -987,15 +983,9 @@ internal fun JlcImportSurface(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    ImportLocationMenu(location, availableLocations, onValueChange = { location = it })
-                    OutlinedButton(
-                        onClick = {
-                            newLocationName = ""
-                            locationCreationError = null
-                            creatingLocation = true
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_create_location)) }
+                    GeneralImportLocationPicker(location, { location = it }, availableLocations)
+                    Text("未选库位时按元件种类和封装自动匹配；选择库位后仍保留仓库树分类。",
+                        style = MaterialTheme.typography.bodySmall)
                     SettingsTextField(
                         value = minStockText,
                         onValueChange = { minStockText = it },
@@ -1061,52 +1051,7 @@ internal fun JlcImportSurface(
         )
     }
 
-    if (creatingLocation) {
-        AlertDialog(
-            onDismissRequest = { if (!locationCreationBusy) creatingLocation = false },
-            title = { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_create_location)) },
-            text = {
-                androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsTextField(
-                        value = newLocationName,
-                        onValueChange = { newLocationName = it; locationCreationError = null },
-                        label = { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.importer_location_name)) },
-                        singleLine = true,
-                    )
-                    locationCreationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !locationCreationBusy && newLocationName.isNotBlank(),
-                    onClick = {
-                        val name = newLocationName.trim()
-                        val duplicate = availableLocations.firstOrNull {
-                            it.name.equals(name, ignoreCase = true)
-                        }
-                        if (duplicate != null) {
-                            locationCreationError = context.getString(com.componentvault.android.R.string.importer_location_duplicate)
-                        } else {
-                            val id = "LOC-" + UUID.randomUUID().toString().replace("-", "").take(16).uppercase()
-                            locationCreationBusy = true
-                            onCreateStorageLocation(id, name) { result ->
-                                locationCreationBusy = false
-                                if (result.isSuccess) {
-                                    location = id
-                                    creatingLocation = false
-                                } else locationCreationError = result.message
-                            }
-                        }
-                    },
-                ) { Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.action_save)) }
-            },
-            dismissButton = {
-                TextButton(enabled = !locationCreationBusy, onClick = { creatingLocation = false }) {
-                    Text(androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.action_cancel))
-                }
-            },
-        )
-    }
+
 }
 
 @Composable

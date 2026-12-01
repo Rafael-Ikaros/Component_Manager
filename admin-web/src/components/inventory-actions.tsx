@@ -13,6 +13,7 @@ import {
   clearPendingRequest, loadPendingRequest, pendingStorageKey, requestForPayload, savePendingRequest, shouldRetainPending,
 } from "@/lib/pending-request";
 import type { AdminComponentDetail, AdminStorageLocation } from "@/lib/types";
+import { useAdminResource } from "@/hooks/use-admin-resource";
 import { purchaseAmount } from "@/lib/purchase-amount";
 
 interface InventoryActionsProps {
@@ -22,20 +23,25 @@ interface InventoryActionsProps {
   locations: AdminStorageLocation[];
   onChanged: (component?: AdminComponentDetail) => void;
   onDeleted?: () => void;
-  onLocationsChanged: () => void;
 }
 
+type ComponentGroup = { id: string; name: string; parent_id: string | null; inventory_type: string };
+
 const emptyComponent = {
-  sku: "", name: "", category: "", package_name: "", description: "", min_stock: 0, location_id: "",
+  sku: "", name: "", category: "", package_name: "", description: "", min_stock: 0,
+  type_group_id: "", package_group_id: "",
 };
 
-export function InventoryActions({ scope, enabled, component, locations, onChanged, onDeleted, onLocationsChanged }: InventoryActionsProps) {
+export function InventoryActions({ scope, enabled, component, locations, onChanged, onDeleted }: InventoryActionsProps) {
   const { t, locale } = useI18n();
   const { identity, logout, session } = useAuth();
+  const groupResource = useAdminResource<{ items: ComponentGroup[] }>("/admin-api/inventory/groups?inventory_type=component");
+  const groupRows = groupResource.data?.items ?? [];
+  const typeGroups = groupRows.filter((group) => group.parent_id === "lcsc-component-library");
   const navigate = useNavigate();
   const route = useLocation();
-  const [locationDraft, setLocationDraft] = useState({ id: "", name: "" });
   const [createDraft, setCreateDraft] = useState(emptyComponent);
+  const packageGroups = groupRows.filter((group) => group.parent_id === createDraft.type_group_id);
   const [editDraft, setEditDraft] = useState(emptyComponent);
   const [movement, setMovement] = useState({ movement_type: "inbound", quantity: 1, reason: currentTranslation("库存操作"), note: "", location_id: "" });
   const [busy, setBusy] = useState<string | null>(null);
@@ -46,12 +52,12 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
   const [recoverableMovement, setRecoverableMovement] = useState<ReturnType<typeof loadPendingRequest>>(null);
   const memoryPending = useRef(new Map<string, NonNullable<ReturnType<typeof loadPendingRequest>>>());
   const previousComponentId = useRef<string | null>(null);
-  const [createPanel, setCreatePanel] = useState<"location" | "component" | null>(null);
+  const [createPanel, setCreatePanel] = useState<"component" | null>(null);
   const [componentPanel, setComponentPanel] = useState<"edit" | "movement" | "delete" | "cost" | null>(null);
-  const locationCodeId = useId();
-  const locationNameId = useId();
   const movementTypeId = useId();
   const purchaseModeId = useId();
+  const typeGroupFieldId = useId();
+  const packageGroupFieldId = useId();
 
   useEffect(() => {
     if (!component) return;
@@ -64,7 +70,7 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
     setEditDraft({
       sku: component.sku, name: component.name, category: component.category,
       package_name: component.package_name, description: component.description ?? "",
-      min_stock: component.min_stock, location_id: "",
+      min_stock: component.min_stock, type_group_id: "", package_group_id: "",
     });
     setMovement((value) => ({ ...value, location_id: "" }));
   }, [component]);
@@ -80,10 +86,12 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
 
   const movementLocations = useMemo(() => {
     if (!component?.inventory_managed) return [];
-    if (movement.movement_type === "inbound") return locations;
+    const packageId = component.location;
+    const assigned = locations.filter((item) => item.id === packageId);
+    if (assigned.length) return assigned;
     const quantities = new Map(component.allocations.map((item) => [item.location_id, item.quantity]));
     return locations.filter((item) => (quantities.get(item.id) ?? 0) > 0);
-  }, [component, locations, movement.movement_type]);
+  }, [component, locations]);
 
   async function submit<T>(key: string, payload: object, request: (body: object) => Promise<T>, done: (value: T) => void) {
     if (!session) return;
@@ -123,20 +131,20 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
     }
   }
 
-  function createLocation(event: FormEvent) {
-    event.preventDefault();
-    const payload = { id: locationDraft.id.trim(), name: locationDraft.name.trim() };
-    void submit<AdminStorageLocation>("create-location", payload, (body) => postJson(session!, "/admin-api/storage-locations", body), () => {
-      setLocationDraft({ id: "", name: "" });
-      setCreatePanel(null);
-      setNotice({ kind: "success", text: t("库位已创建，可以用于新元件和入库。") });
-      onLocationsChanged();
-    });
-  }
 
   function createComponent(event: FormEvent) {
     event.preventDefault();
-    const payload = { ...createDraft, sku: createDraft.sku.trim(), name: createDraft.name.trim(), category: createDraft.category.trim(), package_name: createDraft.package_name.trim(), description: createDraft.description.trim() || null, min_stock: Number(createDraft.min_stock) };
+    const selectedType = typeGroups.find((group) => group.id === createDraft.type_group_id);
+    const selectedPackage = packageGroups.find((group) => group.id === createDraft.package_group_id);
+    if (!selectedType || !selectedPackage) {
+      setNotice({ kind: "error", text: "请选择元件种类和对应封装。" });
+      return;
+    }
+    const payload = {
+      sku: createDraft.sku.trim(), name: createDraft.name.trim(), category: selectedType.name,
+      package_name: selectedPackage.name, description: createDraft.description.trim() || null,
+      min_stock: Number(createDraft.min_stock), location_id: selectedPackage.id,
+    };
     void submit<AdminComponentDetail>("create-component", payload, (body) => postJson(session!, "/admin-api/components", body), (value) => {
       setCreateDraft(emptyComponent);
       setCreatePanel(null);
@@ -187,7 +195,7 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
       setNotice({ kind: "error", text: t("金额必须为非负数，最多8位小数。") });
       return;
     }
-    payload.location_id = component.inventory_managed ? movement.location_id : null;
+    payload.location_id = component.inventory_managed ? (movement.location_id || component.location) : null;
     void submit<AdminComponentDetail>(`movement:${component.id}`, payload, (body) => postJson(session!, `/admin-api/components/${encodeURIComponent(component.id)}/movements`, body), (value) => {
       setNotice({ kind: "success", text: `${movement.movement_type === "inbound" ? t("入库") : t("出库")}${t("完成，当前库存")}${formatCount(value.quantity, locale)}${t("。")}` });
       setMovement((item) => ({ ...item, quantity: 1, note: "", location_id: "" }));
@@ -234,26 +242,16 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
       {notice ? <Alert variant={notice.kind === "error" ? "destructive" : "default"}><AlertTitle>{notice.kind === "error" ? t("操作未完成") : t("操作完成")}</AlertTitle><AlertDescription>{notice.text}</AlertDescription></Alert> : null}
       <Card className="bg-white/90"><CardContent className="flex flex-wrap gap-2 pt-6">
         <Button type="button" variant={createPanel === "component" ? "default" : "outline"} onClick={() => setCreatePanel(createPanel === "component" ? null : "component")}>{createPanel === "component" ? t("收起新建元器件") : t("新建元器件")}</Button>
-        <Button type="button" variant={createPanel === "location" ? "default" : "outline"} onClick={() => setCreatePanel(createPanel === "location" ? null : "location")}>{createPanel === "location" ? t("收起创建库位") : t("创建库位")}</Button>
       </CardContent></Card>
-      {createPanel === "location" ? <Card className="bg-white/90"><CardHeader className="flex flex-row items-center justify-between gap-3"><CardTitle>{t("创建库位")}</CardTitle><Button type="button" size="sm" variant="ghost" onClick={() => setCreatePanel(null)}>{t("取消")}</Button></CardHeader><CardContent>
-          <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={createLocation}>
-            <Field label={t("库位编码")} labelFor={locationCodeId} className="flex-1"><Input id={locationCodeId} required minLength={1} maxLength={120} value={locationDraft.id} onChange={(event) => setLocationDraft({ ...locationDraft, id: event.target.value })} placeholder={t("例如 A01 或 主仓-01")} disabled={busy === "create-location"} /></Field>
-            <Field label={t("库位名称")} labelFor={locationNameId} className="flex-1"><Input id={locationNameId} required maxLength={200} value={locationDraft.name} onChange={(event) => setLocationDraft({ ...locationDraft, name: event.target.value })} placeholder={t("例如 主货架 A-01")} disabled={busy === "create-location"} /></Field>
-            <Button className="min-h-11" disabled={busy !== null}>{busy === "create-location" ? t("正在创建…") : t("创建库位")}</Button>
-          </form>
-        </CardContent></Card> : null}
       {createPanel === "component" ? <Card className="bg-white/90"><CardHeader className="flex flex-row items-center justify-between gap-3"><CardTitle>{t("新建元器件")}</CardTitle><Button type="button" size="sm" variant="ghost" onClick={() => setCreatePanel(null)}>{t("取消")}</Button></CardHeader><CardContent>
-          {locations.length === 0 ? <p className="mb-4 text-sm text-amber-700">{t("请先创建一个库位。新元件会以 0 库存建立初始分配。")}</p> : null}
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={createComponent}>
             <TextField label={t("料号")} required value={createDraft.sku} onChange={(value) => setCreateDraft({ ...createDraft, sku: value })} />
             <TextField label={t("名称")} required value={createDraft.name} onChange={(value) => setCreateDraft({ ...createDraft, name: value })} />
-            <TextField label={t("分类")} required value={createDraft.category} onChange={(value) => setCreateDraft({ ...createDraft, category: value })} />
-            <TextField label={t("封装")} required value={createDraft.package_name} onChange={(value) => setCreateDraft({ ...createDraft, package_name: value })} />
+            <Field label="元件种类" labelFor={typeGroupFieldId}><select id={typeGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.type_group_id} onChange={(event) => setCreateDraft({ ...createDraft, type_group_id: event.target.value, package_group_id: "" })} required><option value=""></option>{typeGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
+            <Field label="封装" labelFor={packageGroupFieldId}><select id={packageGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.package_group_id} onChange={(event) => setCreateDraft({ ...createDraft, package_group_id: event.target.value })} required disabled={!createDraft.type_group_id}><option value=""></option>{packageGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
             <TextField label={t("最低库存")} type="number" min="0" required value={String(createDraft.min_stock)} onChange={(value) => setCreateDraft({ ...createDraft, min_stock: Number(value) })} />
-            <LocationSelect label={t("初始库位")} required locations={locations} value={createDraft.location_id} onChange={(value) => setCreateDraft({ ...createDraft, location_id: value })} />
-            <TextField label={t("说明（可选）")} className="sm:col-span-2" value={createDraft.description} onChange={(value) => setCreateDraft({ ...createDraft, description: value })} />
-            <Button className="min-h-11 sm:col-span-2" disabled={busy !== null || locations.length === 0}>{busy === "create-component" ? t("正在创建…") : t("创建元器件")}</Button>
+            <TextField label={t("说明（可选）")} value={createDraft.description} onChange={(value) => setCreateDraft({ ...createDraft, description: value })} />
+            <Button className="min-h-11 sm:col-span-2" disabled={busy !== null || groupResource.loading || !packageGroups.length || !createDraft.package_group_id}>{busy === "create-component" ? t("正在保存…") : t("创建元器件")}</Button>
           </form>
         </CardContent></Card> : null}
     </div>
@@ -294,7 +292,7 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
         </form>
       </CardContent></Card> : null}
       {componentPanel === "movement" ? <Card className="bg-slate-50/70"><CardHeader className="flex flex-row items-center justify-between gap-3"><CardTitle>{t("库存入出库")}</CardTitle><Button type="button" size="sm" variant="ghost" onClick={() => setComponentPanel(null)}>{t("取消")}</Button></CardHeader><CardContent>
-          {!component.inventory_managed ? <p className="mb-4 text-sm text-muted-foreground">{t("这是旧版库存记录，入出库会继续沿用当前默认库位。")}</p> : null}
+          {!component.inventory_managed ? <p className="mb-4 text-sm text-muted-foreground">{t("这是旧版库存记录，入出库仍使用兼容库存模式。")}</p> : null}
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={applyMovement}>
             <Field label={t("操作")} labelFor={movementTypeId}><select id={movementTypeId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={movement.movement_type} onChange={(event) => setMovement({ ...movement, movement_type: event.target.value, location_id: "" })}><option value="inbound">{t("入库")}</option><option value="outbound">{t("出库")}</option></select></Field>
             <TextField label={t("数量")} type="number" min="1" required value={String(movement.quantity)} onChange={(value) => setMovement({ ...movement, quantity: Number(value) })} />
@@ -304,7 +302,7 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
               <p className="text-sm text-muted-foreground sm:col-span-2">{t("留空表示成本未知，明确填写0表示赠品。不含运费、PCB和加工费。")}</p>
               <p className="text-sm sm:col-span-2" aria-live="polite">{t("本次商品金额（CNY）")}: {(() => { try { return purchaseAmount(purchaseValue, movement.quantity, purchaseMode) ?? t("成本未知"); } catch { return t("请核对金额与数量"); } })()}</p>
             </> : null}
-            {component.inventory_managed ? <LocationSelect label={t("操作库位")} required locations={movementLocations} allocations={component.allocations} value={movement.location_id} onChange={(value) => setMovement({ ...movement, location_id: value })} /> : null}
+            {component.inventory_managed ? <LocationSelect label={"封装"} required locations={movementLocations} allocations={component.allocations} value={movement.location_id || component.location} onChange={(value) => setMovement({ ...movement, location_id: value })} /> : null}
             <TextField label={t("原因")} required value={movement.reason} onChange={(value) => setMovement({ ...movement, reason: value })} />
             <TextField label={t("备注（可选）")} className="sm:col-span-2" value={movement.note} onChange={(value) => setMovement({ ...movement, note: value })} />
             <p className="rounded-xl bg-white p-3 text-sm font-medium sm:col-span-2" aria-live="polite">{t("总库存预计：")}{formatCount(component.quantity, locale)} → {formatCount(projectedQuantity, locale)}</p>
@@ -328,5 +326,5 @@ function LocationSelect({ label, locations, allocations = [], value, onChange, r
   const { t, locale } = useI18n();
   const quantities = new Map(allocations.map((item) => [item.location_id, item.quantity]));
   const id = useId();
-  return <Field label={label} labelFor={id}><select id={id} required={required} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={value} onChange={(event) => onChange(event.target.value)}><option value="">{t("请选择库位")}</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name}{quantities.has(location.id) ? ` (${formatCount(quantities.get(location.id)!, locale)})` : ""}</option>)}</select></Field>;
+  return <Field label={label} labelFor={id}><select id={id} required={required} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={value} onChange={(event) => onChange(event.target.value)}><option value=""></option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name}{quantities.has(location.id) ? ` (${formatCount(quantities.get(location.id)!, locale)})` : ""}</option>)}</select></Field>;
 }

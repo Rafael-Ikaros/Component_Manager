@@ -40,6 +40,13 @@ internal class ComponentHubImporter(private val databaseHelper: InventoryDatabas
                 val now = utcNow()
                 preview.components.forEach { source ->
                     val componentId = "cmp-${randomId()}"
+                    // Older Component Hub files often contain category/package values
+                    // without a matching local warehouse tree. Build the complete path
+                    // inside this import transaction so the imported stock is never left
+                    // in an unclassified legacy location.
+                    val packageLocationId = WarehouseTreeRepository.ensureComponentPackageLeaf(
+                        db, source.category.trim(), source.packageName.trim(), now, enqueueChanges = true,
+                    )
                     db.insertOrThrow(
                         "components",
                         null,
@@ -49,7 +56,7 @@ internal class ComponentHubImporter(private val databaseHelper: InventoryDatabas
                             put("name", source.name.trim())
                             put("category", source.category.trim())
                             put("package_name", source.packageName.trim())
-                            put("location", source.location.trim())
+                            put("location", packageLocationId)
                             put("description", source.notes.joinToString("\n"))
                             put("quantity", source.quantity)
                             put("min_stock", source.minStock)
@@ -57,8 +64,16 @@ internal class ComponentHubImporter(private val databaseHelper: InventoryDatabas
                             put("deleted", 0)
                         },
                     )
-                    ensureStorageLocation(db, source.location.trim(), now)
-                    setAllocationQuantity(db, componentId, source.location.trim(), source.quantity)
+                    db.insertWithOnConflict("component_group_assignments", null, ContentValues().apply {
+                        put("component_id", componentId)
+                        put("group_id", packageLocationId)
+                        put("classification_method", "automatic")
+                        put("confidence", 100)
+                        put("updated_at", now)
+                        put("deleted", 0)
+                    }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+                    enqueueEntity(db, "component_group_assignment", componentId, now)
+                    setAllocationQuantity(db, componentId, packageLocationId, source.quantity)
                     verifyAllocationTotal(db, componentId, source.quantity)
                     enqueueEntity(db, "component", componentId, now)
                     if (source.quantity > 0) {
@@ -72,11 +87,11 @@ internal class ComponentHubImporter(private val databaseHelper: InventoryDatabas
                                 put("movement_type", "inbound")
                                 put("quantity", source.quantity)
                                 put("reason", "Component Hub import")
-                                put("note", "Source ${preview.fileSha256}")
+                                put("note", listOf("Source ${preview.fileSha256}", source.location.trim().takeIf(String::isNotBlank)?.let { "Legacy location: $it" }).filterNotNull().joinToString("; "))
                                 put("happened_at", now)
                                 put("updated_at", now)
                                 put("deleted", 0)
-                                put("location_id", source.location.trim())
+                                put("location_id", packageLocationId)
                             },
                         )
                         enqueueEntity(db, "stock_movement", movementId, now)

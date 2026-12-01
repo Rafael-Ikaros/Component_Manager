@@ -1,35 +1,29 @@
-# Build one image, then run the API and Web as separate roles.
+# Local build: one application container serves both the API and Web console.
 services:
-  api:
+  app:
     image: component-vault:local
-    build: &unified-build
+    build:
       context: .
-      target: api
       args:
-        VITE_DEFAULT_API_BASE_URL: ${VITE_DEFAULT_API_BASE_URL:-}
+        APP_VERSION: ${APP_VERSION:-source}
+        APP_REVISION: ${APP_REVISION:-unknown}
     labels:
-      io.componentvault.compose-layout: unified
+      io.componentvault.compose-layout: single
     ports:
       - "8787:8787"
+      - "8081:80"
     environment:
-      # Optional overrides for existing deployments. Set up new installations in /setup.
+      # Keep the API port for Android/native clients and the Web port for browsers.
       ADMIN_WEB_ORIGINS: ${ADMIN_WEB_ORIGINS:-}
       ADMIN_WEB_URL: ${ADMIN_WEB_URL:-}
       API_TOKEN: ${API_TOKEN:-}
       CONFIG_PATH: ${CONFIG_PATH:-}
       LOG_DIR: ${LOG_DIR:-}
       WEB_INVENTORY_ENABLED: ${WEB_INVENTORY_ENABLED:-}
+      UPDATER_URL: ${UPDATER_URL:-}
     volumes:
       - component_vault_data:/data
-
-  admin-web:
-    image: component-vault:local
-    build: *unified-build
-    command: [web]
-    depends_on:
-      - api
-    ports:
-      - "8081:80"
+    restart: unless-stopped
 
 volumes:
   component_vault_data: {}

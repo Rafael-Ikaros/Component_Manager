@@ -133,80 +133,12 @@ public sealed partial class BatchJlcInboundView
 
     private MenuFlyout CreateReadyTableContextMenu()
     {
-        var selected = _ready.Where(row => row.Selected).ToArray();
         var menu = new MenuFlyout();
         menu.Items.Add(CreateTableContextCommand(ToggleReadySelectionButton, OnToggleReadySelection));
         menu.Items.Add(CreateTableContextCommand(InvertReadySelectionButton, OnInvertReadySelection));
         menu.Items.Add(new MenuFlyoutSeparator());
-        var locations = new MenuFlyoutSubItem
-        {
-            Text = "指派到目标库位",
-            IsEnabled = !_busy && selected.Length > 0,
-        };
-        foreach (var location in ViewModel.StorageLocations.Where(item => !item.Deleted).ToArray())
-        {
-            var item = new ToggleMenuFlyoutItem
-            {
-                Text = location.Name,
-                IsChecked = selected.Length > 0 && selected.All(row => row.LocationId == location.Id),
-                IsEnabled = !_busy && selected.Length > 0,
-            };
-            item.Click += async (_, _) => await AssignReadyContextLocationAsync(location.Id);
-            locations.Items.Add(item);
-        }
-        if (locations.Items.Count == 0)
-            locations.Items.Add(new MenuFlyoutItem { Text = "暂无可用库位", IsEnabled = false });
-        menu.Items.Add(locations);
-        menu.Items.Add(CreateTableContextCommand(CreateLocationButton, OnCreateAndAssignContextLocation,
-            () => _ready.Any(row => row.Selected), "新建库位并指派到选中项"));
-        var applyLocation = new MenuFlyoutItem
-        {
-            Text = "应用默认库位到选中项",
-            IsEnabled = !_busy && ApplyLocationButton.IsEnabled && selected.Length > 0 &&
-                DefaultLocationBox.SelectedItem is StorageLocationRecord { Deleted: false },
-        };
-        applyLocation.Click += async (_, _) =>
-        {
-            if (!_busy && ApplyLocationButton.IsEnabled && DefaultLocationBox.SelectedItem is StorageLocationRecord location)
-                await AssignReadyContextLocationAsync(location.Id);
-        };
-        menu.Items.Add(applyLocation);
-        menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(CreateTableContextCommand(SubmitButton, OnSubmit, () => _ready.Any(row => row.Selected)));
         return menu;
-    }
-
-    private async void OnCreateAndAssignContextLocation(object sender, RoutedEventArgs e)
-    {
-        if (_busy || !_ready.Any(row => row.Selected)) return;
-        try
-        {
-            if (await CreateInboundLocationAsync(true) is { } location)
-                await AssignReadyContextLocationAsync(location.Id);
-        }
-        catch (Exception exception) { await ShowBatchErrorAsync("新建并指派库位失败", exception.Message); }
-    }
-
-    private async Task AssignReadyContextLocationAsync(string locationId)
-    {
-        if (_busy || !ViewModel.StorageLocations.Any(location => location.Id == locationId && !location.Deleted)) return;
-        EndReadyPointerSelection();
-        var selected = _ready.Where(row => row.Selected).ToArray();
-        if (selected.Length == 0) return;
-        foreach (var row in selected) row.LocationId = locationId;
-        string? error = null;
-        try { SaveRemaining(); }
-        catch (Exception exception) { error = exception.Message; }
-        RefreshReadySelection(() =>
-        {
-            ReadyList.ItemsSource = null;
-            ReadyList.ItemsSource = _ready;
-        });
-        if (error is not null)
-        {
-            CountText.Text = error;
-            await ShowBatchErrorAsync("库位指派保存失败", error);
-        }
     }
 
     private MenuFlyoutItem CreateTableContextCommand(Button button, RoutedEventHandler handler,

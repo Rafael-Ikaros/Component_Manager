@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="en">
+    <string name="transfer_push">Push inventory</string>
+    <string name="transfer_pull">Pull inventory</string>
+    <string name="transfer_scope">Push changes server inventory; pull changes this device. Includes all three inventories, warehouse categories, movements and photos. BOM presets and quote settings remain separate.</string>
+    <string name="transfer_push_title">Choose how to push</string>
+    <string name="transfer_pull_title">Choose how to pull</string>
+    <string name="transfer_push_target">The destination server account already contains inventory data.</string>
+    <string name="transfer_pull_target">This device already contains inventory data.</string>
+    <string name="transfer_counts">Components: %1$d · Filament: %2$d · Parts: %3$d · Movements: %4$d</string>
+    <string name="transfer_merge_help">Merge keeps records unique to either side. For the same record, the newer version wins; quantities are not added together.</string>
+    <string name="transfer_replace_server_help">Overwrite replaces the destination server inventory with this device’s snapshot, removing records absent from the source. When warehouse sharing is enabled, this changes the warehouse seen by all accounts. Other devices’ local data is unchanged.</string>
+    <string name="transfer_replace_local_help">Overwrite replaces this device’s inventory with the server snapshot, including unsent local changes.</string>
+    <string name="transfer_merge">Merge</string>
+    <string name="transfer_replace">Overwrite destination</string>
+    <string name="transfer_cancel_push">Cancel push</string>
+    <string name="transfer_cancel_pull">Cancel pull</string>
+    <string name="transfer_changed">The connection or inventory changed. Review the transfer again. No stale overwrite was applied.</string>
+    <string name="transfer_http_error">Inventory transfer failed (HTTP %1$d). Check server version and account permissions.</string>
+    <string name="transfer_too_large">Inventory snapshot exceeds 128 MiB.</string>
+    <string name="transfer_push_complete">Inventory push completed. This device’s inventory was not pulled or replaced.</string>
+    <string name="transfer_pull_complete">Inventory pull completed. The server inventory was not changed.</string>
+    <string name="transfer_sync_bom">Sync BOM presets</string>
+    <string name="transfer_bind_inventory_first">Complete an inventory push or pull for this account before syncing BOM presets.</string>
+</resources>

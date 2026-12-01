@@ -84,6 +84,32 @@ def create_storage_location(
         raise AdminOperationConflict("Storage location could not be created.") from error
 
 
+
+
+def _component_package_group(connection: sqlite3.Connection, group_id: str) -> tuple[str, str] | None:
+    row = connection.execute(
+        "SELECT package.name AS package_name,kind.name AS kind_name "
+        "FROM inventory_groups package JOIN inventory_groups kind ON kind.id=package.parent_id "
+        "WHERE package.id=? AND package.inventory_type='component' AND package.deleted=0 "
+        "AND kind.inventory_type='component' AND kind.deleted=0 AND kind.parent_id='lcsc-component-library'",
+        (group_id,),
+    ).fetchone()
+    return (str(row["kind_name"]), str(row["package_name"])) if row is not None else None
+
+
+def _save_component_package_assignment(connection: sqlite3.Connection, component_id: str, group_id: str) -> None:
+    now = _now()
+    current = int(connection.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()[0])
+    revision = current + 1
+    connection.execute("UPDATE sync_state SET current_revision=? WHERE id=1", (revision,))
+    connection.execute(
+        "INSERT INTO component_group_assignments(component_id,group_id,classification_method,confidence,updated_at,deleted,sync_revision) "
+        "VALUES(?,?,'manual',100,?,0,?) ON CONFLICT(component_id) DO UPDATE SET "
+        "group_id=excluded.group_id,classification_method='manual',confidence=100,updated_at=excluded.updated_at,deleted=0,sync_revision=excluded.sync_revision",
+        (component_id, group_id, now, revision),
+    )
+
+
 def create_component(
     connection: sqlite3.Connection,
     settings: Settings,
@@ -99,6 +125,7 @@ def create_component(
             if retry_target is not None:
                 return _component(connection, retry_target)
             _active_location(connection, draft.location_id)
+            package_group = _component_package_group(connection, draft.location_id)
             component_id = f"web-{uuid4()}"
             now = _now_datetime()
             component = ComponentPayload(
@@ -106,8 +133,8 @@ def create_component(
                 id=component_id,
                 sku=draft.sku.strip(),
                 name=draft.name.strip(),
-                category=draft.category.strip(),
-                package_name=draft.package_name.strip(),
+                category=package_group[0] if package_group else draft.category.strip(),
+                package_name=package_group[1] if package_group else draft.package_name.strip(),
                 location=draft.location_id,
                 description=draft.description,
                 quantity=0,
@@ -126,6 +153,8 @@ def create_component(
                     components=[component],
                 ),
             )
+            if package_group is not None:
+                _save_component_package_assignment(connection, component_id, draft.location_id)
             _save_receipt(
                 connection,
                 draft.request_id,

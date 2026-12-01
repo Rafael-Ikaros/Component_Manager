@@ -58,6 +58,11 @@ internal class InventoryImageStore(context: Context) {
     private val root = File(context.filesDir, "images").apply { mkdirs() }.canonicalFile
     private val downloads = File(context.filesDir, "photo-downloads").apply { mkdirs() }.canonicalFile
     fun key(description: String): String? = Regex("(?m)^本地图片：([0-9a-f]{64}\\.(?:png|jpg))$").find(description)?.groupValues?.get(1)
+    /** Remove the local image directory before an exact offline PACK replacement. */
+    fun clearLocalImages() {
+        root.listFiles()?.forEach { file -> if (file.isFile) file.delete() }
+        revision.value += 1
+    }
     fun persist(bytes: ByteArray): String {
         val value = WorkbookImageCodec.marker(bytes)
         write(root, value.substringAfter('：'), bytes)

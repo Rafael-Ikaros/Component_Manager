@@ -15,6 +15,10 @@ val releaseVersionCode = providers.gradleProperty("componentVersionCode").orNull
 val devRelease = releaseVersionCode != null &&
     releaseVersionName?.matches(Regex("""[0-9]+\.[0-9]+\.[0-9]+-dev\.[1-9][0-9]*""")) == true
 val supvanTestPackage = providers.gradleProperty("supvanTestPackage").orNull == "true"
+val targetAbis = providers.gradleProperty("targetAbis").orNull?.split(',')?.map(String::trim)
+    ?.also { values -> require(values.isNotEmpty() && values.all { it in setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }) { "Unsupported targetAbis" } }
+val splitApks = providers.gradleProperty("splitApks").orNull == "true"
+require(!splitApks || targetAbis == null) { "Use splitApks or targetAbis, not both" }
 val hprtCpclSdkDir = providers.gradleProperty("hprtCpclSdkDir").orNull?.let(::file)
 val hprtCpclJars = hprtCpclSdkDir?.let { sdkDir ->
     listOf("CPCL_SDK_V1.22.05.jar", "lzo_V1.0.jar").map { sdkDir.resolve(it) }.also { jars ->
@@ -34,10 +38,12 @@ android {
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
+        // Keep the install identity compatible with upstream releases.
         applicationId = "com.componentvault.android"
         manifestPlaceholders["launcherLabel"] = "@string/app_name"
         buildConfigField("boolean", "SUPVAN_T50_PRO", "false")
         minSdk = 28
+        targetAbis?.let { ndk { abiFilters.addAll(it) } }
         targetSdk = 35
         versionCode = 32
         versionName = "0.7.9"
@@ -74,7 +80,8 @@ android {
         }
         release {
             buildConfigField("boolean", "SUPVAN_T50_PRO", devRelease.toString())
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -82,6 +89,15 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = splitApks
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = true
         }
     }
 
@@ -116,6 +132,13 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // Robolectric fetches android-all-instrumented at test runtime. Maven Central's
+            // repo1 endpoint can return HTTP 429 in CI, so use Google's Maven Central mirror.
+            it.systemProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2/",
+            )
+            it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
     }
@@ -129,6 +152,9 @@ kotlin {
 
 dependencies {
     implementation(files("libs/LPAPI-2026-10-21-R.jar"))
+    // The official LPAPI SDK uses Fastjson for its log metadata. R8 exposes
+    // this previously unresolved runtime dependency; retain its real classes.
+    implementation("com.alibaba:fastjson:1.2.83")
     hprtCpclJars?.let { implementation(files(it)) }
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
 

@@ -128,14 +128,16 @@ export interface SessionResponse {
   csrf_token: string;
   expires_at: string | null;
 }
-export async function openSession(apiBaseUrl: string, apiKey?: string): Promise<SessionResponse> {
+export type SessionCredentials = { username: string; password: string } | { api_key: string };
+
+export async function openSession(apiBaseUrl: string, credentials?: SessionCredentials): Promise<SessionResponse> {
   let response: Response; let payload: unknown;
   try {
     ({response, payload} = await readJsonWithTimeout(`${normalizeBaseUrl(apiBaseUrl)}/auth/session`, {
-      method: apiKey === undefined ? "GET" : "POST",
+      method: credentials === undefined ? "GET" : "POST",
       credentials: "include",
-      headers: apiKey === undefined ? undefined : { "Content-Type": "application/json" },
-      body: apiKey === undefined ? undefined : JSON.stringify({ api_key: apiKey }),
+      headers: credentials === undefined ? undefined : { "Content-Type": "application/json" },
+      body: credentials === undefined ? undefined : JSON.stringify(credentials),
     }));
   } catch { throw new ApiError(0, currentTranslation("无法建立登录会话，请检查 API 地址与允许来源。")); }
   if (!response.ok) throw new ApiError(response.status, currentTranslation(response.status === 401
@@ -152,5 +154,67 @@ export async function previewOrderMetadata<T>(session: AdminSession, file: File,
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new ApiError(response.status, typeof payload.detail === "string" ? currentServerTranslation(payload.detail) : statusMessage(response.status));
+  return payload as T;
+}
+
+export async function downloadInventoryPack(session: AdminSession): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`${normalizeBaseUrl(session.apiBaseUrl)}/admin-api/backup/pack`, {
+      method: "GET", credentials: "include", signal: AbortSignal.timeout(60_000),
+    });
+  } catch {
+    throw new ApiError(0, currentTranslation("无法连接服务端下载 PACK 备份。"));
+  }
+  if (!response.ok) throw new ApiError(response.status, statusMessage(response.status));
+  const blob = await response.blob();
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const name = disposition.match(/filename="?([^";]+)"?/i)?.[1] ?? "component-vault-backup.pack";
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = name;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+export async function importInventoryPack(
+  session: AdminSession,
+  file: File,
+  mode: "merge" | "replace",
+): Promise<{ mode: string; restored: Record<string, number>; total_rows: number }> {
+  const body = new FormData();
+  body.append("file", file);
+  let response: Response;
+  try {
+    response = await fetch(`${normalizeBaseUrl(session.apiBaseUrl)}/admin-api/backup/pack/import?mode=${mode}`, {
+      method: "POST", credentials: "include",
+      headers: { "X-CSRF-Token": session.csrfToken }, body,
+      signal: AbortSignal.timeout(120_000),
+    });
+  } catch {
+    throw new ApiError(0, currentTranslation("PACK 导入请求未能确认结果，请刷新库存核对。"));
+  }
+  const result = await response.json().catch(() => ({})) as { detail?: unknown; mode?: string; restored?: Record<string, number>; total_rows?: number };
+  if (!response.ok) throw new ApiError(response.status, typeof result.detail === "string" ? result.detail : statusMessage(response.status));
+  return result as { mode: string; restored: Record<string, number>; total_rows: number };
+}
+
+export async function importBomFile<T>(session: AdminSession, file: File): Promise<T> {
+  const body = new FormData();
+  body.append("file", file);
+  let response: Response;
+  try {
+    response = await fetch(`${normalizeBaseUrl(session.apiBaseUrl)}/admin-api/bom/import`, {
+      method: "POST", credentials: "include", headers: { "X-CSRF-Token": session.csrfToken }, body,
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch {
+    throw new ApiError(0, currentTranslation("BOM 文件上传失败，请检查网络连接。"));
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new ApiError(response.status, typeof payload.detail === "string" ? payload.detail : statusMessage(response.status));
   return payload as T;
 }

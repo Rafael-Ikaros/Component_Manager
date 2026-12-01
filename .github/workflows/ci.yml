@@ -154,7 +154,9 @@ jobs:
           --tests 'com.componentvault.android.ui.screen.ImportLocationPickerUiTest'
           --tests 'com.componentvault.android.ui.screen.ComponentPhotoSessionTest'
           --tests 'com.componentvault.android.data.InventoryPhotoSyncTest'
+          --tests 'com.componentvault.android.data.InventoryPackMediaTest'
           --tests 'com.componentvault.android.data.ImportLearningPersistenceTest'
+          --tests 'com.componentvault.android.data.TypedInventorySchemaMigrationTest'
           --tests 'com.componentvault.android.model.ImportMappingPriorityTest'
           --tests 'com.componentvault.android.ui.screen.QuantityStepperTest'
           --info --console=plain 2>&1 | tee android-stock-tests.log
@@ -170,6 +172,7 @@ jobs:
             android-client/app/build/test-results/testDebugUnitTest/
 
       - name: Run Android inventory regressions
+        if: always() && !cancelled()
         timeout-minutes: 15
         shell: bash
         run: >-
@@ -198,6 +201,7 @@ jobs:
           --tests 'com.componentvault.android.ui.screen.MovementScanEntryUiTest'
           --tests 'com.componentvault.android.ui.screen.InventoryDraftRecoveryTest'
           --tests 'com.componentvault.android.ui.screen.InventoryStateProjectorTest'
+          --tests 'com.componentvault.android.ui.screen.TypedInventoryFilterSemanticsTest'
           --tests 'com.componentvault.android.ui.screen.MovementBatchCoordinatorTest'
           --tests 'com.componentvault.android.ui.screen.ComponentSaveCoordinatorTest'
           --tests 'com.componentvault.android.ui.screen.BomImportSessionTest'
@@ -209,6 +213,11 @@ jobs:
           --tests 'com.componentvault.android.data.IssueReportBuilderTest'
           --tests 'com.componentvault.android.data.ImportLookupRequestGateTest'
           --tests 'com.componentvault.android.data.BatchJlcDatabaseTest'
+          --tests 'com.componentvault.android.data.WarehouseTreeRepositoryTest'
+          --tests 'com.componentvault.android.data.FilamentRfidScanGateTest'
+          --tests 'com.componentvault.android.ui.screen.FilamentQuoteCalculatorTest'
+          --tests 'com.componentvault.android.ui.screen.FilamentTileGradientColorsTest'
+          --tests 'com.componentvault.android.ui.screen.QuoteReceiptStegoTest'
           --tests 'com.componentvault.android.data.BatchJlcModelsTest'
           --tests 'com.componentvault.android.data.BatchCodeImportParserTest'
           --tests 'com.componentvault.android.data.ScannedBarcodeSelectorTest'
@@ -246,6 +255,11 @@ jobs:
           --tests 'com.componentvault.android.ui.screen.PageEntranceMotionTest'
           --tests 'com.componentvault.android.ui.screen.LocationManagementUiTest'
           --tests 'com.componentvault.android.ui.screen.ImportFlowUiTest'
+          --tests 'com.componentvault.android.ui.screen.InventoryBackupPickerUiTest'
+          --tests 'com.componentvault.android.ui.screen.FeatureLocalizationTest'
+          --tests 'com.componentvault.android.ui.screen.FeatureLanguageUiTest'
+          --tests 'com.componentvault.android.data.InventoryDirectionalTransferTest'
+          --tests 'com.componentvault.android.ui.screen.InventoryTransferUiTest'
           --tests 'com.componentvault.android.ui.screen.BatchCodeImportUiTest'
           --tests 'com.componentvault.android.ui.screen.UiScreenshotTest'
           --tests 'com.componentvault.android.data.SettingsConnectionTest'

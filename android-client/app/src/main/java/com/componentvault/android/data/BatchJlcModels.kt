@@ -159,10 +159,13 @@ internal object BatchJlcCommitPlanner {
                 row = row,
                 sku = requireNotNull(LcscPublicCatalog.normalizeSku(row.sku)),
                 quantity = quantity.toIntOrNull() ?: error("数量溢出"),
-                location = row.location.trim().also { require(it.isNotBlank()) },
+                // Location is derived from the current warehouse tree at commit time.
+                // A cached legacy shelf ID may be blank or retired and must not block
+                // an otherwise valid, classifiable row from being planned.
+                location = row.location.trim(),
             )
         }
-        planned.groupBy { it.sku to it.location }.forEach { (_, items) ->
+        planned.groupBy { it.sku }.forEach { (_, items) ->
             items.fold(0) { sum, item -> Math.addExact(sum, item.quantity) }
         }
         return planned

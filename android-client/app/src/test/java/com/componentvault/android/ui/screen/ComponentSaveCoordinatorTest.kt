@@ -70,6 +70,23 @@ class ComponentSaveCoordinatorTest {
         assertNull(coordinator.pendingSingleAppend)
     }
 
+    @Test fun automaticImportWithoutLocationAppendsToExistingHomeAfterConfirmation() {
+        var location: String? = null
+        val coordinator = ComponentSaveCoordinator(
+            saveComponent = { _, _ -> error("unexpected save") },
+            saveImportedComponent = { _, _, _ -> error("duplicate must append") },
+            findExistingImportTarget = { _, _, complete -> complete(existing) },
+            appendImportedStock = { _, _, destination, _, complete ->
+                location = destination
+                complete(OperationResult(true, "saved"))
+            },
+        )
+        coordinator.submitImportedDraft(draft.copy(location = ""), candidate, {}, {})
+        assertNull(location)
+        coordinator.confirmAppend {}
+        assertEquals(existing.location, location)
+    }
+
     @Test
     fun newImportSavesAndEditedImportSkipsDuplicateLookup() {
         var lookups = 0

@@ -84,12 +84,16 @@ class InventoryViewModel(
     private var issuedQuantitiesCache: Map<String, Long> = emptyMap()
     private var storageLocationsCache: List<StorageLocationRecord> = emptyList()
     private var allocationsCache: List<ComponentAllocationRecord> = emptyList()
+    private var componentWarehouseFilterCache = com.componentvault.android.data.WarehouseTreeRepository.ComponentFilterSnapshot(
+        categories = emptyList(), categoryByComponentId = emptyMap(), packageLeafIds = emptySet(),
+    )
     private fun inventoryProjector() = InventoryStateProjector(
         allComponentsCache,
         allMovementsCache,
         issuedQuantitiesCache,
         storageLocationsCache,
         allocationsCache,
+        componentWarehouseFilterCache,
     )
     private fun movementBatchCoordinator() = MovementBatchCoordinator(
         getApplication(), allComponentsCache, storageLocationsCache, allocationsCache,
@@ -191,6 +195,8 @@ class InventoryViewModel(
     }
 
     fun updateCategoryFilter(category: String?) {
+        // Category and package are independent filters. Keep the selected package
+        // when the category changes so the two conditions can be combined freely.
         updateInventoryFilters(uiState.inventory.filters.copy(category = category))
     }
 
@@ -322,9 +328,6 @@ class InventoryViewModel(
                 sourceCandidate = null,
                 appPreferences = uiState.appPreferences,
             )
-            if (result.isSuccess && uiState.appPreferences.rememberLastImportLocation) {
-                repository.rememberLastImportLocation(draft.location)
-            }
             reloadState(
                 statusMessage = result.message,
                 preferredSelectedComponentId = result.entityId,
@@ -379,9 +382,6 @@ class InventoryViewModel(
                 sourceCandidate = sourceCandidate,
                 appPreferences = uiState.appPreferences,
             )
-            if (result.isSuccess && uiState.appPreferences.rememberLastImportLocation) {
-                repository.rememberLastImportLocation(draft.location)
-            }
             reloadState(
                 statusMessage = result.message,
                 preferredSelectedComponentId = result.entityId,
@@ -807,17 +807,66 @@ class InventoryViewModel(
         super.onCleared()
     }
 
+    fun prepareInventoryTransfer(direction: com.componentvault.android.model.InventoryTransferDirection) {
+        if (uiState.isBusy || activeSyncJob?.isActive == true || uiState.inventoryTransferReview != null) return
+        viewModelScope.launch {
+            uiState = uiState.copy(isBusy = true)
+            activeSyncJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            try {
+                val review = repository.prepareInventoryTransfer(direction)
+                if (review.hasData) uiState = uiState.copy(inventoryTransferReview = review)
+                else uiState = uiState.copy(statusMessage = repository.transferInventory(review, com.componentvault.android.model.InventoryTransferMode.Merge).message)
+                reloadState(uiState.statusMessage)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { uiState = uiState.copy(statusMessage = error.message ?: getApplication<Application>().getString(R.string.sync_failed)) }
+            finally {
+                activeSyncJob = null
+                uiState = uiState.copy(isBusy = false)
+            }
+        }
+    }
+
+    fun syncBomPresetsOnly() {
+        if (uiState.isBusy || activeSyncJob?.isActive == true) return
+        viewModelScope.launch {
+            activeSyncJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            uiState = uiState.copy(isBusy = true)
+            var message: String? = null
+            try { message = repository.syncBomPresetsOnly().message }
+            finally {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    try { reloadState(message) } finally { activeSyncJob = null; uiState = uiState.copy(isBusy = false) }
+                }
+            }
+        }
+    }
+
+    fun dismissInventoryTransfer() { uiState = uiState.copy(inventoryTransferReview = null) }
+
+    fun transferInventory(review: com.componentvault.android.model.InventoryTransferReview,
+        mode: com.componentvault.android.model.InventoryTransferMode) {
+        if (uiState.isBusy || activeSyncJob?.isActive == true) return
+        viewModelScope.launch {
+            uiState = uiState.copy(isBusy = true)
+            activeSyncJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            var message: String? = null
+            try {
+                uiState = uiState.copy(inventoryTransferReview = null)
+                message = repository.transferInventory(review, mode).message
+            }
+            finally {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    try { reloadState(message) } finally { activeSyncJob = null; uiState = uiState.copy(isBusy = false) }
+                }
+            }
+        }
+    }
+
     fun runSync() {
         if (activeSyncJob?.isActive == true) {
             activeSyncJob?.cancel()
             repository.cancelSyncRequests()
-            return
-        }
-        if (uiState.isBusy) return
-        viewModelScope.launch {
-            uiState = uiState.copy(isBusy = true)
-            runSyncInternal()
-        }
+        } else prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Push)
     }
 
     fun clearImportLearningMappings() {
@@ -890,13 +939,16 @@ class InventoryViewModel(
     }
 
     private suspend fun runSyncInternal() {
-        if (activeSyncJob != null) return
+        if (activeSyncJob != null || uiState.inventoryTransferReview != null) return
         activeSyncJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
         var message: String? = null
         try {
-            val result = repository.runSync()
-            message = result.message.takeUnless { result.isSuccess }
-        } finally {
+            val review = repository.prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Push)
+            if (review.hasData) uiState = uiState.copy(inventoryTransferReview = review)
+            else message = repository.transferInventory(review, com.componentvault.android.model.InventoryTransferMode.Merge).message
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) { message = error.message ?: getApplication<Application>().getString(R.string.sync_failed) }
+        finally {
             withContext(kotlinx.coroutines.NonCancellable) {
                 try { reloadState(message) }
                 finally {
@@ -916,6 +968,7 @@ class InventoryViewModel(
         val issuedQuantities = repository.loadIssuedQuantities()
         val locations = repository.loadStorageLocations()
         val allocations = repository.loadAllocations()
+        val warehouseFilter = repository.loadComponentWarehouseFilterSnapshot()
         val appPreferences = repository.loadAppPreferences()
         val syncConfiguration = repository.loadSyncConfiguration()
         val importLearningSummary = repository.loadImportLearningSummary()
@@ -925,6 +978,7 @@ class InventoryViewModel(
         issuedQuantitiesCache = issuedQuantities
         storageLocationsCache = locations
         allocationsCache = allocations
+        componentWarehouseFilterCache = warehouseFilter
         uiState = uiState.copy(
             overview = inventoryProjector().overview(dashboardSnapshot),
             availableComponents = allComponentsCache,

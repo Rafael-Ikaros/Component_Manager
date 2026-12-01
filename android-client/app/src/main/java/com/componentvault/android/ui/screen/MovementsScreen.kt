@@ -73,7 +73,7 @@ internal fun visibleMovementsForActiveComponents(
     includeDeletedComponents: Boolean,
 ): List<StockMovementRecord> =
     if (includeDeletedComponents || activeComponentIds == null) items
-    else items.filter { it.componentId in activeComponentIds }
+    else items.filter { it.inventoryType != "component" || it.componentId in activeComponentIds }
 @Composable
 internal fun MovementsScreen(
     contentPadding: PaddingValues,
@@ -422,7 +422,7 @@ private fun MovementMasterPane(
                     selected = movement.id == uiState.selectedMovementId,
                     storageLocations = storageLocations,
                     showDivider = movement.id != uiState.items.lastOrNull()?.id,
-                    componentDeleted = uiState.activeComponentIds?.let { movement.componentId !in it } == true,
+                    componentDeleted = movement.inventoryType == "component" && uiState.activeComponentIds?.let { movement.componentId !in it } == true,
                     onClick = { onSelectMovement(movement.id) },
                 )
             }
@@ -787,10 +787,11 @@ private fun MovementDetailPane(
             val colors = MaterialTheme.colorScheme
             val transfer = movement.movementType.equals("transfer", ignoreCase = true)
             val unrecorded = stringResource(R.string.movement_detail_unrecorded)
-            val source = displayLocationName(movement.locationId.orEmpty(), storageLocations, unrecorded)
+            val source = if (movement.inventoryType == "component") displayLocationName(movement.locationId.orEmpty(), storageLocations, unrecorded)
+                else movement.sourceWarehousePath ?: movement.destinationWarehousePath ?: unrecorded
             Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(movement.componentName.ifBlank { movement.componentSku }, style = MaterialTheme.typography.titleLarge)
-                Text(movement.componentSku, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                if (movement.inventoryType == "component" && movement.componentSku.isNotBlank()) Text(movement.componentSku, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -817,7 +818,7 @@ private fun MovementDetailPane(
             SettingsStatusRow(stringResource(R.string.movement_detail_paid), movement.purchaseAmount ?: unknown)
             SettingsStatusRow(stringResource(R.string.movement_detail_valuation), movement.costAmount ?: unknown)
             SettingsStatusRow(strings.movements.detailHappenedAt, formatShortLocalTimestamp(movement.happenedAt))
-            SettingsStatusRow(strings.common.fieldReason, movement.reason.ifBlank { strings.common.labelNoReasonRecorded })
+            SettingsStatusRow(strings.common.fieldReason, rememberFeatureText().displayStockReason(movement.reason).ifBlank { strings.common.labelNoReasonRecorded })
             SettingsStatusRow(strings.common.fieldNote, movement.note.ifBlank { strings.common.labelNoNote })
             Text(
                 strings.movements.updatedAt(formatShortLocalTimestamp(movement.updatedAt)),
@@ -852,7 +853,7 @@ private fun RecordsEmpty(onOpenInventory: (() -> Unit)?) {
 
 @Composable
 private fun movementRecordQuantity(movement: StockMovementRecord): String =
-    if (movement.movementType.equals("transfer", ignoreCase = true)) {
+    rememberFeatureText().movementQuantity(movement) ?: if (movement.movementType.equals("transfer", ignoreCase = true)) {
         stringResource(R.string.v2_log_transfer, movement.quantity)
     } else {
         formatMovementQuantity(movement.quantityChange)
@@ -870,10 +871,10 @@ internal fun VaultMovementLogRow(
 ) {
     val strings = vaultStrings()
     val colors = MaterialTheme.colorScheme
-    val source = movement.locationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty()
-    val destination = movement.destinationLocationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty()
+    val source = if (movement.inventoryType == "component") movement.locationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty() else movement.sourceWarehousePath.orEmpty()
+    val destination = if (movement.inventoryType == "component") movement.destinationLocationId?.let { displayLocationName(it, storageLocations, "") }.orEmpty() else movement.destinationWarehousePath.orEmpty()
     val location = listOf(source, destination).filter { it.isNotBlank() }.joinToString(" → ")
-    val reason = movement.reason.ifBlank { strings.common.labelNoReasonRecorded }
+    val reason = rememberFeatureText().displayStockReason(movement.reason).ifBlank { strings.common.labelNoReasonRecorded }
     val quantity = movementRecordQuantity(movement)
     Surface(color = if (selected) colors.primaryContainer else colors.background) {
         Column(Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))) {
@@ -894,13 +895,13 @@ internal fun VaultMovementLogRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(movement.componentSku, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                        if (movement.inventoryType == "component" && movement.componentSku.isNotBlank()) Text(movement.componentSku, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         MovementRecordTypeBadge(movement.movementType)
                     }
                     Text(listOf(timestamp, location).filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    val remarks = listOf(movement.reason, movement.note).filter { it.isNotBlank() }.joinToString(" · ")
+                    val remarks = listOf(reason, movement.note).filter { it.isNotBlank() }.joinToString(" · ")
                     if (remarks.isNotEmpty()) Text(remarks, style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {

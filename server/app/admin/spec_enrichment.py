@@ -162,12 +162,12 @@ class EnrichmentJobs:
             for job in self._jobs.values():
                 job.cancel.set()
 
-    def cancel_account_and_wait(self, account_id: str, database_path: str) -> None:
+    def cancel_account_and_wait(self, account_id: str, database_path: str | None = None) -> None:
         with self._lock:
-            self._blocked_accounts.add((account_id, database_path))
+            self._blocked_accounts.add((account_id, database_path or "*"))
             threads = []
             for job in self._jobs.values():
-                if job.account_id == account_id and job.database_path == database_path:
+                if job.account_id == account_id and (database_path is None or job.database_path == database_path):
                     job.cancel.set()
                     if job.thread is not None:
                         threads.append(job.thread)
@@ -223,7 +223,8 @@ class EnrichmentJobs:
             preview=preview,
         )
         with self._lock:
-            if (account.account_id, account.database_path) in self._blocked_accounts:
+            if ((account.account_id, account.database_path) in self._blocked_accounts
+                    or (account.account_id, "*") in self._blocked_accounts):
                 raise ValueError("This account is being deleted.")
             if any(
                 existing.account_id == account.account_id

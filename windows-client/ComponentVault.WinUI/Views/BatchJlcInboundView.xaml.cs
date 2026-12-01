@@ -22,7 +22,6 @@ public sealed partial class BatchJlcInboundView:Page
         InitializeComponent();
         ReadyList.ItemsSource = _ready;
         PendingList.ItemsSource = _pending;
-        DefaultLocationBox.ItemsSource = ViewModel.StorageLocations;
         InitializeReadySelection();
         InitializePendingSelection();
         InitializeTableContextMenus();
@@ -70,7 +69,7 @@ public sealed partial class BatchJlcInboundView:Page
         ReadyColumnsHeader.Width = width;
         foreach (var row in _ready) row.ReviewWidth = width;
     }
-    private double PendingRowWidth() => Math.Max(810, PendingList.ActualWidth - 32);
+    private double PendingRowWidth() => Math.Max(680, PendingList.ActualWidth - 32);
     private void UpdatePendingRowWidths()
     {
         var width = PendingRowWidth();
@@ -117,7 +116,6 @@ public sealed partial class BatchJlcInboundView:Page
         var token = _lookupCancellation.Token;
         var cache = new Dictionary<string, LcscCatalogLookupResult>(StringComparer.OrdinalIgnoreCase);
         var locations = ViewModel.StorageLocations.ToArray();
-        var defaultLocation = (DefaultLocationBox.SelectedItem as StorageLocationRecord)?.Id ?? locations.FirstOrDefault()?.Id ?? "";
         var source = scans.Select(BatchInboundReviewState.Restore).Select(scan => (Scan: scan, OrderImport: IsOrderImport(scan.Raw), Row: CreateRow(scan))).ToArray();
         // Show all spreadsheet data before awaiting the first catalog request.
         foreach (var entry in source.Where(entry => entry.OrderImport))
@@ -140,24 +138,20 @@ public sealed partial class BatchJlcInboundView:Page
                 AddResult(row, "料号无效，请手动填写合法的 C 编号。");
                 continue;
             }
-            if (!orderImport && row.Quantity is null)
-            {
-                AddResult(row, string.IsNullOrWhiteSpace(row.Reason) ? "数量无效，请手动确认。" : row.Reason);
-                continue;
-            }
             var local = ViewModel.FindActiveComponentBySku(row.Sku);
             if (local is not null)
             {
                 if (orderImport)
                 {
                     ApplyMetadata(CurrentMetadata().FillMissingFrom(new(local.Name, local.Category, local.PackageName, local.Description)));
-                    AddResult(row, OrderReviewReason(scan, row, "资料不完整，请补齐名称、分类和封装。"));
+                    AddResult(row, OrderReviewReason(row, "资料不完整，请补齐名称、分类和封装。"));
                 }
                 else
                 {
                     row.Name = local.Name; row.Category = local.Category;
                     row.PackageName = local.PackageName; row.Description = local.Description;
-                    AddResult(row, ReadyForReview(row) ? "" : "请补齐数量和资料。");
+                    ResolveWarehouseLocation(row, locations);
+                    AddResult(row, ReviewReason(row, "本地元件资料不完整，请补齐名称、分类和封装后重试。"));
                     continue;
                 }
             }
@@ -186,15 +180,20 @@ public sealed partial class BatchJlcInboundView:Page
                     if (!string.IsNullOrWhiteSpace(metadata.PackageName)) row.PackageName = metadata.PackageName;
                     row.Description = CatalogNotes(metadata);
                 }
+                ResolveWarehouseLocation(row, locations);
                 AddResult(row, orderImport
-                    ? OrderReviewReason(scan, row, "商城资料不完整，请手动补齐名称、分类和封装。")
-                    : ReadyForReview(row) ? "" : "商城资料不完整，请手动补齐名称、分类和封装。");
+                    ? OrderReviewReason(row, "商城资料不完整，请手动补齐名称、分类和封装。")
+                    : ReviewReason(row, "商城资料不完整，请手动补齐名称、分类和封装。"));
             }
             catch (OperationCanceledException)
             {
-                if (generation == _generation) AddResult(row, orderImport
-                    ? OrderReviewReason(scan, row, "查询已取消，可重试或手动确认资料。")
-                    : "查询已取消，可重试或手动确认资料。");
+                if (generation == _generation)
+                {
+                    ResolveWarehouseLocation(row, locations);
+                    AddResult(row, orderImport
+                        ? OrderReviewReason(row, "查询已取消，可重试或手动确认资料。")
+                        : ReviewReason(row, "查询已取消，可重试或手动确认资料。"));
+                }
                 break;
             }
             catch (Exception exception) { AddLookupFailure($"查询失败（{exception.GetType().Name}），可重试或手填。"); }
@@ -202,7 +201,8 @@ public sealed partial class BatchJlcInboundView:Page
             void AddLookupFailure(string reason)
             {
                 lookupFailures++;
-                AddResult(row, orderImport ? OrderReviewReason(scan, row, reason) : reason);
+                ResolveWarehouseLocation(row, locations);
+                AddResult(row, orderImport ? OrderReviewReason(row, reason) : ReviewReason(row, reason));
             }
             BatchInboundMetadata CurrentMetadata() => new(row.Name, row.Category, row.PackageName, row.Description);
             void ApplyMetadata(BatchInboundMetadata metadata)
@@ -234,25 +234,27 @@ public sealed partial class BatchJlcInboundView:Page
             var editedSku = LcscPublicCatalog.NormalizeSku(scan.Sku);
             var skuChanged = !orderImport && editedSku is not null && !editedSku.Equals(parsed.Sku, StringComparison.OrdinalIgnoreCase);
             var editedQuantity = int.TryParse(scan.QuantityText, out var quantity) && quantity > 0 ? quantity : (int?)null;
-            return new()
+            var row = new BatchInboundEditableRow
             {
                 PurchaseAmount = scan.PurchaseAmount, ReceiptId = scan.ReceiptId, Raw = scan.Raw, Selected = scan.Selected,
                 SourceWarning = scan.SourceWarning ?? "", SourceWarningConfirmed = scan.SourceWarningConfirmed,
                 Sku = editedSku ?? parsed.Sku, QuantityInput = editedQuantity ?? parsed.Quantity ?? double.NaN,
-                LocationId = string.IsNullOrWhiteSpace(scan.LocationId) ? defaultLocation : scan.LocationId,
+                // Drafts from older versions may contain a manually selected or default location.
+                // It is deliberately discarded and recalculated from catalogue metadata.
+                LocationId = "",
                 Name = skuChanged ? "" : scan.Name.Length > 0 ? scan.Name : parsed.PartName ?? parsed.Model ?? "",
                 Category = skuChanged ? "" : scan.Category,
                 PackageName = skuChanged ? "" : scan.PackageName.Length > 0 ? scan.PackageName : parsed.PackageDetail ?? "",
-                Description = skuChanged ? "" : scan.Description, Reason = parsed.ParseError ?? scan.Error, LocationOptions = locations,
+                Description = skuChanged ? "" : scan.Description, Reason = parsed.ParseError ?? scan.Error,
             };
+            ResolveWarehouseLocation(row, locations);
+            return row;
         }
-        static string OrderReviewReason(BatchScanItem scan, BatchInboundEditableRow row, string missingMetadataReason)
+        static string OrderReviewReason(BatchInboundEditableRow row, string missingMetadataReason)
         {
-            // A successful lookup must not approve quantities, refunds or ambiguous source rows.
-            var warning = BatchInboundReviewState.UnconfirmedWarning(row.SourceWarning, row.SourceWarningConfirmed);
-            if (!string.IsNullOrWhiteSpace(warning)) return warning;
-            if (row.Quantity is null) return "订购数量无效，请手动确认正整数数量。";
-            return ReadyForReview(row) ? "" : missingMetadataReason;
+            // Catalogue lookup may fill metadata, but it must not approve quantities,
+            // refunds or ambiguous source rows imported from an order.
+            return ReviewReason(row, missingMetadataReason, orderImport: true);
         }
         void AddResult(BatchInboundEditableRow row, string reason)
         {
@@ -289,8 +291,28 @@ public sealed partial class BatchJlcInboundView:Page
             CancelLookupButton.IsEnabled = false;
         }
     }
-    private static bool ReadyForReview(BatchInboundEditableRow x)=>string.IsNullOrWhiteSpace(BatchInboundReviewState.UnconfirmedWarning(x.SourceWarning,x.SourceWarningConfirmed))&&x.Quantity is not null&&LcscPublicCatalog.NormalizeSku(x.Sku) is not null&&new BatchInboundMetadata(x.Name,x.Category,x.PackageName,x.Description).HasRequiredFields;
-    private static bool Complete(BatchInboundEditableRow x)=>ReadyForReview(x)&&!string.IsNullOrWhiteSpace(x.LocationId);
+    private static string ReviewReason(BatchInboundEditableRow row, string missingMetadataReason, bool orderImport = false)
+    {
+        var warning = BatchInboundReviewState.UnconfirmedWarning(row.SourceWarning, row.SourceWarningConfirmed);
+        if (!string.IsNullOrWhiteSpace(warning)) return warning;
+        if (row.Quantity is null) return orderImport
+            ? "订购数量无效，请手动确认正整数数量。"
+            : "二维码未包含有效数量，请手动确认正整数数量。";
+        if (LcscPublicCatalog.NormalizeSku(row.Sku) is null) return "料号无效，请手动填写合法的 C 编号。";
+        if (!new BatchInboundMetadata(row.Name, row.Category, row.PackageName, row.Description).HasRequiredFields)
+            return missingMetadataReason;
+        if (string.IsNullOrWhiteSpace(row.LocationId))
+            return BatchInboundLocationResolver.MissingLocationReason(row.Category, row.PackageName);
+        return "";
+    }
+
+    private static void ResolveWarehouseLocation(BatchInboundEditableRow row, IEnumerable<StorageLocationRecord> locations)
+    {
+        row.LocationId = BatchInboundLocationResolver.Resolve(row.Category, row.PackageName, locations) ?? "";
+    }
+
+    private static bool ReadyForReview(BatchInboundEditableRow x) => ReviewReason(x, "资料不完整。").Length == 0;
+    private static bool Complete(BatchInboundEditableRow x) => ReadyForReview(x);
     private static string CatalogNotes(LcscProductMetadata m){var lines=new List<string>();void Add(string? x){if(!string.IsNullOrWhiteSpace(x))lines.Add(x);}Add(m.LookupNotice);Add(m.Model is null?null:$"型号：{m.Model}");Add(m.Description is null?null:$"官方描述：{m.Description}");Add(m.Brand is null?null:$"品牌：{m.Brand}");Add($"官方商品页：{m.OfficialUrl}");Add(m.CategoryPath is null?null:$"官方分类路径：{m.CategoryPath}");Add(m.ImageUrl is null?null:$"商品图片：{m.ImageUrl}");Add(m.DatasheetUrl is null?null:$"数据手册：{m.DatasheetUrl}");if(m.Parameters is not null)foreach(var p in m.Parameters)Add($"参数·{p.Key}：{p.Value}");return ReferencePriceSnapshot.Merge(string.Join("\n",lines),m.ReferencePrice);}
     private void Remove(string receipt){var ready=_ready.FirstOrDefault(x=>x.ReceiptId==receipt);if(ready is not null)_ready.Remove(ready);var pending=_pending.FirstOrDefault(x=>x.ReceiptId==receipt);if(pending is not null)_pending.Remove(pending);}
     private void OnCancelLookup(object sender,RoutedEventArgs e)
@@ -300,79 +322,6 @@ public sealed partial class BatchJlcInboundView:Page
         _lookupCancellation.Cancel();
         CountText.Text = "查询已取消；当前草稿和结果已保留。";
     }
-    private async void OnCreateLocation(object sender, RoutedEventArgs e)
-    {
-        try { await CreateInboundLocationAsync(false); }
-        catch (Exception exception) { await ShowBatchErrorAsync("新建库位失败", exception.Message); }
-    }
-    private async Task<StorageLocationRecord?> CreateInboundLocationAsync(bool assignToSelection = false)
-    {
-        if (_busy) return null;
-        var newLocationId = "LOC-" + Guid.NewGuid().ToString("N")[..16].ToUpperInvariant();
-        var nameBox = new TextBox { Header = "新库位名称", PlaceholderText = "例如 电阻抽屉" };
-        var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var form = new StackPanel { Spacing = 8 };
-        form.Children.Add(nameBox);
-        form.Children.Add(error);
-        StorageLocationRecord? created = null;
-        var dialog = new ContentDialog
-        {
-            Title = "新建入库库位", Content = form, PrimaryButtonText = assignToSelection ? "新建并指派" : "新建并选择",
-            CloseButtonText = "取消", XamlRoot = XamlRoot,
-        };
-        dialog.PrimaryButtonClick += (_, args) =>
-        {
-            if (ViewModel.StorageLocations.Any(item => item.Name.Equals(nameBox.Text.Trim(), StringComparison.OrdinalIgnoreCase)))
-            {
-                error.Text = "库位名称已存在，请选择已有库位。";
-                args.Cancel = true;
-                return;
-            }
-            var result = ViewModel.CreateStorageLocation(newLocationId, nameBox.Text);
-            if (!result.IsSuccess) { error.Text = result.Message; args.Cancel = true; return; }
-            created = ViewModel.StorageLocations.FirstOrDefault(item => item.Id == newLocationId);
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || created is null) return null;
-        var options = ViewModel.StorageLocations.ToArray();
-        foreach (var row in _ready.Concat(_pending)) row.LocationOptions = options;
-        DefaultLocationBox.ItemsSource = ViewModel.StorageLocations;
-        DefaultLocationBox.SelectedItem = created;
-        RefreshReadySelection(() =>
-        {
-            ReadyList.ItemsSource = null;
-            ReadyList.ItemsSource = _ready;
-        });
-        RefreshPendingSelection(() =>
-        {
-            PendingList.ItemsSource = null;
-            PendingList.ItemsSource = _pending;
-        });
-        return created;
-    }
-    private void OnApplyDefaultLocation(object sender,RoutedEventArgs e)
-    {
-        if (_busy) return;
-        if (DefaultLocationBox.SelectedItem is not StorageLocationRecord location) return;
-        EndReadyPointerSelection();
-        var selectedCount = _ready.Count(row => row.Selected);
-        var onlySelected = selectedCount > 0 && selectedCount < _ready.Count;
-        var targets = onlySelected ? _ready.Where(row => row.Selected) : _ready.Concat(_pending);
-        foreach (var row in targets) row.LocationId = location.Id;
-        SaveRemaining();
-        RefreshReadySelection(() =>
-        {
-            ReadyList.ItemsSource = null;
-            ReadyList.ItemsSource = _ready;
-        });
-        if (!onlySelected)
-        {
-            RefreshPendingSelection(() =>
-            {
-                PendingList.ItemsSource = null;
-                PendingList.ItemsSource = _pending;
-            });
-        }
-    }
     private async void OnRetryPending(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
@@ -381,6 +330,7 @@ public sealed partial class BatchJlcInboundView:Page
         {
             var selected = PendingList.SelectedItems.Cast<BatchInboundEditableRow>().ToArray();
             // Preserve the existing QR workflow; order warnings require the explicit confirmation action.
+            foreach (var row in selected) ResolveWarehouseLocation(row, ViewModel.StorageLocations);
             var manualReady = selected.Where(row => !IsOrderImport(row.Raw) && ReadyForReview(row)
                 && row.Sku.Equals(JlcQrParser.Parse(row.Raw).Sku, StringComparison.OrdinalIgnoreCase)).ToArray();
             foreach (var row in manualReady)
@@ -401,9 +351,14 @@ public sealed partial class BatchJlcInboundView:Page
         foreach (var row in PendingList.SelectedItems.Cast<BatchInboundEditableRow>().ToArray())
         {
             if (!IsOrderImport(row.Raw) && !row.Sku.Equals(JlcQrParser.Parse(row.Raw).Sku, StringComparison.OrdinalIgnoreCase)) continue;
-            var metadata = new BatchInboundMetadata(row.Name, row.Category, row.PackageName, row.Description);
-            if (row.Quantity is null || LcscPublicCatalog.NormalizeSku(row.Sku) is null || !metadata.HasRequiredFields) continue;
+            ResolveWarehouseLocation(row, ViewModel.StorageLocations);
             row.SourceWarningConfirmed = true;
+            var reason = ReviewReason(row, "请补齐名称、分类和封装后再确认。");
+            if (reason.Length > 0)
+            {
+                row.Reason = reason;
+                continue;
+            }
             row.Reason = "";
             _pending.Remove(row);
             _ready.Add(row);
@@ -416,7 +371,7 @@ public sealed partial class BatchJlcInboundView:Page
     private void OnDraftFieldLostFocus(object sender,RoutedEventArgs e)=>PersistEdits();
     private void PersistEdits(){if(_busy||_draftLoadFailed)return;try{SaveRemaining();}catch(Exception ex){CountText.Text=ex.Message;_=ShowBatchErrorAsync("草稿保存失败",ex.Message);}}
     private async void OnSubmit(object sender,RoutedEventArgs e)
-    {if(_busy)return;SetBusy(true);try{foreach(var invalid in _ready.Where(x=>x.Selected&&!Complete(x)).ToArray()){invalid.Reason="数量、库位或资料已变为无效，请修正后重试。";_ready.Remove(invalid);_pending.Add(invalid);}var lines=_ready.Where(x=>x.Selected&&Complete(x)).Select(x=>new BatchInboundLine(x.ReceiptId,x.Raw,x.Sku,x.Quantity!.Value,x.LocationId,x.Name,x.Category,x.PackageName,x.Description,x.PurchaseAmount)).ToArray();if(lines.Length==0){CountText.Text="没有可提交的 就绪包装。";await ShowBatchErrorAsync("无法提交",CountText.Text);SetBusy(false);return;}IReadOnlyList<BatchInboundSummary> summary;try{summary=InventoryStore.SummarizeBatchInbound(lines);}catch(OverflowException){CountText.Text="汇总数量超过整数范围。";await ShowBatchErrorAsync("无法提交",CountText.Text);SetBusy(false);return;}var dialog=new ContentDialog{Title="确认批量入库",Content=new TextBlock{Text="采购总额：" + (lines.Aggregate("0", (string? sum, BatchInboundLine line) => InventoryCost.Add(sum, InventoryCost.Input(line.PurchaseAmount))) ?? "含未知金额") + "\n" + string.Join("\n",summary.Select(x=>$"{x.Sku} · {ViewModel.StorageLocations.FirstOrDefault(location => location.Id == x.LocationId)?.Name ?? x.LocationId} · +{x.Quantity} · {x.Packages} 包")),TextWrapping=TextWrapping.Wrap},PrimaryButtonText="确认一次提交",CloseButtonText="取消",DefaultButton=ContentDialogButton.Close,XamlRoot=XamlRoot};if(await dialog.ShowAsync()!=ContentDialogResult.Primary){SetBusy(false);return;}var result=ViewModel.CommitBatchInbound(new(lines));if(result.IsSuccess){foreach(var row in _ready.Where(x=>lines.Any(y=>y.ReceiptId==x.ReceiptId)).ToArray())_ready.Remove(row);SaveRemaining();}else await ShowBatchErrorAsync("批量入库失败",result.Message);CountText.Text=result.Message;}catch(Exception ex){await ShowBatchErrorAsync("批量入库失败",ex.Message);}finally{SetBusy(false);}}
+    {if(_busy)return;SetBusy(true);try{foreach(var row in _ready.Where(x=>x.Selected))ResolveWarehouseLocation(row, ViewModel.StorageLocations);foreach(var invalid in _ready.Where(x=>x.Selected&&!Complete(x)).ToArray()){invalid.Reason=ReviewReason(invalid,"数量或商品资料已变为无效，请重新查询或修正后重试。");_ready.Remove(invalid);_pending.Add(invalid);}var lines=_ready.Where(x=>x.Selected&&Complete(x)).Select(x=>new BatchInboundLine(x.ReceiptId,x.Raw,x.Sku,x.Quantity!.Value,x.LocationId,x.Name,x.Category,x.PackageName,x.Description,x.PurchaseAmount)).ToArray();if(lines.Length==0){CountText.Text="没有可提交的 就绪包装。";await ShowBatchErrorAsync("无法提交",CountText.Text);SetBusy(false);return;}IReadOnlyList<BatchInboundSummary> summary;try{summary=InventoryStore.SummarizeBatchInbound(lines);}catch(OverflowException){CountText.Text="汇总数量超过整数范围。";await ShowBatchErrorAsync("无法提交",CountText.Text);SetBusy(false);return;}var dialog=new ContentDialog{Title="确认批量入库",Content=new TextBlock{Text="采购总额：" + (lines.Aggregate("0", (string? sum, BatchInboundLine line) => InventoryCost.Add(sum, InventoryCost.Input(line.PurchaseAmount))) ?? "含未知金额") + "\n" + string.Join("\n",summary.Select(x=>$"{x.Sku} · {ViewModel.StorageLocations.FirstOrDefault(location => location.Id == x.LocationId)?.Name ?? x.LocationId} · +{x.Quantity} · {x.Packages} 包")),TextWrapping=TextWrapping.Wrap},PrimaryButtonText="确认一次提交",CloseButtonText="取消",DefaultButton=ContentDialogButton.Close,XamlRoot=XamlRoot};if(await dialog.ShowAsync()!=ContentDialogResult.Primary){SetBusy(false);return;}var result=ViewModel.CommitBatchInbound(new(lines));if(result.IsSuccess){foreach(var row in _ready.Where(x=>lines.Any(y=>y.ReceiptId==x.ReceiptId)).ToArray())_ready.Remove(row);SaveRemaining();}else await ShowBatchErrorAsync("批量入库失败",result.Message);CountText.Text=result.Message;}catch(Exception ex){await ShowBatchErrorAsync("批量入库失败",ex.Message);}finally{SetBusy(false);}}
     private async void OnClearDraft(object sender,RoutedEventArgs e)
     {
         if (_busy) return;
@@ -427,8 +382,17 @@ public sealed partial class BatchJlcInboundView:Page
     private void SaveRemaining(){var shown=_ready.Concat(_pending).Select(x=>x.ReceiptId).ToHashSet();var captured=_drafts.Load().Where(x=>!shown.Contains(x.ReceiptId)&&!_removed.Contains(x.ReceiptId)&&!ViewModel.IsBatchReceiptCommitted(x.ReceiptId,x.Raw));_drafts.Save(captured.Concat(_ready.Concat(_pending).Select(ToDraft)).ToArray());}
     private void RefreshCount()=>CountText.Text=$"草稿 {_drafts.Load().Count}/500 条 · 待核对 {_ready.Count} · 待处理 {_pending.Count}";
     private void OnUnloaded(object sender,RoutedEventArgs e){EndReadyPointerSelection(false);EndPendingPointerSelection();CancelLookupButton.IsEnabled=false;_generation++;_lookupCancellation?.Cancel();if(_draftLoadFailed)return;try{SaveRemaining();}catch(Exception ex){CountText.Text=ex.Message;}}
-    private static BatchScanItem ToDraft(BatchInboundEditableRow x)=>new(x.ReceiptId,x.Raw){PurchaseAmount=x.PurchaseAmount,MetadataSku=x.Sku,Status=x.Reason.Length==0&&ReadyForReview(x)?"ready":"pending",Selected=x.Selected,SourceWarning=x.SourceWarning,SourceWarningConfirmed=x.SourceWarningConfirmed,Sku=x.Sku,QuantityText=x.Quantity?.ToString()??"",LocationId=x.LocationId,Name=x.Name,Category=x.Category,PackageName=x.PackageName,Description=x.Description,Error=x.Reason};
-    private static BatchInboundEditableRow FromDraft(BatchScanItem x,IReadOnlyList<StorageLocationRecord> locations)=>new(){PurchaseAmount=x.PurchaseAmount,ReceiptId=x.ReceiptId,Raw=x.Raw,Selected=x.Selected,SourceWarning=x.SourceWarning ?? "",SourceWarningConfirmed=x.SourceWarningConfirmed,Sku=x.Sku,QuantityInput=int.TryParse(x.QuantityText,out var q)?q:double.NaN,LocationId=x.LocationId,Name=x.Name,Category=x.Category,PackageName=x.PackageName,Description=x.Description,Reason=x.Error,LocationOptions=locations};
-    private void SetBusy(bool value){if(value){EndReadyPointerSelection();EndPendingPointerSelection();}_busy=value;ImportOrdersButton.IsEnabled=!value;HeaderBackButton.IsEnabled=!value;CollectButton.IsEnabled=!value;ParseButton.IsEnabled=!value;ClearButton.IsEnabled=!value;ApplyLocationButton.IsEnabled=!value;SubmitButton.IsEnabled=!value;RetryButton.IsEnabled=!value;ConfirmPendingButton.IsEnabled=!value;RemoveButton.IsEnabled=!value;CaptureBox.IsEnabled=!value;ReadyList.IsEnabled=!value;PendingList.IsEnabled=!value;DefaultLocationBox.IsEnabled=!value;CreateLocationButton.IsEnabled=!value;UpdateReadySelectionState();UpdatePendingSelectionState();}
+    private static BatchScanItem ToDraft(BatchInboundEditableRow x)=>new(x.ReceiptId,x.Raw){PurchaseAmount=x.PurchaseAmount,MetadataSku=x.Sku,Status=x.Reason.Length==0&&ReadyForReview(x)?"ready":"pending",Selected=x.Selected,SourceWarning=x.SourceWarning,SourceWarningConfirmed=x.SourceWarningConfirmed,Sku=x.Sku,QuantityText=x.Quantity?.ToString()??"",LocationId="",Name=x.Name,Category=x.Category,PackageName=x.PackageName,Description=x.Description,Error=x.Reason};
+    private static BatchInboundEditableRow FromDraft(BatchScanItem x,IReadOnlyList<StorageLocationRecord> locations)
+    {
+        var row = new BatchInboundEditableRow { PurchaseAmount=x.PurchaseAmount,ReceiptId=x.ReceiptId,Raw=x.Raw,Selected=x.Selected,
+            SourceWarning=x.SourceWarning ?? "",SourceWarningConfirmed=x.SourceWarningConfirmed,Sku=x.Sku,
+            QuantityInput=int.TryParse(x.QuantityText,out var q)?q:double.NaN,LocationId="",Name=x.Name,Category=x.Category,
+            PackageName=x.PackageName,Description=x.Description,Reason=x.Error };
+        ResolveWarehouseLocation(row, locations);
+        row.Reason = ReviewReason(row, "资料不完整，需要重新查询或手动补齐。");
+        return row;
+    }
+    private void SetBusy(bool value){if(value){EndReadyPointerSelection();EndPendingPointerSelection();}_busy=value;ImportOrdersButton.IsEnabled=!value;HeaderBackButton.IsEnabled=!value;CollectButton.IsEnabled=!value;ParseButton.IsEnabled=!value;ClearButton.IsEnabled=!value;SubmitButton.IsEnabled=!value;RetryButton.IsEnabled=!value;ConfirmPendingButton.IsEnabled=!value;RemoveButton.IsEnabled=!value;CaptureBox.IsEnabled=!value;ReadyList.IsEnabled=!value;PendingList.IsEnabled=!value;UpdateReadySelectionState();UpdatePendingSelectionState();}
     private async Task ShowBatchErrorAsync(string title,string message)=>await new ContentDialog{Title=title,Content=new TextBlock{Text=message,TextWrapping=TextWrapping.Wrap},CloseButtonText="关闭",XamlRoot=XamlRoot}.ShowAsync();
 }

@@ -104,6 +104,9 @@ import com.componentvault.android.ui.theme.isDarkTheme
 import com.componentvault.android.ui.theme.vaultAccentColors
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.componentvault.android.data.ServerAccountLogin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -237,6 +240,9 @@ internal fun SettingsContent(
     onOpenLabelTools: (() -> Unit)? = null,
     onSplitLayoutChanged: (Boolean) -> Unit = {},
     localComponentCount: Int? = null,
+    onPushInventory: () -> Unit = {},
+    onPullInventory: () -> Unit = {},
+    onSyncBomPresets: () -> Unit = {},
 ) {
     val strings = vaultStrings()
     val context = LocalContext.current
@@ -252,6 +258,31 @@ internal fun SettingsContent(
     }
     var autoSyncEnabled by rememberSaveable(syncConfiguration.autoSyncEnabled) {
         mutableStateOf(syncConfiguration.autoSyncEnabled)
+    }
+    var accountLoginMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var accountLoginBusy by remember { mutableStateOf(false) }
+    val accountLoginScope = rememberCoroutineScope()
+    val loginWithAccount: (String, String) -> Unit = { username, password ->
+        if (accountLoginBusy) Unit else if (serverUrl.isBlank()) {
+            accountLoginMessage = "请先填写服务器地址。"
+        } else {
+            accountLoginBusy = true
+            accountLoginMessage = "正在验证账户…"
+            accountLoginScope.launch {
+                try {
+                    val issuedToken = withContext(Dispatchers.IO) {
+                        ServerAccountLogin.issueDeviceToken(serverUrl, username, password)
+                    }
+                    apiToken = issuedToken
+                    onSaveSyncSettings(serverUrl, issuedToken, autoSyncEnabled, externalServerUrl)
+                    accountLoginMessage = "账户验证成功，已绑定当前 Android 设备。"
+                } catch (error: Exception) {
+                    accountLoginMessage = error.message ?: "账户登录失败。"
+                } finally {
+                    accountLoginBusy = false
+                }
+            }
+        }
     }
     var defaultImportLocation by rememberSaveable(appPreferences.defaultImportLocation) {
         mutableStateOf(appPreferences.defaultImportLocation)
@@ -363,6 +394,9 @@ internal fun SettingsContent(
                                 hasUnsavedConnection = hasUnsavedConnection,
                                 onSyncNow = onSyncNow,
                                 onReviewConflict = onReviewSyncConflict,
+                                onPushInventory = onPushInventory,
+                                onPullInventory = onPullInventory,
+                                onSyncBomPresets = onSyncBomPresets,
                             )
                         }
                     }
@@ -378,6 +412,9 @@ internal fun SettingsContent(
                         onExternalServerUrlChange = { externalServerUrl = it },
                         apiToken = apiToken,
                         onApiTokenChange = { apiToken = it },
+                        accountLoginMessage = accountLoginMessage,
+                        accountLoginBusy = accountLoginBusy,
+                        onLoginWithAccount = loginWithAccount,
                         autoSyncEnabled = autoSyncEnabled,
                         onAutoSyncChange = { autoSyncEnabled = it },
                         defaultImportLocation = defaultImportLocation,
@@ -629,6 +666,8 @@ private fun SettingsSectionList(
             route(SettingsSection.App)
             SettingsRowDivider(compact)
             route(SettingsSection.ImportAndOcr)
+            SettingsRowDivider(compact)
+            route(SettingsSection.QuotePricing)
         }
         SettingsRouteGroup(stringResource(R.string.appearance_group_support)) {
             route(SettingsSection.Feedback)
@@ -642,6 +681,7 @@ private fun SettingsSection.icon(): Int = when (this) {
     SettingsSection.Appearance, SettingsSection.Theme -> R.drawable.v2_sun_moon
     SettingsSection.Accent -> R.drawable.v2_palette
     SettingsSection.ImportAndOcr -> R.drawable.v2_scan_text
+    SettingsSection.QuotePricing -> R.drawable.v2_sliders_horizontal
     SettingsSection.App -> R.drawable.v2_languages
     SettingsSection.Sync -> R.drawable.v2_server
     SettingsSection.Feedback -> R.drawable.v2_message_square
@@ -750,6 +790,9 @@ private fun SettingsSyncStatusPane(
     hasUnsavedConnection: Boolean,
     onSyncNow: () -> Unit,
     onReviewConflict: (() -> Unit)?,
+    onPushInventory: () -> Unit,
+    onPullInventory: () -> Unit,
+    onSyncBomPresets: () -> Unit,
 ) {
     val strings = vaultStrings()
     val running = configuration.syncState == "Running"
@@ -777,10 +820,18 @@ private fun SettingsSyncStatusPane(
                     Text(stringResource(R.string.sync_conflict_review_title))
                 }
             }
-            SettingsSecondaryButton(
-                label = if (running) stringResource(R.string.sync_action_cancel) else strings.common.actionSyncNow,
+            Text(stringResource(R.string.transfer_scope), style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onPushInventory, enabled = configured && !isBusy && !hasUnsavedConnection,
+                    modifier = Modifier.weight(1f)) { Text(stringResource(R.string.transfer_push)) }
+                OutlinedButton(onClick = onPullInventory, enabled = configured && !isBusy && !hasUnsavedConnection,
+                    modifier = Modifier.weight(1f)) { Text(stringResource(R.string.transfer_pull)) }
+            }
+            TextButton(onClick = onSyncBomPresets, enabled = configured && !isBusy && !hasUnsavedConnection,
+                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.transfer_sync_bom)) }
+            if (running || isBusy) SettingsSecondaryButton(
+                label = stringResource(R.string.sync_action_cancel),
                 onClick = onSyncNow,
-                enabled = running || (configured && !isBusy && !hasUnsavedConnection),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1098,6 +1149,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
     onExternalServerUrlChange: (String) -> Unit,
     apiToken: String,
     onApiTokenChange: (String) -> Unit,
+    accountLoginMessage: String?,
+    accountLoginBusy: Boolean,
+    onLoginWithAccount: (String, String) -> Unit,
     autoSyncEnabled: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
     defaultImportLocation: String,
@@ -1158,6 +1212,48 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         supportingText = { Text(stringResource(R.string.settings_external_server_help)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                }
+            }
+            item {
+                var accountUsername by rememberSaveable { mutableStateOf("") }
+                var accountPassword by rememberSaveable { mutableStateOf("") }
+                var showPassword by rememberSaveable { mutableStateOf(false) }
+                SettingsFormSection(
+                    title = "账户密码登录",
+                    supporting = "使用服务器管理员或普通用户账户登录。服务器会签发可独立撤销的当前设备凭据。",
+                ) {
+                    SettingsTextField(
+                        value = accountUsername,
+                        onValueChange = { accountUsername = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("用户名") },
+                        singleLine = true,
+                        enabled = !accountLoginBusy,
+                    )
+                    SettingsTextField(
+                        value = accountPassword,
+                        onValueChange = { accountPassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("密码") },
+                        singleLine = true,
+                        enabled = !accountLoginBusy,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { showPassword = !showPassword }) {
+                            Text(if (showPassword) "隐藏密码" else "显示密码")
+                        }
+                        Button(
+                            enabled = !accountLoginBusy && serverUrl.isNotBlank() && accountUsername.isNotBlank() && accountPassword.isNotBlank(),
+                            onClick = { onLoginWithAccount(accountUsername, accountPassword); accountPassword = "" },
+                        ) { Text(if (accountLoginBusy) "正在登录…" else "登录并绑定设备") }
+                    }
+                    accountLoginMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    Text(
+                        text = if (apiToken.isNotBlank()) "当前设备已配置账户凭据。可在 Web 账户管理中查看或撤销设备令牌。" else "尚未登录。登录后才能执行账户同步；本机 PACK 备份和恢复可离线使用。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -1265,6 +1361,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
             }
         }
 
+        SettingsSection.QuotePricing -> {
+            item { FilamentQuotePricingSettingsPane() }
+        }
         SettingsSection.ImportAndOcr -> {
             item {
                 SettingsFormSection(title = stringResource(R.string.v2_import_defaults)) {

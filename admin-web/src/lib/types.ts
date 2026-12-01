@@ -92,18 +92,25 @@ export interface AdminComponentDetail extends AdminComponentListItem {
   inventory_managed: boolean;
 }
 
+export type AccountPermission = "inventory.read" | "inventory.write" | "inventory.delete" | "categories.manage" | "bom.read" | "bom.write" | "bom.issue" | "backup.export" | "backup.restore" | "accounts.manage" | "settings.manage" | "audit.read";
+export type AccountRole = "admin" | "user" | "manager" | "operator" | "viewer";
+
 export interface AccountIdentity {
   server_id: string;
   account_id: string;
   name: string;
-  role: "admin" | "user";
+  username?: string;
+  role: AccountRole;
+  permissions?: AccountPermission[];
 }
 
 export interface ManagedAccount {
   account_id: string;
   name: string;
+  username: string;
   active: boolean;
-  role: "user";
+  role: Exclude<AccountRole, "admin">;
+  permissions: AccountPermission[];
 }
 
 export interface IssuedKey { account_id: string; api_token: string }

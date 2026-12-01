@@ -59,3 +59,6 @@ admin-web/.vite/
 *.log
 *.jks
 *.keystore
+
+# Android release signing keys (PKCS#12)
+*.p12

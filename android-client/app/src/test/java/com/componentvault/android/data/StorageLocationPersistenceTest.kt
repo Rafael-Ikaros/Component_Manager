@@ -53,7 +53,9 @@ class StorageLocationPersistenceTest {
         assertEquals("库位编号已存在。", duplicate.message)
         assertEquals(locationBefore, location("BIN-A"))
         assertEquals(componentBefore, component("SKU-DUPLICATE"))
-        assertEquals(5, scalar("SELECT quantity FROM component_allocations WHERE location_id = 'BIN-A'"))
+        assertEquals(5, allocationTotal("SKU-DUPLICATE"))
+        assertEquals(0, allocationAt("SKU-DUPLICATE", "BIN-A"))
+        assertEquals(componentBefore?.location, componentLocation("SKU-DUPLICATE"))
     }
 
     @Test
@@ -88,8 +90,10 @@ class StorageLocationPersistenceTest {
 
         assertEquals("New name", location("BIN-A")?.name)
         assertEquals(false, location("BIN-A")?.deleted)
-        assertEquals(7, scalar("SELECT quantity FROM component_allocations WHERE location_id = 'BIN-A'"))
-        assertEquals(1, scalar("SELECT COUNT(*) FROM component_allocations WHERE location_id = 'BIN-A'"))
+        val packageLocation = componentLocation("SKU-1")
+        assertEquals(7, allocationAt("SKU-1", packageLocation))
+        assertEquals(7, allocationTotal("SKU-1"))
+        assertEquals(0, allocationAt("SKU-1", "BIN-A"))
 
         assertFalse(repository.saveStorageLocation("MISSING", "No row", StorageLocationSaveIntent.Edit).isSuccess)
         assertEquals(0, scalar("SELECT COUNT(*) FROM storage_locations WHERE id = 'MISSING'"))
@@ -108,19 +112,6 @@ class StorageLocationPersistenceTest {
         assertEquals(true, location("BIN-D")?.deleted)
     }
 
-    @Test
-    fun deletedRememberedImportLocationFallsBackWithoutChangingConfiguredDefault() = runBlocking {
-        val original = repository.loadAppPreferences()
-        repository.saveAppPreferences(original.copy(defaultImportLocation = "A"))
-        assertTrue(repository.saveStorageLocation("REMEMBERED", "Temporary", StorageLocationSaveIntent.Create).isSuccess)
-        repository.rememberLastImportLocation("REMEMBERED")
-        repository.loadStorageLocations()
-        assertEquals("REMEMBERED", repository.loadAppPreferences().lastImportLocation)
-        assertTrue(repository.deleteStorageLocation("REMEMBERED").isSuccess)
-        repository.loadStorageLocations()
-        assertEquals("", repository.loadAppPreferences().lastImportLocation)
-        assertEquals("A", repository.loadAppPreferences().defaultImportLocation)
-    }
 
     private fun location(id: String): LocationRow? {
         val helper = InventoryDatabaseHelper(context)
@@ -156,16 +147,41 @@ class StorageLocationPersistenceTest {
         val helper = InventoryDatabaseHelper(context)
         try {
             return helper.readableDatabase.rawQuery(
-                "SELECT quantity, updated_at FROM components WHERE sku = ?",
+                "SELECT quantity, updated_at, location FROM components WHERE sku = ?",
                 arrayOf(sku),
             ).use { cursor ->
-                if (!cursor.moveToFirst()) null else ComponentRow(cursor.getInt(0), cursor.getString(1))
+                if (!cursor.moveToFirst()) null else ComponentRow(cursor.getInt(0), cursor.getString(1), cursor.getString(2))
             }
         } finally {
             helper.close()
         }
     }
 
+    private fun componentLocation(sku: String): String =
+        requireNotNull(component(sku)?.location).also { check(it.isNotBlank()) }
+
+    private fun allocationTotal(sku: String): Int {
+        val helper = InventoryDatabaseHelper(context)
+        try {
+            return helper.readableDatabase.rawQuery(
+                "SELECT COALESCE(SUM(a.quantity),0) FROM component_allocations a " +
+                    "JOIN components c ON c.id=a.component_id WHERE c.sku=? AND c.deleted=0",
+                arrayOf(sku),
+            ).use { cursor -> check(cursor.moveToFirst()); cursor.getInt(0) }
+        } finally { helper.close() }
+    }
+
+    private fun allocationAt(sku: String, locationId: String): Int {
+        val helper = InventoryDatabaseHelper(context)
+        try {
+            return helper.readableDatabase.rawQuery(
+                "SELECT COALESCE((SELECT a.quantity FROM component_allocations a " +
+                    "JOIN components c ON c.id=a.component_id WHERE c.sku=? AND c.deleted=0 AND a.location_id=?),0)",
+                arrayOf(sku, locationId),
+            ).use { cursor -> check(cursor.moveToFirst()); cursor.getInt(0) }
+        } finally { helper.close() }
+    }
+
     private data class LocationRow(val name: String, val deleted: Boolean, val updatedAt: String)
-    private data class ComponentRow(val quantity: Int, val updatedAt: String)
+    private data class ComponentRow(val quantity: Int, val updatedAt: String, val location: String)
 }

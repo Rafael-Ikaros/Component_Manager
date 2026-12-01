@@ -38,22 +38,22 @@ BOM 成本来自本次只读预览的库存均价，不从参考报价或预设�
 
 ## 可选网页更新服务
 
-普通部署可手动创建 API/Web 容器或使用普通 Compose，两者均不向业务容器挂载 Docker socket、不要求特权模式。Web 由浏览器直连配置的 API 地址，不依赖 Compose 内部服务名；首次配置保存在 API 的 `/data`。手动部署见[操作指南](docker-manual.md)。
+普通部署由一个 `app` 容器同时提供 API 与 Nginx 管理台，不再拆分 API/Web 业务容器。API 在容器内监听 `8787`，Web 在容器内监听 `80`；Compose 同时发布两个端口。浏览器仍使用配置的公开 API 地址，首次设置及业务数据保存在 `/data`。手动部署见[操作指南](docker-manual.md)。
 
-开发版从 `0.7.9-dev.30` 起在同一镜像内提供 API、Nginx 管理台和单 worker 更新服务。启动命令分别为 `api`、`web`、`updater`，默认 `api`。每个容器运行一个角色；健康检查按该角色选择接口。现有 `web-*` 标签作为兼容入口，默认启动 Web。`0.7.9-dev.8` 至 `0.7.9-dev.29` 的旧开发版仍由独立 API 镜像和 `web-*` 管理镜像组成，后者也可用 `command: [updater]` 启动更新服务。
+当前默认镜像命令为 `all`，进程监管器同时启动 Uvicorn 与 Nginx，并在任一必要服务异常退出时停止容器，让 Docker 统一重启。`api`、`web` 角色仅保留给诊断和旧部署兼容；`web-*` 标签也只作为历史拆分部署的兼容入口。可选更新 worker 使用 `updater` 角色和独立辅助容器，不承载库存 API 或 Web 页面。
 
-只给 updater 挂载 Docker socket、原部署目录和任务卷。更新 API/Web 时保留正在运行的 updater 容器，运行版本可因此暂时不同。升级部署结构见[部署教程](server-web-update.md#使用统一镜像)。
+只有 updater 挂载 Docker socket、原部署目录和任务卷。更新时重建单一 `app`，保留 updater 运行以及应用 `/data`。升级部署结构见[部署教程](server-web-update.md#使用统一镜像)。
 
 网页更新是可选部署能力。首次启用时，将独立 updater 加入原 Compose 项目并共享原数据卷。完整模板从 Compose 取得项目名，管理员通过 `COMPONENT_VAULT_DEPLOY_DIR` 指定原项目目录。启用后由管理员选择渠道、确认并提交更新作业，版本检测仍是独立的只读操作。
 
 没有配置 updater 时，管理台正常展示手动更新说明及教程，上方版本检查仍可使用；不要求用户授权 Docker 管理权限。旧 API 没有更新能力接口时采用相同的手动路径。Docker socket 的管理权限不限于指定 Compose 项目，程序只更新本项目是逻辑约束，不是宿主机权限隔离。
 
-`docker-compose.hub-web-update.yml` 是网页更新的完整部署模板，默认启动 Web。CI 直接检查它与普通 Hub 部署使用相同的默认 API/Web 端口和数据卷，并核对 updater 的独立任务卷和同路径目录挂载。已有项目迁移时沿用自定义端口、数据来源和网络。SQLite 路径由 API 镜像提供，MQTT 与目录的高级环境覆盖仅在需要时由部署显式传入。
+`docker-compose.hub-web-update.yml` 是网页更新的完整部署模板，包含单一 `app` 与辅助 `updater`。CI 检查它与普通 Hub 部署使用相同的 API/Web 端口和数据卷，并核对 updater 的独立任务卷和同路径目录挂载。已有项目迁移时沿用自定义端口、数据来源和网络。SQLite 路径由 API 镜像提供，MQTT 与目录的高级环境覆盖仅在需要时由部署显式传入。
 
 - `server/app/admin/update_agent.py` 只为管理员代理固定 `UPDATER_URL` 的内部作业接口，沿用会话/CSRF；读取3秒、写入5秒超时。内部令牌自动原子创建，使用显式 `UPDATE_TOKEN_FILE` 或原数据库父目录，绝不返回浏览器，不修改账户密钥。
-- 独立 `updater/app.py` 以单 worker 和 SQLite 持久化任务，按项目串行执行现有 Compose helper。API 重建不终止更新任务；updater 重启后将未完成作业重新排队。只保留最近100条终态记录，支持幂等请求和失败重试。
+- 独立 `updater/app.py` 以单 worker 和 SQLite 持久化任务，按项目串行执行现有 Compose helper。`app` 重建不终止更新任务；updater 重启后将未完成作业重新排队。只保留最近100条终态记录，支持幂等请求和失败重试。
 - 只有 updater 挂载 Docker socket，原部署目录以同绝对路径RW映射，API实际数据目录只读共享，任务另用持久卷。不克隆 HostConfig，不绕开原 Compose；仅替换 API 和已部署的 Web，不替换 updater 或其它应用。
-- 在线任务固定要求 API/Web 的 `io.componentvault.server-update=1` 能力标签，再检查版本/提交配套；拉取/校验失败发生在 `.env` 和容器变更前。开始重建后不承诺原子切换或数据库自动回滚；成功要求 API 目标健康与 Web 恢复。
+- 在线任务固定要求 `app` 的 `io.componentvault.server-update=1` 能力标签，再检查版本/提交；拉取/校验失败发生在 `.env` 和容器变更前。开始重建后不承诺原子切换或数据库自动回滚；成功要求 API 目标健康与 Web 恢复。
 - React 使用单一渠道选择，按作业轮询并在断线后重连；恢复和兼容边界见 [网页更新配置](server-web-update.md)。
 
 ## 服务端批量删除与 Docker 渠道
@@ -61,9 +61,9 @@ BOM 成本来自本次只读预览的库存均价，不从参考报价或预设�
 - `POST /admin-api/components/bulk-delete` 使用认证账户的 SQLite、Web 写入开关和同一批次 request_id；每批 1–100 个唯一 ID 与版本。单个短事务复用单删墓碑、同步变更及 MQTT outbox，冲突/缺失全部回滚；数量、分配和历史流水保留，不硬删除业务行。
 - 库存页通过显式多选模式进入当前页批量操作。窄屏使用底部导航、紧凑结果列表，以及独立的库存工具和详情对话框。详情关闭后回到原列表位置。概览、同步和 BOM 预设在窄屏展示列表，设置按功能分组。
 - `POST /admin-api/about/check-update?channel=stable|dev` 默认 stable。stable 只接受正式版；dev 按语义版本比较有效正式/开发发布（不含草稿）。浏览器按 API 地址保存检测偏好，接口不拉镜像或操作宿主机。
-- `docker-ci.yml` 按相关路径独立验证镜像及三个角色；`server-image.yml` 独立发布多架构镜像，接受 dev 和正式 tag。`release-from-changelog.yml` 在 sync/tag 后并行调用 Docker 与原生附件流程，不依赖机器人创建 tag 再触发工作流。Docker 凭据/失败不再阻断原生附件 job。
+- `docker-ci.yml` 按相关路径验证镜像与 Compose 单容器布局；`server-image.yml` 独立发布多架构镜像，接受 dev 和正式 tag。`release-from-changelog.yml` 在 sync/tag 后并行调用 Docker 与原生附件流程，不依赖机器人创建 tag 再触发工作流。Docker 凭据/失败不再阻断原生附件 job。
 - Docker 发布按队列串行执行。先查询固定标签，并按摘要核对已有镜像的 `linux/amd64`、`linux/arm64` 和发布身份。只构建仓库明确返回缺失的固定标签，发布后回读完整镜像组合。启用渠道发布时，隔离 Compose 项目先验证 Web 更新及数据保留，再把对应的浮动标签指向已验证的镜像摘要。手动补发默认只补固定标签。
-- 统一镜像 Hub Compose 默认以 `latest` 或 `COMPONENT_VAULT_DOCKER_CHANNEL=dev` 选择同一标签，`COMPONENT_VAULT_IMAGE` 可固定镜像。显式配置的 `COMPONENT_VAULT_WEB_IMAGE` 仍优先覆盖 Web 和 updater。部署助手根据 API 容器上由 Compose 写入的 `io.componentvault.compose-layout=unified` 标识选择同一标签；旧模板继续使用配套的 `web-*`。镜像标识用于校验目标兼容性，部署助手复用原项目和 Compose 文件，保存 `.env` 后重建 API/Web。[部署指南](docker-quickstart.md)
+- 单容器 Hub Compose 默认以 `latest` 或 `COMPONENT_VAULT_DOCKER_CHANNEL=dev` 选择应用镜像，`COMPONENT_VAULT_IMAGE` 可固定镜像。新模板不再使用 `COMPONENT_VAULT_WEB_IMAGE`。部署助手通过 `app` 服务及 `io.componentvault.compose-layout=single` 标识选择单容器更新路径；历史 `api` + `admin-web` 模板仍使用兼容的 `web-*` 标签。部署助手复用原项目和 Compose 文件，保存 `.env` 后只重建 `app`。[部署指南](docker-quickstart.md)
 
 应用品牌母版位于 `docs/design/branding/component-vault-logo-ikaros.png`。`tools/branding/generate_icons.py` 使用 Pillow 生成现有路径的派生资源；Android 使用应用自有 mipmap 与自适应前景/白色背景，Windows 的 EXE 与 `AppWindow` 共用多尺寸 `Assets/ComponentVault.ico`；Web 使用 `public` 下的 Logo 与 favicon。派生资源随客户端或 Web 构建发布，dev 不推动 Docker 正式标签。
 

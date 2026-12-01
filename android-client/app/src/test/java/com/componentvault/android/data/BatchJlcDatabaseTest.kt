@@ -3,7 +3,6 @@ package com.componentvault.android.data
 import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import com.componentvault.android.model.ComponentDraft
-import com.componentvault.android.model.StorageLocationSaveIntent
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
@@ -26,17 +25,74 @@ class BatchJlcDatabaseTest {
         val helper = InventoryDatabaseHelper(context)
         try { context.deleteDatabase(helper.databaseName) } finally { helper.close() }
         repository = InventoryRepository(context)
-        assertTrue(repository.saveStorageLocation("A", "A", StorageLocationSaveIntent.Create).isSuccess)
-        assertTrue(repository.saveStorageLocation("B", "B", StorageLocationSaveIntent.Create).isSuccess)
+        createPackageLeaf()
         assertTrue(repository.saveComponent(ComponentDraft(
-            sku = "C70565", name = "Existing part", category = "IC",
-            packageName = "SOT-23", location = "A", description = "Keep existing data",
+            sku = "C70565", name = "Existing part", category = "集成电路",
+            packageName = "SOT-23", location = packageLocationId, description = "Keep existing data",
             quantity = 10, minStock = 1,
         )).isSuccess)
     }
 
+    private val packageLocationId = "test-package-ic-sot23"
+
+    private fun createPackageLeaf() {
+        val helper = InventoryDatabaseHelper(context)
+        try {
+            val db = helper.writableDatabase
+            val now = "2026-11-29T00:00:00Z"
+            db.execSQL(
+                "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                    "VALUES(?,'component','lcsc-component-library','集成电路','custom','ic',0,?,0)",
+                arrayOf("lcsc-root-ic", now),
+            )
+            db.execSQL(
+                "INSERT OR REPLACE INTO inventory_groups(id,inventory_type,parent_id,name,source,source_key,sort_order,updated_at,deleted) " +
+                    "VALUES(?,'component','lcsc-root-ic','SOT-23','custom','package:SOT-23',0,?,0)",
+                arrayOf(packageLocationId, now),
+            )
+            db.execSQL(
+                "INSERT OR REPLACE INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)",
+                arrayOf(packageLocationId, "集成电路 / SOT-23", now),
+            )
+        } finally {
+            helper.close()
+        }
+    }
+
+    @Test
+    fun explicitImportLocationKeepsAutomaticPackageClassificationAndRememberedDefault() = runBlocking {
+        val locationId = "import-shelf"
+        assertTrue(repository.saveStorageLocation(locationId, "Import shelf",
+            com.componentvault.android.model.StorageLocationSaveIntent.Create).isSuccess)
+        val result = repository.saveImportedComponent(ComponentDraft(
+            sku = "IMPORT-SHELF", name = "Imported part", category = "集成电路",
+            packageName = "SOT-23", location = locationId, description = "", quantity = 3, minStock = 0,
+        ), null, repository.loadAppPreferences())
+        assertTrue(result.isSuccess, result.message)
+        val saved = repository.loadComponents().single { it.sku == "IMPORT-SHELF" }
+        assertEquals(locationId, saved.location)
+        assertEquals(packageLocationId, scalarText("SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}' AND deleted=0"))
+        assertEquals(3, number("SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='$locationId'"))
+        assertEquals(locationId, repository.loadAppPreferences().lastImportLocation)
+        assertEquals(locationId, repository.loadAppPreferences().suggestedImportLocation)
+    }
+
+    @Test fun explicitBatchLocationKeepsPackageClassificationAndRemembersSelection() = runBlocking {
+        val location = "batch-import-shelf"
+        assertTrue(repository.saveStorageLocation(location, "Batch shelf",
+            com.componentvault.android.model.StorageLocationSaveIntent.Create).isSuccess)
+        val result = repository.commitBatchJlc("explicit-location-session",
+            listOf(row("explicit-batch-row", "C99887", "3", "stale-draft-location")), location)
+        assertTrue(result.isSuccess, result.message)
+        val saved = repository.loadComponents().single { it.sku == "C99887" }
+        assertEquals(location, saved.location)
+        assertEquals(packageLocationId, scalarText("SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}'"))
+        assertEquals(3, number("SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='$location'"))
+        assertEquals(location, repository.loadAppPreferences().lastImportLocation)
+    }
+
     @Test fun initialPurchaseKeepsActualAmountAndZeroStockClearsAverage() = runBlocking {
-        assertTrue(repository.saveComponent(ComponentDraft(sku="NEW", name="Paid", category="IC", packageName="SMD", location="A", description="", quantity=3,minStock=0,purchaseAmount="1")).isSuccess)
+        assertTrue(repository.saveComponent(ComponentDraft(sku="NEW", name="Paid", category="集成电路", packageName="SOT-23", location=packageLocationId, description="", quantity=3,minStock=0,purchaseAmount="1")).isSuccess)
         val paid=repository.loadComponents().first { it.sku=="NEW" }
         assertEquals("0.3333333333333333",paid.inventoryUnitCost)
         assertEquals("1",repository.loadMovements().first { it.componentId==paid.id }.purchaseAmount)
@@ -44,9 +100,54 @@ class BatchJlcDatabaseTest {
         assertTrue(repository.saveComponent(ComponentDraft(id=paid.id,sku=paid.sku,name=paid.name,category=paid.category,packageName=paid.packageName,location=paid.location,description=paid.description,quantity=3,minStock=0,valuationUnitCost=oneThird,valuationAmount="1",expectedUpdatedAt=paid.updatedAt)).isSuccess)
         assertEquals(oneThird,repository.loadComponents().first { it.id==paid.id }.inventoryUnitCost)
         assertEquals("0.0000000000000001",repository.loadMovements().first { it.componentId==paid.id && it.movementType=="adjustment" }.costAmount)
-        assertTrue(!repository.saveComponent(ComponentDraft(sku="EMPTYPAID",name="Invalid",category="IC",packageName="SMD",location="A",description="",quantity=0,minStock=0,purchaseAmount="1")).isSuccess)
-        assertTrue(repository.recordMovement(com.componentvault.android.model.MovementEntryDraft(paid.id,"outbound",3,"test","","A")).isSuccess)
+        assertTrue(!repository.saveComponent(ComponentDraft(sku="EMPTYPAID",name="Invalid",category="集成电路",packageName="SOT-23",location=packageLocationId,description="",quantity=0,minStock=0,purchaseAmount="1")).isSuccess)
+        assertTrue(repository.recordMovement(com.componentvault.android.model.MovementEntryDraft(paid.id,"outbound",3,"test","",packageLocationId)).isSuccess)
         assertEquals(null,repository.loadComponents().first { it.id==paid.id }.inventoryUnitCost)
+    }
+
+    @Test
+    fun savingComponentAutomaticallyCreatesMissingKindAndPackageLeaf() = runBlocking {
+        val result = repository.saveComponent(ComponentDraft(
+            sku = "AUTO-TREE-001",
+            name = "First-time package component",
+            category = "自定义毫米波模块",
+            packageName = "LGA-16",
+            location = "",
+            description = "Created from component entry",
+            quantity = 4,
+            minStock = 1,
+        ))
+        assertTrue(result.isSuccess, result.message)
+
+        val saved = repository.loadComponents().single { it.sku == "AUTO-TREE-001" }
+        assertTrue(saved.location.isNotBlank())
+        assertEquals(saved.location, scalarText("SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}' AND deleted=0"))
+        assertEquals("自定义毫米波模块 / LGA-16", scalarText("SELECT name FROM storage_locations WHERE id='${saved.location}' AND deleted=0"))
+        assertEquals(4, number("SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='${saved.location}'"))
+    }
+
+    @Test
+    fun batchJlcCommitAutomaticallyCreatesMissingKindAndPackageLeaf() = runBlocking {
+        val scanned = row("scan-with-new-package", "C99999", "2", "").copy(
+            category = "自定义高速器件",
+            packageName = "QFN-32",
+        )
+
+        val result = repository.commitBatchJlc("auto-created-tree", listOf(scanned))
+        assertTrue(result.isSuccess, result.message)
+
+        val saved = repository.loadComponents().single { it.sku == "C99999" }
+        assertTrue(saved.location.isNotBlank())
+        assertEquals("自定义高速器件 / QFN-32", scalarText(
+            "SELECT name FROM storage_locations WHERE id='${saved.location}' AND deleted=0",
+        ))
+        assertEquals(saved.location, scalarText(
+            "SELECT group_id FROM component_group_assignments WHERE component_id='${saved.id}' AND deleted=0",
+        ))
+        assertEquals(2, number(
+            "SELECT quantity FROM component_allocations WHERE component_id='${saved.id}' AND location_id='${saved.location}'",
+        ))
+        assertEquals(2, number("SELECT quantity FROM components WHERE id='${saved.id}'"))
     }
 
     @Test fun versionFiveCostMigrationPreservesExistingData() {
@@ -88,26 +189,28 @@ class BatchJlcDatabaseTest {
 
     @Test fun costFlowsAndUnknownInbound() = runBlocking {
         val original = repository.loadComponents().single()
-        assertTrue(repository.saveComponent(ComponentDraft(id = original.id, sku = original.sku, name = original.name, category = original.category, packageName = original.packageName, location = original.location, description = original.description, quantity = 10, minStock = 1, valuationUnitCost = "1", expectedUpdatedAt = original.updatedAt)).isSuccess)
-        val paid = listOf(row("paid", "C70565", "10", "A").copy(purchaseAmount = "20"))
+        assertTrue(repository.saveComponent(ComponentDraft(id = original.id, sku = original.sku, name = original.name, category = original.category, packageName = original.packageName, location = packageLocationId, description = original.description, quantity = 10, minStock = 1, valuationUnitCost = "1", expectedUpdatedAt = original.updatedAt)).isSuccess)
+        val paid = listOf(row("paid", "C70565", "10", packageLocationId).copy(purchaseAmount = "20"))
         assertTrue(repository.commitBatchJlc("cost", paid).isSuccess)
         assertEquals("1.5", repository.loadComponents().single().inventoryUnitCost)
         assertTrue(repository.commitBatchJlc("cost", paid).isSuccess)
         assertEquals(20, repository.loadComponents().single().quantity)
-        assertTrue(repository.recordMovement(com.componentvault.android.model.MovementEntryDraft(original.id,"outbound",5,"test","", "A")).isSuccess)
+        assertTrue(repository.recordMovement(com.componentvault.android.model.MovementEntryDraft(original.id,"outbound",5,"test","", packageLocationId)).isSuccess)
         assertEquals("1.5", repository.loadComponents().single().inventoryUnitCost)
-        assertTrue(repository.commitBatchJlc("unknown", listOf(row("unknown", "C70565", "1", "A"))).isSuccess)
+        assertTrue(repository.commitBatchJlc("unknown", listOf(row("unknown", "C70565", "1", packageLocationId))).isSuccess)
         assertEquals(null, repository.loadComponents().single().inventoryUnitCost)
     }
 
     @Test
     fun mixedInboundUpdatesAllocationsAndReplayDoesNotDuplicate() = runBlocking {
-        val rows = listOf(row("one", "C70565", "5", "B"),
-            row("two", "C30926", "3", "A"), row("three", "C70565", "2", "A"))
+        val rows = listOf(
+            row("one", "C70565", "5", packageLocationId),
+            row("two", "C30926", "3", packageLocationId),
+            row("three", "C70565", "2", packageLocationId),
+        )
         assertTrue(repository.commitBatchJlc("session", rows).isSuccess)
         assertEquals(17, number("SELECT quantity FROM components WHERE sku='C70565'"))
-        assertEquals(12, number("SELECT quantity FROM component_allocations WHERE component_id=(SELECT id FROM components WHERE sku='C70565') AND location_id='A'"))
-        assertEquals(5, number("SELECT quantity FROM component_allocations WHERE component_id=(SELECT id FROM components WHERE sku='C70565') AND location_id='B'"))
+        assertEquals(17, number("SELECT quantity FROM component_allocations WHERE component_id=(SELECT id FROM components WHERE sku='C70565') AND location_id='$packageLocationId'"))
         assertEquals(3, number("SELECT quantity FROM components WHERE sku='C30926'"))
         assertEquals(1, number("SELECT COUNT(*) FROM components WHERE sku='C70565' AND name='Existing part' AND description='Keep existing data'"))
         assertEquals(3, number("SELECT COUNT(*) FROM stock_movements WHERE movement_type='inbound'"))
@@ -125,8 +228,8 @@ class BatchJlcDatabaseTest {
     fun laterOverflowRollsBackNewPartMovementsQueueAndReceipts() = runBlocking {
         val queueBefore = number("SELECT COUNT(*) FROM sync_queue")
         val result = repository.commitBatchJlc("rollback", listOf(
-            row("new-first", "C30926", "3", "A"),
-            row("overflow-last", "C70565", Int.MAX_VALUE.toString(), "B"),
+            row("new-first", "C30926", "3", packageLocationId),
+            row("overflow-last", "C70565", Int.MAX_VALUE.toString(), packageLocationId),
         ))
         assertFalse(result.isSuccess)
         assertEquals(0, number("SELECT COUNT(*) FROM components WHERE sku='C30926'"))
@@ -135,25 +238,27 @@ class BatchJlcDatabaseTest {
         assertEquals(0, number("SELECT COUNT(*) FROM stock_movements"))
         assertEquals(0, number("SELECT COUNT(*) FROM batch_jlc_receipts"))
         assertEquals(queueBefore, number("SELECT COUNT(*) FROM sync_queue"))
-        assertFalse(repository.commitBatchJlc("zero", listOf(row("zero", "C70565", "0", "A"))).isSuccess)
-        assertFalse(repository.commitBatchJlc("missing-bin", listOf(row("missing", "C70565", "1", "MISSING"))).isSuccess)
-        assertEquals(10, number("SELECT quantity FROM components WHERE sku='C70565'"))
+        assertFalse(repository.commitBatchJlc("zero", listOf(row("zero", "C70565", "0", packageLocationId))).isSuccess)
+        // A row with no cached location is routed to the current package leaf at commit time.
+        assertTrue(repository.commitBatchJlc("stale-location", listOf(row("stale", "C70565", "1", ""))).isSuccess)
+        assertEquals(11, number("SELECT quantity FROM components WHERE sku='C70565'"))
+        assertEquals(packageLocationId, scalarText("SELECT location FROM components WHERE sku='C70565'"))
     }
 
     @Test
     fun singleImportAppendsAndRejectsStaleConfirmationWithoutReplacingMetadata() = runBlocking {
         val target = requireNotNull(repository.findExistingImportTarget("C70565"))
         assertEquals(10, target.quantity)
-        assertTrue(repository.appendImportedStock(target, 5, "B").isSuccess)
+        assertTrue(repository.appendImportedStock(target, 5, packageLocationId).isSuccess)
         assertEquals(15, number("SELECT quantity FROM components WHERE sku='C70565'"))
-        assertEquals(5, number("SELECT quantity FROM component_allocations WHERE location_id='B'"))
+        assertEquals(15, number("SELECT quantity FROM component_allocations WHERE location_id='$packageLocationId'"))
         assertEquals(1, number("SELECT COUNT(*) FROM components WHERE name='Existing part' AND description='Keep existing data'"))
-        assertFalse(repository.appendImportedStock(target, 5, "B").isSuccess)
+        assertFalse(repository.appendImportedStock(target, 5, packageLocationId).isSuccess)
         val refreshed = requireNotNull(repository.findExistingImportTarget("C70565"))
-        assertFalse(repository.appendImportedStock(refreshed, 0, "B").isSuccess)
-        assertFalse(repository.appendImportedStock(refreshed, Int.MAX_VALUE, "B").isSuccess)
+        assertFalse(repository.appendImportedStock(refreshed, 0, packageLocationId).isSuccess)
+        assertFalse(repository.appendImportedStock(refreshed, Int.MAX_VALUE, packageLocationId).isSuccess)
         assertFalse(repository.appendImportedStock(refreshed, 1, "MISSING").isSuccess)
-        assertTrue(repository.appendImportedStock(refreshed, 15, "A").isSuccess)
+        assertTrue(repository.appendImportedStock(refreshed, 15, packageLocationId).isSuccess)
         assertEquals(30, number("SELECT quantity FROM components WHERE sku='C70565'"))
         assertEquals(30, number("SELECT SUM(quantity) FROM component_allocations"))
         assertEquals(2, number("SELECT COUNT(*) FROM stock_movements"))
@@ -192,7 +297,7 @@ class BatchJlcDatabaseTest {
         }
         assertEquals(10, number("SELECT quantity FROM components WHERE sku='C70565'"))
         assertEquals(10, number("SELECT SUM(quantity) FROM component_allocations"))
-        assertEquals(8, number("PRAGMA user_version"))
+        assertEquals(18, number("PRAGMA user_version"))
         assertEquals(1, number("SELECT COUNT(*) FROM components WHERE sku='C70565' AND inventory_unit_cost IS NULL"))
         assertEquals(1, number("SELECT COUNT(*) FROM stock_movements WHERE id='old-movement' AND quantity=10 AND purchase_amount IS NULL AND cost_amount IS NULL"))
 
@@ -210,7 +315,7 @@ class BatchJlcDatabaseTest {
     fun orderReceiptsPreventInboundAcrossDifferentImportSessions() = runBlocking {
         val digest = "b".repeat(64)
         val source = "lcsc-order:v1:$digest"
-        val order = row("order", "C90001", "5", "B").copy(id = "order-$digest", purchaseAmount = "12.5")
+        val order = row("order", "C90001", "5", packageLocationId).copy(id = "order-$digest", purchaseAmount = "12.5")
         assertTrue(repository.commitBatchJlc("first-import", listOf(order)).isSuccess)
         val helper = InventoryDatabaseHelper(context)
         try {
@@ -240,13 +345,13 @@ class BatchJlcDatabaseTest {
         val settings = context.getSharedPreferences("component_vault_sync", 0)
         val service = InventorySyncService(context, helper, settings, Any())
         val digest = "a".repeat(64)
-        val order = row("order", "C70565", "5", "B").copy(id = "order-$digest", purchaseAmount = "0")
+        val order = row("order", "C70565", "5", packageLocationId).copy(id = "order-$digest", purchaseAmount = "0")
         val component = repository.loadComponents().single()
         try {
             helper.writableDatabase.use { db ->
                 val movement = org.json.JSONObject().put("id", "remote-order").put("component_id", component.id)
                     .put("movement_type", "inbound").put("quantity", 5).put("reason", "order")
-                    .put("location_id", "B").put("deleted", false).put("happened_at", component.updatedAt)
+                    .put("location_id", packageLocationId).put("deleted", false).put("happened_at", component.updatedAt)
                     .put("updated_at", component.updatedAt).put("purchase_amount", "0").put("cost_amount", "0")
                     .put("source_ref", "lcsc-order:v1:$digest")
                 service.upsertRemoteMovement(db, movement)
@@ -279,7 +384,7 @@ class BatchJlcDatabaseTest {
 
     @Test
     fun codeListCanRestockAgainAfterStartingANewDraft() = runBlocking {
-        val rows = BatchCodeImportParser.text("C70565 5", "B", setOf("B"))
+        val rows = BatchCodeImportParser.text("C70565 5", packageLocationId, setOf(packageLocationId))
         suspend fun submit(session: String) {
             val draft = BatchJlcDraft(sessionId = session)
             val receipts = repository.loadBatchJlcReceipts(session)
@@ -300,9 +405,19 @@ class BatchJlcDatabaseTest {
     private fun row(id: String, sku: String, quantity: String, location: String) = BatchJlcRow(
         id = java.util.UUID.nameUUIDFromBytes(id.toByteArray()).toString(),
         raw = "{pc:$sku,qty:$quantity,pdi:sample-$id}", status = BatchJlcStatus.Ready,
-        sku = sku, name = "New part", category = "IC", packageName = "SOT-23",
+        sku = sku, name = "New part", category = "集成电路", packageName = "SOT-23",
         quantityText = quantity, location = location,
     )
+
+    private fun scalarText(sql: String): String {
+        val helper = InventoryDatabaseHelper(context)
+        try {
+            return helper.readableDatabase.rawQuery(sql, null).use { cursor ->
+                check(cursor.moveToFirst())
+                cursor.getString(0)
+            }
+        } finally { helper.close() }
+    }
 
     private fun number(sql: String): Int {
         val helper = InventoryDatabaseHelper(context)

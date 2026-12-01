@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
@@ -72,17 +73,17 @@ class BomPreviewShortViewportUiTest {
         compose.onNodeWithText(context.getString(R.string.bom_match_search_label))
             .performScrollTo().assertIsDisplayed().performClick().performTextInput("DEV23")
         compose.onNodeWithText("DEV23", substring = false).assertIsDisplayed()
-        compose.onNodeWithTag("bom_preview_list").performScrollToNode(hasText("导出缺料 CSV"))
-        compose.onNodeWithText("导出缺料 CSV").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("bom_preview_list").performScrollToNode(hasTestTag("bom_preview_export"))
+        compose.onNodeWithTag("bom_preview_export").performScrollTo().assertIsDisplayed()
 
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText(context.getString(R.string.bom_match_inventory)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.bom_exit_title)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.bom_exit_project_title)).assertDoesNotExist()
         compose.runOnIdle {
             assertSame(source, ViewModelProvider(compose.activity)[BomImportSession::class.java].fileBytes.value)
         }
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText(context.getString(R.string.bom_exit_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.bom_exit_project_title)).assertIsDisplayed()
     }
 }
 

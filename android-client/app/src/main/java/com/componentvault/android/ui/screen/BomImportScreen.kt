@@ -949,7 +949,7 @@ internal fun BomImportScreen(
                         OutlinedButton(
                             enabled = !busy,
                             onClick = { exportPicker.launch(context.getString(R.string.bom_export_filename, fileName.substringBeforeLast('.').ifBlank { "bom" })) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().testTag("bom_preview_export"),
                         ) { Text(if (BomShortageCsvExporter.shortageCount(current) == 0) stringResource(R.string.bom_export_csv_no_shortages) else stringResource(R.string.bom_export_shortages)) }
                         if (releaseApplied) {
                             OutlinedButton(

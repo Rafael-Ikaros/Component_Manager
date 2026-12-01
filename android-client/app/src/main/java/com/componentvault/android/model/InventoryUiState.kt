@@ -15,6 +15,7 @@ data class InventoryUiState(
         lastSyncedAt = "",
         lastSyncMessage = "",
     ),
+    val inventoryTransferReview: InventoryTransferReview? = null,
     val isBusy: Boolean = false,
     val statusMessage: String = "",
 )
@@ -25,6 +26,7 @@ data class OverviewUiState(
     val lowStockCount: Int = 0,
     val movementCount: Int = 0,
     val lowStockItems: List<InventoryListItemUiState> = emptyList(),
+    val lowStockTypedItems: List<TypedLowStockItem> = emptyList(),
     val recentMovements: List<StockMovementRecord> = emptyList(),
 )
 

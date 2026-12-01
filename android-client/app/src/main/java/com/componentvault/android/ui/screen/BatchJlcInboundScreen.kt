@@ -57,6 +57,7 @@ import com.componentvault.android.data.BatchJlcDraftStore
 import com.componentvault.android.data.BatchJlcRow
 import com.componentvault.android.data.BatchJlcStatus
 import com.componentvault.android.data.InventoryRepository
+import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.data.LcscPublicCatalog
 import com.componentvault.android.data.LcscOrderWorkbookParser
 import com.componentvault.android.data.InventoryCost
@@ -89,7 +90,6 @@ private data class BatchNotice(val message: String, val canOpenPending: Boolean 
 internal fun BatchJlcInboundScreen(
     appPreferences: AppPreferences,
     syncConfiguration: SyncConfiguration,
-    defaultLocation: String,
     onDismiss: () -> Unit,
     onCommitted: () -> Unit,
 ) {
@@ -119,7 +119,9 @@ internal fun BatchJlcInboundScreen(
     var processJob by remember { mutableStateOf<Job?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
-    var globalLocation by rememberSaveable { mutableStateOf(defaultLocation) }
+    var importLocation by rememberSaveable(appPreferences.suggestedImportLocation) {
+        mutableStateOf(appPreferences.suggestedImportLocation)
+    }
     var processedCount by remember { mutableStateOf(0) }
     var processTotal by remember { mutableStateOf(0) }
     var summaryExpanded by rememberSaveable { mutableStateOf(false) }
@@ -163,21 +165,30 @@ internal fun BatchJlcInboundScreen(
                 val receipts = repository.loadBatchJlcReceipts(draft.sessionId)
                 val known = draft.rows.mapTo(mutableSetOf()) { it.id }
                 var skipped = 0
-                val added = imported.rows.mapNotNull { row ->
+                val added = mutableListOf<BatchJlcRow>()
+                imported.rows.forEach { row ->
                     if (row.id in receipts || !known.add(row.id)) {
                         skipped++
-                        null
                     } else {
-                        val location = globalLocation.ifBlank { defaultLocation }
-                        val complete = location.isNotBlank() && row.name.isNotBlank() &&
-                            row.category.isNotBlank() && row.packageName.isNotBlank()
-                        row.copy(
-                            location = location,
+                        val quantityReady = row.quantityText.toIntOrNull()?.let { it > 0 } == true
+                        val detailsReady = row.name.isNotBlank() && row.category.isNotBlank() && row.packageName.isNotBlank()
+                        val location = if (detailsReady) {
+                            repository.ensureComponentPackageLocation(row.category, row.packageName)
+                        } else null
+                        val complete = quantityReady && detailsReady && location != null
+                        added += row.copy(
+                            location = location.orEmpty(),
                             status = if (complete) BatchJlcStatus.Ready else BatchJlcStatus.Pending,
-                            error = if (complete) "" else context.getString(R.string.batch_complete_required),
+                            error = when {
+                                !quantityReady -> context.getString(R.string.batch_positive_quantity)
+                                !detailsReady -> context.getString(R.string.batch_complete_required)
+                                location == null -> WarehouseTreeRepository.missingComponentLocationReason(row.category, row.packageName)
+                                else -> ""
+                            },
                         )
                     }
                 }
+                locations = repository.loadStorageLocations()
                 require(draft.rows.size + added.size <= BatchJlcDraftCodec.MaxRows) {
                     "批量草稿最多 500 条，请先处理现有记录。"
                 }
@@ -201,18 +212,36 @@ internal fun BatchJlcInboundScreen(
 
     LaunchedEffect(Unit) {
         try {
-            draft = withContext(Dispatchers.IO) { store.loadOrThrow() }
+            val storedDraft = withContext(Dispatchers.IO) { store.loadOrThrow() }
+            locations = repository.loadStorageLocations()
+            val receipts = repository.loadBatchJlcReceipts(storedDraft.sessionId)
+            val normalizedRows = storedDraft.rows.map { row ->
+                val committed = row.id in receipts || row.status == BatchJlcStatus.Committed
+                row.copy(
+                    status = when {
+                        committed -> BatchJlcStatus.Committed
+                        row.status == BatchJlcStatus.Ready -> BatchJlcStatus.Pending
+                        else -> row.status
+                    },
+                    // Old drafts stored arbitrary/default shelf IDs. Location is now
+                    // derived only from the current category/package leaf.
+                    location = "",
+                    error = if (committed) "" else row.error,
+                )
+            }
+            draft = storedDraft.copy(rows = normalizedRows)
+            page = when {
+                normalizedRows.any { it.status == BatchJlcStatus.Ready } -> BatchPage.Review
+                normalizedRows.any { it.status == BatchJlcStatus.Pending } -> BatchPage.Pending
+                else -> BatchPage.Capture
+            }
+            if (draft != storedDraft) {
+                withContext(Dispatchers.IO) { store.save(draft) }
+            }
             loaded = true
         } catch (_: Exception) {
             loadFailed = true
             message = context.getString(R.string.batch_load_failed)
-        }
-        locations = repository.loadStorageLocations()
-        if (!loadFailed) {
-            val receipts = repository.loadBatchJlcReceipts(draft.sessionId)
-            if (receipts.isNotEmpty()) {
-                save(draft.copy(rows = draft.rows.map { if (it.id in receipts) it.copy(status = BatchJlcStatus.Committed) else it }))
-            }
         }
     }
 
@@ -246,14 +275,19 @@ internal fun BatchJlcInboundScreen(
                 val sku = (manualSku ?: parsed.sku).uppercase()
                 val quantity = original.quantityText.takeIf { it.toIntOrNull()?.let { value -> value > 0 } == true }
                     ?: parsed.suggestedQuantity?.takeIf { it > 0 }?.toString().orEmpty()
-                val location = original.location.ifBlank { globalLocation.ifBlank { defaultLocation } }
                 val local = existing[sku]
                 if (local != null) {
+                    val location = repository.ensureComponentPackageLocation(local.category, local.packageName)
+                    val quantityReady = quantity.toIntOrNull()?.let { it > 0 } == true
                     update(original.copy(
-                        status = if (quantity.isNotBlank() && location.isNotBlank()) BatchJlcStatus.Ready else BatchJlcStatus.Pending,
+                        status = if (quantityReady && location != null) BatchJlcStatus.Ready else BatchJlcStatus.Pending,
                         sku = sku, name = local.name, category = local.category, packageName = local.packageName,
-                        quantityText = quantity, location = location,
-                        error = if (quantity.isBlank()) context.getString(R.string.batch_positive_quantity) else "",
+                        quantityText = quantity, location = location.orEmpty(),
+                        error = when {
+                            !quantityReady -> context.getString(R.string.batch_positive_quantity)
+                            location == null -> WarehouseTreeRepository.missingComponentLocationReason(local.category, local.packageName)
+                            else -> ""
+                        },
                     ))
                     processedCount++
                     continue
@@ -262,11 +296,17 @@ internal fun BatchJlcInboundScreen(
                 val hasProductDetails = original.name.isNotBlank() &&
                     original.category.isNotBlank() && original.packageName.isNotBlank()
                 if (fromOrder && hasProductDetails) {
-                    val complete = quantity.isNotBlank() && location.isNotBlank()
+                    val location = repository.ensureComponentPackageLocation(original.category, original.packageName)
+                    val quantityReady = quantity.toIntOrNull()?.let { it > 0 } == true
+                    val complete = quantityReady && location != null
                     update(original.copy(
                         status = if (complete) BatchJlcStatus.Ready else BatchJlcStatus.Pending,
-                        sku = sku, quantityText = quantity, location = location,
-                        error = if (complete) "" else context.getString(R.string.batch_complete_required),
+                        sku = sku, quantityText = quantity, location = location.orEmpty(),
+                        error = when {
+                            !quantityReady -> context.getString(R.string.batch_positive_quantity)
+                            location == null -> WarehouseTreeRepository.missingComponentLocationReason(original.category, original.packageName)
+                            else -> ""
+                        },
                     ))
                     processedCount++
                     continue
@@ -285,17 +325,23 @@ internal fun BatchJlcInboundScreen(
                 val name = original.name.ifBlank { candidate.name }
                 val category = original.category.ifBlank { candidate.category }
                 val packageName = original.packageName.ifBlank { candidate.packageName }
-                val complete = quantity.isNotBlank() && location.isNotBlank() && name.isNotBlank() &&
-                    category.isNotBlank() && packageName.isNotBlank()
+                val location = if (category.isNotBlank() && packageName.isNotBlank()) {
+                    repository.ensureComponentPackageLocation(category, packageName)
+                } else null
+                val quantityReady = quantity.toIntOrNull()?.let { it > 0 } == true
+                val detailsReady = name.isNotBlank() && category.isNotBlank() && packageName.isNotBlank()
+                val complete = quantityReady && location != null && detailsReady
                 val ready = complete && metadata != null
                 update(original.copy(
                     status = if (ready) BatchJlcStatus.Ready else BatchJlcStatus.Pending,
                     sku = sku, name = name, category = category, packageName = packageName,
                     description = if (fromOrder) original.description else metadata?.toBatchDescription().orEmpty(),
                     quantityText = quantity,
-                    location = location,
+                    location = location.orEmpty(),
                     error = when {
-                        !complete -> context.getString(R.string.batch_complete_required)
+                        !quantityReady -> context.getString(R.string.batch_positive_quantity)
+                        !detailsReady -> context.getString(R.string.batch_complete_required)
+                        location == null -> WarehouseTreeRepository.missingComponentLocationReason(category, packageName)
                         metadata == null -> context.getString(R.string.batch_catalog_review)
                         else -> ""
                     },
@@ -307,6 +353,7 @@ internal fun BatchJlcInboundScreen(
                 rowIds != null && draft.rows.none { it.status == BatchJlcStatus.Pending } -> BatchPage.Capture
                 else -> BatchPage.Pending
             }
+            locations = repository.loadStorageLocations()
             val pendingCount = draft.rows.count { it.status == BatchJlcStatus.Pending }
             lookupNotices.values.distinct().takeIf { it.isNotEmpty() }?.let { notices ->
                 message = notices.joinToString("\n")
@@ -328,11 +375,9 @@ internal fun BatchJlcInboundScreen(
         if (!loaded || processing || committing || saving || loadFailed) return
         processing = true
         codeImportError = null
-        val fallbackLocation = globalLocation.ifBlank { defaultLocation }
         processJob = scope.launch {
             try {
-                val locationIds = repository.loadStorageLocations().filterNot { it.deleted }.mapTo(mutableSetOf()) { it.id }
-                val rows = withContext(Dispatchers.IO) { read(locationIds, fallbackLocation) }
+                val rows = withContext(Dispatchers.IO) { read(emptySet(), "") }
                 val receipts = repository.loadBatchJlcReceipts(draft.sessionId)
                 val overlaps = BatchCodeImportParser.overlaps(draft, rows, receipts)
                 if (overlaps.isNotEmpty() && resolution == null) {
@@ -340,6 +385,9 @@ internal fun BatchJlcInboundScreen(
                     codeOverlaps = overlaps
                     return@launch
                 }
+                val replacedIds = if (resolution == CodeImportResolution.Replace) {
+                    overlaps.flatMapTo(linkedSetOf()) { overlap -> overlap.existing.map { it.id } }
+                } else emptySet()
                 val (next, skipped) = BatchCodeImportParser.append(draft, rows, receipts, resolution)
                 val accepted = rows.size - skipped
                 val previousIds = draft.rows.mapTo(hashSetOf()) { it.id }
@@ -353,7 +401,17 @@ internal fun BatchJlcInboundScreen(
                 codeOverlaps = emptyList()
                 showCodeImport = false
                 message = context.getString(R.string.batch_codes_result, accepted, skipped)
-                if (accepted > 0) processRows(ProcessScope.Captured, generation, newIds)
+                if (accepted > 0) {
+                    // Replace keeps the existing row IDs. Re-process those now-pending
+                    // rows as well as any genuinely new captured rows so their quantity,
+                    // catalog metadata, and current warehouse package leaf are refreshed.
+                    if (replacedIds.isNotEmpty()) {
+                        processRows(ProcessScope.Pending, generation, replacedIds)
+                    }
+                    if (newIds.isNotEmpty()) {
+                        processRows(ProcessScope.Captured, generation, newIds)
+                    }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -362,8 +420,8 @@ internal fun BatchJlcInboundScreen(
         }
     }
     val codesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) importCodes { ids, fallback ->
-            context.contentResolver.openInputStream(uri)?.use { BatchCodeImportParser.xlsx(it, fallback, ids) }
+        if (uri != null) importCodes { _, _ ->
+            context.contentResolver.openInputStream(uri)?.use { BatchCodeImportParser.xlsx(it) }
                 ?: error(context.getString(R.string.batch_codes_failed))
         }
     }
@@ -418,7 +476,7 @@ internal fun BatchJlcInboundScreen(
         committing = true
         scope.launch {
             try {
-                val result = repository.commitBatchJlc(draft.sessionId, selectedReady)
+                val result = repository.commitBatchJlc(draft.sessionId, selectedReady, importLocation.takeIf(String::isNotBlank))
                 message = result.message
                 if (!result.isSuccess) notice = BatchNotice(result.message)
                 if (result.isSuccess) {
@@ -495,6 +553,10 @@ internal fun BatchJlcInboundScreen(
                 }
             }
             if (message.isNotBlank()) item { Text(message, color = MaterialTheme.colorScheme.primary) }
+            if (page == BatchPage.Review && importLocation.isNotBlank()) item {
+                Text("本次入库库位：${locations.firstOrNull { it.id == importLocation }?.name ?: importLocation}",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
             if (processing || committing) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -515,22 +577,9 @@ internal fun BatchJlcInboundScreen(
                 }
             }
             if (page == BatchPage.Capture) item {
-                if (busy) {
-                    Text(locations.firstOrNull { it.id == globalLocation }?.name
-                        ?: stringResource(R.string.batch_default_location))
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.batch_default_location), style = MaterialTheme.typography.labelMedium)
-                        ImportLocationPicker(
-                            value = globalLocation,
-                            onValueChange = { selected ->
-                                globalLocation = selected
-                                scope.launch { locations = repository.loadStorageLocations() }
-                            },
-                            storageLocations = locations,
-                        )
-                    }
-                }
+                if (!busy) GeneralImportLocationPicker(importLocation, { importLocation = it }, locations)
+                else Text(locations.firstOrNull { it.id == importLocation }?.name.orEmpty())
+                Text("未选库位时按元件种类和封装自动分配。", style = MaterialTheme.typography.bodySmall)
             }
             when (page) {
                 BatchPage.Capture -> {
@@ -634,9 +683,8 @@ internal fun BatchJlcInboundScreen(
         }
     }
     if (showCodeImport && loaded && !loadFailed) BatchCodeImportDialog(
-        location = globalLocation, locations = locations,
-        onLocationChange = { globalLocation = it }, busy = busy, error = codeImportError,
-        onText = { value -> importCodes { ids, fallback -> BatchCodeImportParser.text(value, fallback, ids) } },
+        busy = busy, error = codeImportError,
+        onText = { value -> importCodes { _, _ -> BatchCodeImportParser.text(value) } },
         onXlsx = { codesPicker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) },
         onDismiss = {
             if (pendingCodeRows != null) { pendingCodeRows = null; codeOverlaps = emptyList(); codeImportError = null }
@@ -770,13 +818,6 @@ private fun BatchPage.labelRes() = when (this) {
 }
 
 @Composable
-private fun LocationSelector(locations: List<StorageLocationRecord>, value: String, enabled: Boolean, onChange: (String) -> Unit) {
-    Text(stringResource(R.string.batch_row_location), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    ImportLocationMenu(value, locations, enabled, onChange)
-}
-
-@Composable
 private fun BatchPurchaseSummary(rows: List<BatchJlcRow>) {
     val known = rows.mapNotNull { InventoryCost.decimal(it.purchaseAmount) }
     val unknown = rows.size - known.size
@@ -797,10 +838,15 @@ private fun BatchRowCard(row: BatchJlcRow, ready: Boolean, locations: List<Stora
             if (ready) Checkbox(row.selected, { onUpdate(row.copy(selected = it)) }, enabled = enabled)
             Text(row.sku.ifBlank { stringResource(R.string.batch_unrecognized) }, style = MaterialTheme.typography.titleSmall)
         }
-        Text(stringResource(
-            R.string.batch_row_summary, row.quantityText,
-            locations.firstOrNull { it.id == row.location }?.name ?: row.location,
-        ))
+        val locationLabel = when {
+            row.status == BatchJlcStatus.Committed -> "已入库"
+            row.location.isBlank() -> "待自动匹配"
+            else -> locations.firstOrNull { it.id == row.location }?.name ?: "待自动匹配"
+        }
+        Text(stringResource(R.string.batch_row_summary, row.quantityText, locationLabel))
+        if (row.category.isNotBlank() || row.packageName.isNotBlank()) {
+            Text("${row.category} / ${row.packageName}", style = MaterialTheme.typography.bodySmall)
+        }
         Text(
             row.purchaseAmount?.let { stringResource(R.string.lcsc_order_purchase_total, it) }
                 ?: stringResource(R.string.lcsc_order_purchase_unknown),
@@ -834,19 +880,20 @@ private fun BatchRowCard(row: BatchJlcRow, ready: Boolean, locations: List<Stora
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BatchEditDialog(row: BatchJlcRow, locations: List<StorageLocationRecord>, onDismiss: () -> Unit, onSave: (BatchJlcRow) -> Unit) {
+    val context = LocalContext.current
     var purchaseIsUnit by rememberSaveable(row.id) { mutableStateOf(false) }
     var purchaseEnteredAsUnit by rememberSaveable(row.id) { mutableStateOf(false) }
     var purchaseText by rememberSaveable(row.id) { mutableStateOf(row.purchaseAmount.orEmpty()) }
     var sku by rememberSaveable(row.id) { mutableStateOf(row.sku) }; var quantity by rememberSaveable(row.id) { mutableStateOf(row.quantityText) }
-    var location by rememberSaveable(row.id) { mutableStateOf(row.location) }; var name by rememberSaveable(row.id) { mutableStateOf(row.name) }
+    var name by rememberSaveable(row.id) { mutableStateOf(row.name) }
     var category by rememberSaveable(row.id) { mutableStateOf(row.category) }; var packageName by rememberSaveable(row.id) { mutableStateOf(row.packageName) }
     val quantityValue = quantity.trim().toIntOrNull()?.takeIf { it > 0 }
     val purchase = BatchPurchaseInput(purchaseText, purchaseEnteredAsUnit)
     val purchaseTotal = runCatching { purchase.total(quantityValue) }
+    val resolvedLocation = WarehouseTreeRepository.resolveComponentLocation(category, packageName, locations)
     val valid = LcscPublicCatalog.normalizeSku(sku) != null && quantityValue != null &&
-        location.isNotBlank() && name.isNotBlank() && category.isNotBlank() && packageName.isNotBlank()
-    AlertDialog(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_review_title else R.string.batch_edit_title)) }, text = {
+        resolvedLocation != null && name.isNotBlank() && category.isNotBlank() && packageName.isNotBlank()
+    AlertDialog(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface, title = { Text(stringResource(if (row.id.startsWith("order-")) R.string.lcsc_order_review_title else R.string.batch_edit_title)) }, text = {
         Column(
             Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
                 .imePadding().testTag("batch_edit_fields"),
@@ -872,7 +919,9 @@ private fun BatchEditDialog(row: BatchJlcRow, locations: List<StorageLocationRec
                     else R.string.lcsc_order_purchase_invalid
                 Text(stringResource(message), color = MaterialTheme.colorScheme.error)
             }
-            LocationSelector(locations, location, true) { location = it }
+            Text("自动匹配库位：${resolvedLocation?.let { id -> locations.firstOrNull { it.id == id }?.name } ?: "未匹配"}",
+                color = if (resolvedLocation == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodySmall)
             SettingsTextField(name, { name = it }, label = { Text(stringResource(R.string.field_name)) }, modifier = Modifier.fillMaxWidth())
             SettingsTextField(category, { category = it }, label = { Text(stringResource(R.string.field_category)) }, modifier = Modifier.fillMaxWidth())
             SettingsTextField(packageName, { packageName = it }, label = { Text(stringResource(R.string.field_package)) }, modifier = Modifier.fillMaxWidth())
@@ -884,11 +933,16 @@ private fun BatchEditDialog(row: BatchJlcRow, locations: List<StorageLocationRec
         val savedPackage = if (skuChanged && packageName == row.packageName) "" else packageName
         val savedValid = !skuChanged && valid
         onSave(row.copy(purchaseAmount = purchaseTotal.getOrThrow(), sku = sku,
-            quantityText = quantityValue?.toString() ?: quantity.trim(), location = location,
+            quantityText = quantityValue?.toString() ?: quantity.trim(), location = resolvedLocation.orEmpty(),
             name = savedName, category = savedCategory, packageName = savedPackage,
             description = if (skuChanged) "" else row.description,
             status = if (savedValid) BatchJlcStatus.Ready else BatchJlcStatus.Pending,
-            error = ""))
+            error = when {
+                quantityValue == null -> context.getString(R.string.batch_positive_quantity)
+                resolvedLocation == null -> WarehouseTreeRepository.missingComponentLocationReason(savedCategory, savedPackage)
+                !savedValid -> context.getString(R.string.batch_complete_required)
+                else -> ""
+            }))
     }) { Text(stringResource(R.string.action_save)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } })
 }

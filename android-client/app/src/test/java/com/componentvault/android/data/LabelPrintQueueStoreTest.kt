@@ -15,7 +15,7 @@ class LabelPrintQueueStoreTest {
     private val seed = ComponentLabelSeed(
         sku = "C123", name = "Resistor", category = "Passive", packageName = "0603",
         location = "Drawer 2", quantity = 120, minStock = 10,
-        model = "RC0603", brand = "Acme", sourceLabel = "supplier",
+        model = "RC0603", brand = "Acme", color = "哑光黑", sourceLabel = "supplier",
         rawPayload = "{raw:payload}", notes = listOf("batch 1", "fragile"),
     )
 

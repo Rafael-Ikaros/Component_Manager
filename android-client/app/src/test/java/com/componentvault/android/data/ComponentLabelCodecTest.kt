@@ -41,7 +41,7 @@ class ComponentLabelCodecTest {
         assertTrue(payload.rawValue.contains("\"fmt\":\"component-vault-label\""))
 
         val parsed = assertNotNull(ComponentLabelCodec.parseScannedPayload(payload.rawValue))
-        assertEquals(seed.location, parsed.notes.first().removePrefix("Warehouse location: "))
+        assertEquals(seed.location, parsed.notes.first().removePrefix("Warehouse location: ").removePrefix("仓位："))
     }
 
     @Test
@@ -55,6 +55,30 @@ class ComponentLabelCodecTest {
 
         assertEquals(ComponentLabelPayloadMode.JlcCompatible, payload.mode)
         assertTrue(payload.rawValue.startsWith("{on:"))
+    }
+
+    @Test
+    fun filamentLabelQrContainsOnlyInventoryIdentityAndTextOnlyShowsBrandMaterialAndColor() {
+        val filament = seed.copy(
+            sku = "RFID:04AABBCC",
+            name = "PLA Basic",
+            category = "耗材",
+            packageName = "PLA Basic",
+            quantity = 920,
+            minStock = 100,
+            brand = "Bambu Lab",
+            color = "哑光黑",
+            sourceLabel = "耗材库存",
+            rawPayload = "component-vault://typed-inventory/filament/filament-123",
+        )
+        val qr = requireNotNull(ComponentLabelCodec.buildQrPayload(filament, ComponentLabelTemplate.Qr30x40))
+        assertEquals("component-vault://typed-inventory/filament/filament-123", qr.rawValue)
+        val text = ComponentLabelRenderer.buildTextLabelContent(filament)
+        assertEquals("Bambu Lab | PLA Basic | 哑光黑", text)
+        assertTrue(!text.contains("920"))
+        assertTrue(!text.contains("RFID"))
+        assertTrue(!text.contains("QTY"))
+        assertTrue(!text.contains("SKU"))
     }
 
     @Test

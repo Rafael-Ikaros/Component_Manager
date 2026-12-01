@@ -7,6 +7,7 @@ import com.componentvault.android.R
 internal enum class SettingsSection {
     Sync,
     ImportAndOcr,
+    QuotePricing,
     App,
     Feedback,
     About,
@@ -26,6 +27,7 @@ internal enum class SettingsSection {
 internal fun SettingsSection.title(strings: ComponentVaultStrings): String = when (this) {
     SettingsSection.Sync -> stringResource(R.string.appearance_sync_title)
     SettingsSection.ImportAndOcr -> stringResource(R.string.appearance_import_title)
+    SettingsSection.QuotePricing -> stringResource(R.string.quote_pricing_title)
     SettingsSection.App -> strings.settings.languageTitle
     SettingsSection.Feedback -> stringResource(R.string.feedback_title)
     SettingsSection.About -> stringResource(R.string.appearance_about_updates)
@@ -43,10 +45,13 @@ internal fun SettingsSection.caption(): String? = when (this) {
 }
 
 @Composable
-internal fun SettingsSection.listSupporting(): String = stringResource(
+internal fun SettingsSection.listSupporting(): String = if (this == SettingsSection.QuotePricing) {
+    stringResource(R.string.quote_pricing_description)
+} else stringResource(
     when (this) {
         SettingsSection.Sync -> R.string.appearance_sync_hint
         SettingsSection.ImportAndOcr -> R.string.appearance_import_hint
+        SettingsSection.QuotePricing -> R.string.appearance_import_hint
         SettingsSection.App -> R.string.appearance_language_hint
         SettingsSection.Feedback -> R.string.appearance_feedback_hint
         SettingsSection.About -> R.string.appearance_about_hint

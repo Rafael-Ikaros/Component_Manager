@@ -35,7 +35,68 @@ internal class InventorySyncService(
     private var activeGeneration: Int? = null
     @Volatile private var syncContext: kotlin.coroutines.CoroutineContext? = null
 
+    private val directionalTransfer = InventoryDirectionalTransfer(appContext, databaseHelper, preferences, syncConfigurationLock,
+        { com.componentvault.android.model.SyncConfiguration(
+            deviceId = preferences.getString(InventoryPreferenceKeys.DEVICE_ID, "").orEmpty(),
+            serverBaseUrl = preferences.getString(InventoryPreferenceKeys.SERVER_BASE_URL, "").orEmpty(),
+            apiToken = preferences.getString(InventoryPreferenceKeys.API_TOKEN, "").orEmpty(),
+            externalServerBaseUrl = preferences.getString(InventoryPreferenceKeys.EXTERNAL_SERVER_BASE_URL, "").orEmpty(),
+            autoSyncEnabled = false, lastSyncedAt = "", lastSyncMessage = "") },
+        { settings, method, path, body, account -> callJson(settings, method, path, body, accountId = account) })
+
+    internal suspend fun prepareTransfer(direction: com.componentvault.android.model.InventoryTransferDirection) =
+        syncMutex.withLock { withContext(Dispatchers.IO) {
+            syncContext = currentCoroutineContext()
+            try { directionalTransfer.prepare(direction) } finally { syncContext = null }
+        } }
+
+    internal suspend fun transfer(review: com.componentvault.android.model.InventoryTransferReview, mode: com.componentvault.android.model.InventoryTransferMode): OperationResult =
+        syncMutex.withLock { withContext(Dispatchers.IO) {
+            syncContext = currentCoroutineContext()
+            saveRunState("Running", "Inventory")
+            try { directionalTransfer.execute(review, mode) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) {
+                saveRunState("Cancelled", "", text(R.string.sync_run_cancelled))
+                throw cancelled
+            }
+            catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                val message = error.message ?: text(R.string.sync_failed)
+                saveRunState("Failed", "Inventory", message)
+                OperationResult(false, message)
+            } finally { syncContext = null }
+        } }
+
+    internal suspend fun syncBomOnly(configuration: () -> SyncConfiguration): OperationResult = syncMutex.withLock {
+        withContext(Dispatchers.IO) {
+            syncContext = currentCoroutineContext()
+            try {
+                val settings = configuration()
+                val endpoint = resolveSyncEndpoint(settings)
+                val identity = requireSyncIdentity(endpoint)
+                val serverId = identity.getString("server_id")
+                val accountId = identity.getString("account_id")
+                check(preferences.getString(InventoryPreferenceKeys.BOUND_SERVER_ID, null) == serverId &&
+                    preferences.getString(InventoryPreferenceKeys.BOUND_ACCOUNT_ID, null) == accountId) {
+                    text(R.string.transfer_bind_inventory_first)
+                }
+                saveRunState("Running", "BOM")
+                val result = syncBomPresets(endpoint, settings, accountId)
+                saveRunState(if (result.first) "BomComplete" else "Failed", "", result.second.trim())
+                OperationResult(result.first, result.second.trim())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                saveRunState("Cancelled", "", text(R.string.sync_run_cancelled))
+                throw cancelled
+            } catch (error: Exception) {
+                val message = error.message ?: text(R.string.sync_failed)
+                saveRunState("Failed", "", message)
+                OperationResult(false, message)
+            } finally { syncContext = null }
+        }
+    }
+
     internal fun cancelActiveRequests() {
+        directionalTransfer.cancel()
         activeConnection?.disconnect()
         activePhotoSync?.cancelActiveRequest()
     }
@@ -89,6 +150,9 @@ internal class InventorySyncService(
                 "Running" -> R.string.sync_run_running
                 "Interrupted" -> R.string.sync_run_interrupted
                 "Cancelled" -> R.string.sync_run_cancelled
+                "PushComplete" -> R.string.transfer_push_complete
+                "PullComplete" -> R.string.transfer_pull_complete
+                "BomComplete" -> R.string.sync_bom_complete
                 "Complete" -> if (pending.first != 0 || pending.second != 0 ||
                     !InventoryPhotoSync(appContext).isCurrentSyncComplete())
                     R.string.sync_run_pending else R.string.sync_run_complete
@@ -205,6 +269,11 @@ internal class InventorySyncService(
                 if (reviewedComponentId != null) {
                     val queued = pushPayload.queuedEntities.firstOrNull { it.entityType == "component" }
                     check(queued != null && queued.entityUpdatedAt == reviewedVersion) { text(R.string.sync_replay_pending_changed) }
+                }
+                val typedArrays = listOf("inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements")
+                val hasTypedChanges = typedArrays.any { pushPayload.payload.optJSONArray(it)?.length()?.let { count -> count > 0 } == true }
+                check(endpoint.probe.optInt("typed_inventory_protocol", 0) == 1 || !hasTypedChanges) {
+                    "服务器尚不支持三类库存同步，请先升级服务端。手机上的待同步库存数据已保留。"
                 }
                 val movements = pushPayload.payload.getJSONArray("stock_movements")
                 check(endpoint.probe.optInt("order_source_protocol") == 1 ||
@@ -511,8 +580,15 @@ internal class InventorySyncService(
             put("cost_protocol", 1)
             put("inventory_protocol", 1)
             put("order_source_protocol", 1)
+            put("typed_inventory_protocol", 1)
             put("components", JSONArray())
             put("stock_movements", JSONArray())
+            put("inventory_groups", JSONArray())
+            put("inventory_group_rules", JSONArray())
+            put("component_group_assignments", JSONArray())
+            put("filament_inventory", JSONArray())
+            put("misc_inventory", JSONArray())
+            put("typed_inventory_movements", JSONArray())
             // Review only accepts existing server locations. Leave unrelated local location changes queued for normal sync.
             put("storage_locations", if (componentId == null) getStorageLocationsJson(db) else JSONArray())
         }
@@ -531,6 +607,12 @@ internal class InventorySyncService(
                     }
                     payload.getJSONArray("stock_movements").put(movement)
                 }
+                "inventory_group" -> getTypedEntityJson(db, "inventory_groups", entity.entityId)?.let { payload.getJSONArray("inventory_groups").put(it) }
+                "inventory_group_rule" -> getTypedEntityJson(db, "inventory_group_rules", entity.entityId)?.let { payload.getJSONArray("inventory_group_rules").put(it) }
+                "component_group_assignment" -> getTypedEntityJson(db, "component_group_assignments", entity.entityId)?.let { payload.getJSONArray("component_group_assignments").put(it) }
+                "filament" -> getTypedEntityJson(db, "filament_inventory", entity.entityId)?.let { payload.getJSONArray("filament_inventory").put(it) }
+                "misc_item" -> getTypedEntityJson(db, "misc_inventory", entity.entityId)?.let { payload.getJSONArray("misc_inventory").put(it) }
+                "typed_inventory_movement" -> getTypedEntityJson(db, "typed_inventory_movements", entity.entityId)?.let { payload.getJSONArray("typed_inventory_movements").put(it) }
             }
         }
 
@@ -643,6 +725,32 @@ internal class InventorySyncService(
         }
     }
 
+    private fun getTypedEntityJson(db: SQLiteDatabase, table: String, id: String): JSONObject? {
+        val keyColumn = if (table == "component_group_assignments") "component_id" else "id"
+        val allowed = setOf("inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements")
+        require(table in allowed) { "Unsupported typed inventory table." }
+        db.rawQuery("SELECT * FROM $table WHERE $keyColumn = ?", arrayOf(id)).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            val result = JSONObject()
+            for (index in 0 until cursor.columnCount) {
+                val name = cursor.getColumnName(index)
+                when (cursor.getType(index)) {
+                    android.database.Cursor.FIELD_TYPE_NULL -> result.put(name, JSONObject.NULL)
+                    android.database.Cursor.FIELD_TYPE_INTEGER -> {
+                        val value = cursor.getLong(index)
+                        result.put(name, if (name in setOf("deleted", "enabled")) value == 1L else value)
+                    }
+                    android.database.Cursor.FIELD_TYPE_FLOAT -> result.put(name, cursor.getDouble(index))
+                    else -> result.put(name, cursor.getString(index))
+                }
+            }
+            if (table == "inventory_group_rules") {
+                // The wire protocol stores the rule predicate as matcher_json text.
+            }
+            return result
+        }
+    }
+
     private fun resolveSyncEndpoint(settings: SyncConfiguration): ResolvedSyncEndpoint<JSONObject> =
         SyncEndpointResolver.resolve(settings) { configuration, timeout ->
             callJson(configuration, "POST", "/auth/ping", null, timeout)
@@ -656,6 +764,16 @@ internal class InventorySyncService(
         val identity = callJson(endpoint.configuration, "GET", "/auth/me", null)
         check(identity.optString("server_id").isNotBlank() && identity.optString("account_id").isNotBlank()) {
             text(R.string.sync_identity_missing_fields)
+        }
+        val scope = identity.optString("inventory_scope")
+        synchronized(syncConfigurationLock) {
+            val previous = preferences.getString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, "").orEmpty()
+            if (scope != previous) {
+                preferences.edit().remove(InventoryPreferenceKeys.SYNC_CURSOR)
+                    .remove(InventoryPreferenceKeys.BOM_ACK_VERSIONS)
+                    .remove(InventoryPreferenceKeys.BOM_SUCCESS_GENERATION)
+                    .putString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, scope).commit()
+            }
         }
         return identity
     }
@@ -782,6 +900,25 @@ internal class InventorySyncService(
         val locations = pullResponse.optJSONArray("storage_locations") ?: JSONArray()
         for (index in 0 until locations.length()) {
             upsertRemoteStorageLocation(db, locations.getJSONObject(index))
+        }
+        if (pullResponse.optInt("typed_inventory_protocol", 0) == 1) {
+            val typedTables = listOf(
+                "inventory_groups" to "inventory_group",
+                "inventory_group_rules" to "inventory_group_rule",
+                "component_group_assignments" to "component_group_assignment",
+                "filament_inventory" to "filament",
+                "misc_inventory" to "misc_item",
+                "typed_inventory_movements" to "typed_inventory_movement",
+            )
+            typedTables.forEach { (table, entityType) ->
+                val records = pullResponse.optJSONArray(table) ?: JSONArray()
+                for (index in 0 until records.length()) {
+                    val item = records.getJSONObject(index)
+                    upsertRemoteTypedEntity(db, table, item)
+                    val key = if (table == "component_group_assignments") item.getString("component_id") else item.getString("id")
+                    removeQueuedIfSuperseded(db, entityType, key, item.getString("updated_at"))
+                }
+            }
         }
         // Older clients stored JSON null as the literal string "null". Repair only
         // those dangling references, inside the pull transaction, retaining every movement.
@@ -949,6 +1086,48 @@ internal class InventorySyncService(
             values,
             SQLiteDatabase.CONFLICT_REPLACE,
         )
+    }
+
+    private fun upsertRemoteTypedEntity(db: SQLiteDatabase, table: String, item: JSONObject) {
+        val allowed = setOf("inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements")
+        require(table in allowed) { "Unsupported typed inventory table." }
+        val keyColumn = if (table == "component_group_assignments") "component_id" else "id"
+        val key = item.getString(keyColumn)
+        val updatedAt = item.getString("updated_at")
+        val existingAt = db.rawQuery("SELECT updated_at FROM $table WHERE $keyColumn = ?", arrayOf(key)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        if (existingAt != null && !SyncProtocol.isRemoteAtLeastAsNew(existingAt, updatedAt)) return
+        val values = ContentValues()
+        val columns = db.rawQuery("PRAGMA table_info($table)", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) } }
+        columns.forEach { column ->
+            if (!item.has(column)) return@forEach
+            if (item.isNull(column)) values.putNull(column)
+            else when (column) {
+                "deleted", "enabled" -> values.put(column, if (item.optBoolean(column)) 1 else 0)
+                "sort_order", "priority", "confidence", "quantity", "min_stock" -> values.put(column, item.optInt(column))
+                else -> values.put(column, item.optString(column))
+            }
+        }
+        if (table == "inventory_groups" && item.isNull("parent_id")) values.putNull("parent_id")
+        db.insertWithOnConflict(table, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        if (table == "inventory_groups") {
+            // Component package nodes are also exposed through the legacy allocation
+            // location table so existing stock-allocation records keep working.
+            db.execSQL(
+                "INSERT INTO storage_locations(id,name,updated_at,deleted) " +
+                    "SELECT package.id,type.name || ' / ' || package.name,package.updated_at,package.deleted " +
+                    "FROM inventory_groups package JOIN inventory_groups type ON type.id=package.parent_id " +
+                    "WHERE package.inventory_type='component' AND package.deleted=0 " +
+                    "AND type.inventory_type='component' AND type.parent_id='lcsc-component-library' " +
+                    "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=excluded.deleted"
+            )
+            db.execSQL(
+                "UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=? AND NOT EXISTS(" +
+                    "SELECT 1 FROM inventory_groups package JOIN inventory_groups type ON type.id=package.parent_id " +
+                    "WHERE package.id=storage_locations.id AND package.inventory_type='component' AND package.deleted=0 " +
+                    "AND type.parent_id='lcsc-component-library' AND type.deleted=0)",
+                arrayOf(updatedAt),
+            )
+        }
     }
 
     private fun nullableMovementLocation(db: SQLiteDatabase, value: String?): String? {

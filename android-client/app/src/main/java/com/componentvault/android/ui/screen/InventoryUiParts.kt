@@ -95,7 +95,8 @@ internal fun displayLocationName(
     emptyLabel: String,
 ): String = when {
     locationId.isBlank() -> emptyLabel
-    else -> storageLocations.firstOrNull { it.id == locationId }?.name?.takeIf { it.isNotBlank() } ?: locationId
+    else -> storageLocations.firstOrNull { it.id == locationId }?.name?.takeIf { it.isNotBlank() }
+        ?.substringAfterLast(" / ") ?: locationId
 }
 
 @Composable
@@ -741,7 +742,7 @@ internal fun MovementTypePill(movementType: String) {
 
 @Composable
 internal fun MovementQuantityPill(movement: StockMovementRecord) {
-    val text = formatMovementQuantity(movement.quantityChange)
+    val text = rememberFeatureText().movementQuantity(movement) ?: formatMovementQuantity(movement.quantityChange)
     val colors = when (movement.movementType.lowercase()) {
         "inbound" -> androidx.compose.material3.AssistChipDefaults.assistChipColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,

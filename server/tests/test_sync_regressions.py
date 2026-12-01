@@ -14,6 +14,56 @@ from app.main import create_app
 AUTH = {"Authorization": "Bearer test-token"}
 
 
+def test_builtin_warehouse_nodes_do_not_advance_cursor_after_database_restart(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _configure(tmp_path, monkeypatch)
+    settings = get_settings()
+    with TestClient(create_app()) as client:
+        initial = client.get("/sync/pull", headers=AUTH, params={"cursor": 0})
+        assert initial.status_code == 200, initial.text
+        assert initial.json()["sync_cursor"] == 0
+        pushed = client.post(
+            "/sync/push",
+            headers=AUTH,
+            json={"device_id": "restart-test", "components": [_component()]},
+        )
+        assert pushed.status_code == 200, pushed.text
+
+    with sqlite3.connect(settings.database_path) as connection:
+        before = connection.execute(
+            "SELECT current_revision FROM sync_state WHERE id=1"
+        ).fetchone()[0]
+        assert before > 0
+        roots_before = dict(connection.execute(
+            "SELECT id,sync_revision FROM inventory_groups WHERE source='builtin'"
+        ).fetchall())
+
+    # The first reopen may apply a one-time component location migration.
+    # A second reopen must be fully idempotent and must not re-version built-ins.
+    init_db(settings)
+    with sqlite3.connect(settings.database_path) as connection:
+        after_migration = connection.execute(
+            "SELECT current_revision FROM sync_state WHERE id=1"
+        ).fetchone()[0]
+        roots_after_migration = dict(connection.execute(
+            "SELECT id,sync_revision FROM inventory_groups WHERE source='builtin'"
+        ).fetchall())
+
+    init_db(settings)
+    with sqlite3.connect(settings.database_path) as connection:
+        after_restart = connection.execute(
+            "SELECT current_revision FROM sync_state WHERE id=1"
+        ).fetchone()[0]
+        roots_after_restart = dict(connection.execute(
+            "SELECT id,sync_revision FROM inventory_groups WHERE source='builtin'"
+        ).fetchall())
+    assert after_migration >= before
+    assert after_restart == after_migration
+    assert roots_after_migration == roots_before
+    assert roots_after_restart == roots_before
+
+
 def test_cursor_delivers_late_offline_write(tmp_path: Path, monkeypatch) -> None:
     _configure(tmp_path, monkeypatch)
     with TestClient(create_app()) as client:

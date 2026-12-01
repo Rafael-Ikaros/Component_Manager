@@ -1,13 +1,15 @@
-﻿<resources>
+<resources>
     <string name="app_name">元件仓库</string>
     <string name="label_supvan_test_hint">T50 Pro 试验打印。请装入尺寸一致的模切标签纸，每张发送后核对实物。</string>
     <string name="label_supvan_print_area">请将标签内容放在居中的 48 mm 打印区域内，并留出上下边距。</string>
-    <string name="importer_create_location">新建仓位</string>
-    <string name="importer_select_location">选择已有仓位</string>
+    <string name="importer_create_location">新建存放库位</string>
+    <string name="importer_select_location">选择存放库位</string>
     <string name="importer_location_name">仓位名称</string>
     <string name="importer_location_duplicate">仓位名称已存在，请从列表中选择已有仓位。</string>
     <string name="top_bar_title">元件仓库</string>
-    <string name="destination_inventory">库存</string>
+    <string name="destination_inventory">元件库存</string>
+    <string name="destination_filament">耗材库存</string>
+    <string name="destination_parts">零件库存</string>
     <string name="destination_movements">记录</string>
     <string name="destination_overview">概览</string>
     <string name="destination_settings">设置</string>
@@ -58,9 +60,9 @@
     <string name="filter_category_label">分类</string>
     <string name="filter_category_compact_all">全部分类</string>
     <string name="filter_category_all">全部分类</string>
-    <string name="filter_location_label">仓位</string>
-    <string name="filter_location_compact_all">全部仓位</string>
-    <string name="filter_location_all">全部仓位</string>
+    <string name="filter_location_label">封装</string>
+    <string name="filter_location_all">全部封装</string>
+    <string name="filter_location_compact_all">全部封装</string>
     <string name="filter_sort_label">排序</string>
     <string name="sort_updated_newest">最近更新</string>
     <string name="sort_name">名称 A-Z</string>
@@ -139,7 +141,7 @@
     <string name="field_category">分类</string>
     <string name="field_component">元件</string>
     <string name="field_description">说明</string>
-    <string name="field_location">仓位</string>
+    <string name="field_location">封装</string>
     <string name="field_minimum_stock">最低库存</string>
     <string name="field_name">名称</string>
     <string name="field_note">备注</string>
@@ -163,7 +165,7 @@
     <string name="component_form_basic_title">基本识别</string>
     <string name="component_form_basic_subtitle">用于快速搜索和定位元件。</string>
     <string name="component_form_stock_title">库存阈值</string>
-    <string name="component_form_storage_title">仓位与备注</string>
+    <string name="component_form_storage_title">封装与备注</string>
     <string name="movement_form_scope_title">变动对象</string>
     <string name="movement_form_scope_subtitle">先选元件和变动类型，再录入数量。</string>
     <string name="movement_form_entry_title">变动内容</string>
@@ -270,8 +272,6 @@
     <string name="settings_sync_on_launch_description">应用启动时自动尝试同步。</string>
     <string name="settings_sync_after_writes">本地写入后自动同步</string>
     <string name="settings_sync_after_writes_description">创建、编辑、删除和库存变动后自动推送变更。</string>
-    <string name="settings_remember_last_import_location">记住上次导入仓位</string>
-    <string name="settings_remember_last_import_location_description">将最近一次导入仓位作为下次默认值。</string>
     <string name="settings_local_auto_recognition">本地自动识别</string>
     <string name="settings_local_auto_recognition_description">即使未配置服务端，也使用内置封装和型号族规则。</string>
     <string name="settings_aggressive_recognition">偏向自动推断</string>
@@ -516,9 +516,9 @@
     <string name="locations_delete_title">删除空库位？</string>
     <string name="locations_delete_description">确定删除 %1$s（%2$s）？仍有库存的库位无法删除。</string>
     <string name="bom_import_title">BOM 与 Component Hub 导入</string>
-    <string name="backup_title">Excel 备份与恢复</string>
+    <string name="backup_title">备份与恢复</string>
     <string name="backup_back">返回</string>
-    <string name="backup_description">导出 component-vault schemaVersion=1 工作簿，包含库位、分配、流水和已持久化图片。</string>
+    <string name="backup_description">可以使用 PACK 进行完整本机数据备份恢复，也可以使用 Excel 进行表格查看和数据迁移。</string>
     <string name="backup_create">创建备份文件</string>
     <string name="backup_choose">选择备份并预览</string>
     <string name="backup_own_source">Component Vault 自有备份</string>
@@ -563,15 +563,14 @@
     <string name="batch_clear_confirm">清空</string>
     <string name="batch_processing">正在处理包装…</string>
     <string name="batch_committing">正在提交库存…</string>
-    <string name="batch_default_location">统一默认库位</string>
-    <string name="batch_unrecognized">未识别料号</string>
+        <string name="batch_unrecognized">未识别料号</string>
     <string name="batch_row_summary">数量 %1$s · 库位 %2$s</string>
     <string name="batch_edit_title">核对包装</string>
     <string name="batch_sku">C 料号</string>
     <string name="batch_quantity">包装数量</string>
     <string name="batch_invalid_selection">选中记录存在非法数量或汇总溢出，请编辑后再提交。</string>
     <string name="batch_positive_quantity">请填写正整数包装数量。</string>
-    <string name="batch_complete_required">请补全数量、库位、名称、分类和封装。</string>
+    <string name="batch_complete_required">请补全元件名称、分类和封装。</string>
     <string name="batch_catalog_review">商城未匹配或网络查询失败，请核对资料后标记就绪。</string>
     <string name="batch_parse_failed">无法解析二维码内容。</string>
     <string name="batch_process_failed">包装处理失败，待处理记录已保留。</string>
@@ -699,5 +698,7 @@
     <string name="label_media_gap">间隙标签</string>
     <string name="label_media_continuous">连续纸</string>
     <string name="label_hm_printable_width">可打印宽度 25–72 mm（纸卷 25–80 mm）；高度 10–300 mm 是应用首版限制。暂不支持黑标纸。</string>
+    <string name="settings_remember_last_import_location">记住上次导入仓位</string>
+    <string name="settings_remember_last_import_location_description">将最近一次导入仓位作为下次默认值。</string>
 </resources>
 

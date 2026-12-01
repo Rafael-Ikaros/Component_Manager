@@ -25,6 +25,26 @@ class M1ComponentLabelRendererTest {
     private val seed = ComponentLabelSeed("C70565", "贴片电阻 RC0603FR", "电阻", "0603", "A01", 15, 1,
         model = "RC0603FR", brand = "Example")
 
+
+    @Test fun filamentDefaultQrDesignContainsOnlyBrandMaterialColorAndInventoryQr() {
+        val filament = ComponentLabelSeed(
+            sku = "FILAMENT-123", name = "PLA Basic", category = "耗材",
+            packageName = "PLA Basic", location = "Warehouse", quantity = 900, minStock = 100,
+            brand = "Bambu Lab", color = "哑光黑", sourceLabel = "耗材库存",
+            rawPayload = "component-vault://typed-inventory/filament/123",
+        )
+        val design = LabelDesign.default(
+            filament, ComponentLabelTemplate.Qr30x40,
+            ComponentTextLabelTemplate.default, M1TestPaperProfile(40f, 60f),
+        )
+        val text = design.elements.filter { it.type == LabelElementType.Text }
+        assertEquals(1, text.size)
+        assertEquals("Bambu Lab | PLA Basic | 哑光黑", text.single().text)
+        assertEquals(1, design.elements.count { it.type == LabelElementType.Qr })
+        assertFalse(text.single().text.contains("FILAMENT"))
+        assertFalse(text.single().text.contains("QTY"))
+    }
+
     @Test fun hmPrintableWidthUsesExistingRasterWithoutRescalingQr() {
         val template = ComponentLabelTemplate.Qr10x40
         val bitmap = M1ComponentLabelRenderer.render(seed, template, ComponentTextLabelTemplate.default,

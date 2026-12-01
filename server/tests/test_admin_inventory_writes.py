@@ -671,15 +671,24 @@ def test_old_database_initialization_preserves_data_and_adds_receipts(
         )
         connection.execute(
             "INSERT INTO components VALUES "
-            "('old','OLD','Old','Legacy','DIP','L',NULL,7,1,'2026-01-01T00:00:00Z',0)"
+            "('old','OLD','Old','电阻','DIP','L',NULL,7,1,'2026-01-01T00:00:00Z',0)"
         )
     monkeypatch.setenv("DATABASE_PATH", str(path))
     get_settings.cache_clear()
     init_db(get_settings())
     with sqlite3.connect(path) as connection:
-        assert connection.execute(
+        component = connection.execute(
             "SELECT quantity, location, inventory_managed FROM components"
-        ).fetchone() == (7, "L", 0)
+        ).fetchone()
+        assert component[0] == 7
+        assert component[2] == 0
+        assert component[1].startswith("auto-package-lcsc-root-resistor-")
+        assignment = connection.execute(
+            "SELECT a.group_id, g.parent_id FROM component_group_assignments a "
+            "JOIN inventory_groups g ON g.id=a.group_id WHERE a.component_id='old'"
+        ).fetchone()
+        assert assignment[0] == component[1]
+        assert assignment[1] == "lcsc-root-resistor"
         assert connection.execute(
             "SELECT COUNT(*) FROM admin_operation_receipts"
         ).fetchone()[0] == 0
@@ -787,8 +796,11 @@ def test_bulk_delete_uses_only_authenticated_accounts_inventory(
     tmp_path: Path, monkeypatch
 ) -> None:
     with _client(tmp_path, monkeypatch, True) as client:
-        users = [client.post("/admin-api/accounts", headers=HEADERS, json={"name": name}).json()
-                 for name in ("Alice", "Bob")]
+        assert client.put("/admin-api/accounts/warehouse-access", headers=HEADERS, json={"shared": False}).status_code == 200
+        users = [client.post("/admin-api/accounts", headers=HEADERS, json={
+            "name": name,
+            "permissions": ["inventory.read", "inventory.write", "inventory.delete"],
+        }).json() for name in ("Alice", "Bob")]
         item = {
             "id": "shared-id", "sku": "SHARED", "name": "Part", "category": "Test",
             "package_name": "SMD", "location": "Shelf", "quantity": 3,

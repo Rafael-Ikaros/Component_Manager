@@ -48,6 +48,20 @@ class MovementsVisibilityUiTest {
         movementType = "outbound",
     )
 
+    @Test fun fractionalFilamentMovementKeepsUnitsInTheUpstreamRecordLayout() {
+        val filament = active.copy(inventoryType = "filament", quantity = 0,
+            quantityText = "0.75", quantityUnit = "g", movementType = "outbound")
+        assertEquals(listOf(filament), visibleMovementsForActiveComponents(listOf(filament), emptySet(), false))
+        compose.setContent {
+            MaterialTheme {
+                ProvideComponentVaultStrings(runtimeComponentVaultStrings()) {
+                    VaultMovementLogRow(filament, emptyList())
+                }
+            }
+        }
+        compose.onNodeWithText("-0.75 g").assertIsDisplayed()
+    }
+
     @Test fun transferDetailShowsMovedQuantityAndLocationNames() {
         val transfer = active.copy(movementType = "transfer", quantity = 1,
             locationId = "slot-b", destinationLocationId = "slot-a", note = "Bench restock")

@@ -1,135 +1,141 @@
-# Docker Compose 部署
+# Docker 单容器部署
 
-这里使用已发布的镜像部署 API 和可选管理台。只想在群晖界面点选镜像和创建容器时，使用[群晖手动部署](docker-manual.md)。普通部署无需 Docker socket，首次管理员密钥从网页设置。
+按环境选择：[1Panel 面板部署](1panel-deployment.md) · [普通 Docker 容器 / docker run](docker-standalone.md) · [群晖 Container Manager](docker-manual.md)。本篇侧重 Docker Compose。
 
-## 1. 准备并启动
+当前推荐部署方式为 **一个 `app` 容器同时运行 API 与 Web 管理台**。同一容器监听两个端口：`8787` 提供 Android/Windows 客户端及 API 访问，`80` 提供浏览器管理台。宿主机默认映射为 `8787:8787` 和 `8081:80`。
 
-将[统一镜像模板](../docker-compose.hub.yml)保存为 `docker-compose.hub.yml`，放在固定的部署目录里，再选择渠道。
+可选的网页更新器 `updater` 仍可使用独立辅助容器。它只负责通过 Docker Compose 更新 `app`，不承载 API 或 Web，也不是正常库存运行所必需的。
 
-| 渠道 | 新建部署的镜像设置 |
+## 1. Docker Hub Compose 部署
+
+下载本仓库的 `docker-compose.hub.yml`，与 `.env` 放在同一目录。最简单的正式版部署：
+
+```sh
+docker compose -f docker-compose.hub.yml pull
+docker compose -f docker-compose.hub.yml up -d
+docker compose -f docker-compose.hub.yml ps
+```
+
+开发版在 `.env` 中设置：
+
+```dotenv
+COMPONENT_VAULT_DOCKER_CHANNEL=dev
+```
+
+也可以固定版本：
+
+```dotenv
+COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:0.7.11
+```
+
+`COMPONENT_VAULT_IMAGE` 优先于渠道变量。单容器模板只有 `app` 一个应用服务，不再设置 `api`、`admin-web` 服务，也不需要 `--profile web`。
+
+首次启动后：
+
+- Web 管理台：`http://NAS地址:8081/`
+- API 健康检查：`http://NAS地址:8787/health`
+- 服务器首次设置：`http://NAS地址:8787/setup`
+
+首次设置管理员用户名、密码和 API Token。Web 配置中的管理台来源填写浏览器实际打开的地址，例如 `http://NAS地址:8081`。Android 继续使用 `http://NAS地址:8787` 作为服务器地址。
+
+## 2. 从源码构建
+
+在项目根目录执行：
+
+```sh
+docker compose up -d --build
+docker compose ps
+```
+
+本地模板也只创建一个 `app` 服务。数据库、账户数据、照片、配置和日志保存在 `component_vault_data` 命名卷的 `/data` 中。
+
+如需映射到宿主机目录，修改 `docker-compose.yml`：
+
+```yaml
+services:
+  app:
+    volumes:
+      - ./data:/data
+```
+
+确保宿主机目录对容器进程可写。首次运行前可以先创建目录。
+
+## 3. 端口及环境变量
+
+| 宿主机端口 | 容器端口 | 用途 |
+| --- | --- | --- |
+| `8787` | `8787` | API、Android 同步、客户端登录 |
+| `8081` | `80` | Web 管理台 |
+
+宿主机端口可以更改，容器端口保持不变。两个端口由同一个容器发布。
+
+常见环境变量：
+
+| 变量 | 用途 |
 | --- | --- |
-| 正式版 0.7.9 起 | 默认使用统一镜像 `latest`，无需 `.env` |
-| 开发版 | 同目录的 `.env` 填一行 `COMPONENT_VAULT_DOCKER_CHANNEL=dev` |
+| `API_TOKEN` | 可选管理员 API Token 覆盖；新安装建议在 `/setup` 初始化 |
+| `ADMIN_WEB_URL` | Web 管理台公开地址 |
+| `ADMIN_WEB_ORIGINS` | 允许访问 API 的浏览器来源 |
+| `WEB_INVENTORY_ENABLED` | 是否允许 Web 执行库存写入 |
+| `CONFIG_PATH` | 部署配置文件路径覆盖 |
+| `LOG_DIR` | 服务日志目录覆盖 |
 
-### 使用统一镜像
+新安装建议通过 `/setup` 配置。不要将密钥提交到版本库或公开反馈中。
 
-API 和 Web 共用同一个镜像，模板为 Web 设置 `command: [web]`，API 使用镜像默认命令。固定到 0.7.9 时，在 `.env` 中填写 `COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:0.7.9`。固定镜像地址优先于渠道变量。
+## 4. Watchtower 自动拉取
 
-旧配套镜像项目可以先用原模板更新 `latest / web-latest`。若改用统一模板，保留原项目名、网络、端口、自定义环境设置和 `/data` 来源，再清除残留的 `COMPONENT_VAULT_WEB_IMAGE` 覆盖。旧模板的 `web-latest` 容器换用 `latest` 时，记得添加 `command: [web]`。
-
-### 启动服务
-
-在部署目录执行：
-
-```sh
-docker compose -f docker-compose.hub.yml --profile web pull
-docker compose -f docker-compose.hub.yml --profile web up -d
-docker compose -f docker-compose.hub.yml --profile web ps
-```
-
-只想使用客户端同步时，省略 `--profile web`，只启用 API。群晖通过界面启动 Compose 项目时，见[第 2 节](#2-在群晖部署-compose-项目)。
-
-打开 `http://服务器地址:8787/health`，确认 `"status":"ok"`，再到 `http://服务器地址:8787/setup` 生成或填写管理员密钥。如果部署了 Web，在同一页填写管理台地址 `http://服务器地址:8081/` 和允许来源 `http://服务器地址:8081`。保存后，打开管理台，用 `http://服务器地址:8787` 和刚设置的密钥登录。Android 同样使用 API 地址及对应的账户密钥。
-
-新安装的设置保存在 `/data/config.json`。已有部署继续使用原密钥和数据卷。普通用户由管理员创建并分配独立密钥。[账户管理](accounts.md)
-
-### 更新 API 和 Web
-
-先按[第 6 节](#6-升级前备份与回退)备份。继续使用原项目名、原模板和数据挂载。若模板固定了版本，先将其中的固定标签改成目标版本。更新 API 和已部署的 Web 时，在原项目目录执行：
+可选覆盖模板只需针对 `app` 标记更新标签：
 
 ```sh
-docker compose -f docker-compose.hub.yml --profile web pull api admin-web
-docker compose -f docker-compose.hub.yml --profile web up -d api admin-web
-docker compose -f docker-compose.hub.yml --profile web ps
+docker compose -f docker-compose.hub.yml -f docker-compose.watchtower.yml up -d
 ```
 
-只部署 API 时，去掉 `--profile web` 和 `admin-web`。群晖用户可按[在群晖更新现有项目](#在群晖更新现有项目)操作。已配置 [Updater](server-web-update.md) 的项目也可通过网页更新 API 和 Web。
+Watchtower 默认每天检查一次。启用后它会更新单一 `app` 容器，无需分别更新 API 和 Web。
 
-更新后直连 API 的 `/health` 检查 `version` 和 `revision`，再登录 Web，在「关于服务端」核对两个版本与实际连接的 API 地址。dev.31 的页面显示 `dw31`。如果读到旧版本，按[版本排查步骤](docker-manual.md#核对-web-和-api-版本)核对容器和连接目标。需要切换渠道时见[渠道切换](docker-channels.md)。
+## 5. 可选网页更新器
 
-<a id="watchtower-updates"></a>
+如需在 Web「设置 → 关于服务端」触发 Compose 更新，使用：
 
-### 可选的 Watchtower 自动更新
-
-Watchtower 定期跟随容器当前使用的标签。只在已备份并愿意授予 Docker 守护进程访问权限时使用，同一个 API/Web 不同时交给 Watchtower 和网页 Updater。
-
-把 [Watchtower 覆盖模板](../docker-compose.watchtower.yml) 放到原项目目录，核对 API 和 Web 使用同一渠道。
-
-```sh
-docker compose -f docker-compose.hub.yml -f docker-compose.watchtower.yml --profile web config --quiet
-docker compose -f docker-compose.hub.yml -f docker-compose.watchtower.yml --profile web up -d
-docker compose -f docker-compose.hub.yml -f docker-compose.watchtower.yml --profile web logs --tail=100 watchtower
+```dotenv
+COMPOSE_PROJECT_NAME=component-vault
+COMPONENT_VAULT_DEPLOY_DIR=/绝对路径/component-vault
+COMPONENT_VAULT_DOCKER_CHANNEL=latest
 ```
 
-只部署 API 时省略 `--profile web`。使用过 `-p 项目名` 的部署继续使用原项目名。群晖界面使用单文件时，将覆盖模板中的标签和服务合并到原 YAML。模板只让 Watchtower 更新带 `com.centurylinklabs.watchtower.enable=true` 的容器，默认每天检查一次。实际更新后核对 API 版本和 Web 登录。停用时从原项目移除服务和相应标签，保留数据卷。
+使用 `docker-compose.hub-web-update.yml` 启动。此模板包含 `app` 和可选的 `updater` 两个容器。Updater 需要挂载 Docker socket、部署目录和任务状态卷，因此只有接受 Docker 管理权限时才启用。普通部署无需安装它。
 
-## 2. 在群晖部署 Compose 项目
+## 6. 从旧版 API/Web 双容器迁移到单容器
 
-1. 在 File Station 创建项目目录，例如 `/volume1/docker/component-manager`。放入第 1 节选定的模板，使用开发版时把 `.env` 放在同一目录。
-2. 在 Container Manager 的「项目」创建项目，选择上一步的路径和模板。若要同时启用 Web，在 YAML 编辑器中删除 `admin-web` 下的 `profiles:` 和紧随其后的 `- web`，保留 `8081:80` 和模板的启动命令。
-3. 默认使用命名卷 `component_vault_data`。**新安装**需要在 File Station 查看数据时，可先建好 `data` 子目录，把 API 的挂载改成以下内容。已有部署继续使用原挂载，切换到空路径会打开新库存。
+迁移前先安排维护窗口并备份完整 `/data`，包括数据库、`config.json`、`users/`、照片目录和 SQLite 辅助文件。记录原 Compose 项目名、`.env`、宿主机数据卷/目录及自定义端口。
 
-   ```yaml
-   services:
-     api:
-       volumes:
-         - /volume1/docker/component-manager/data:/data
+**Compose 部署：**
+
+1. 停止旧项目并移除旧容器，但不要删除命名卷：
+   ```sh
+   docker compose -f 原docker-compose.yml down
    ```
+   不要添加 `-v` 或 `--volumes`。
+2. 将原项目目录中的 Compose 文件替换为新版 `docker-compose.hub.yml`，保留原项目名和 `/data` 数据来源。若使用宿主机目录挂载，保持原路径不变。
+3. 将 `.env` 中镜像配置改为单一 `COMPONENT_VAULT_IMAGE`。旧的 `COMPONENT_VAULT_WEB_IMAGE` 不再需要。
+4. 检查解析结果并启动：
+   ```sh
+   docker compose -f docker-compose.hub.yml config
+docker compose -f docker-compose.hub.yml pull
+docker compose -f docker-compose.hub.yml up -d --remove-orphans
+   ```
+5. 确认 Compose 只显示一个应用服务 `app`，检查 `/health`、Web 登录、Android 同步和库存记录。
 
-4. 部署后在「容器」确认 API 已运行。若启用了 Web，再检查 Web 容器。按第 1 节完成 `/setup` 和 Web 登录。
+保持原 Compose 项目名可复用原有项目命名卷。若改了项目名或卷名，必须显式映射旧数据卷，不能让应用启动在新建空卷上。
 
-### 在群晖更新现有项目
+**群晖独立容器部署：**停止并删除旧 API 与 Web 容器本体，保留 `/data` 的宿主目录或 Docker 卷。用同一个新镜像创建一个容器，映射 `8787 → 8787` 和 `8081 → 80`，并将原有数据目录以读写方式挂载到 `/data`。Entrypoint 保持镜像默认值，命令留空，默认会同时启动 API 和 Web。
 
-1. 停止 API，按[备份步骤](#6-升级前备份与回退)保存原项目的数据。固定版本需要先修改项目目录里的镜像配置，再在「映像」下载目标标签。同一浮动标签有可用更新时，可通过「操作 → 更新」拉取。[群晖映像管理](https://kb.synology.com/en-us/DSM/help/ContainerManager/docker_image?version=7)
-2. 进入原项目，保留原项目名、路径、端口和数据挂载。修改过 YAML 时，从「详情 → YAML 配置」保存并重新部署。只更新同名镜像时，在项目的「操作」中选「构建」，完成后启动项目。单点「重新启动」只会重启已有容器。[群晖项目管理](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)
-3. 按[版本核对步骤](docker-manual.md#核对-web-和-api-版本)确认 API 和 Web 已运行目标镜像，再检查原账户与库存。
+迁移前后的容器数变化不会影响数据库结构。若首次设置页面重新出现或库存为空，应立即停止写入并检查 `/data` 是否指向原数据目录。
 
-| `/data` 中的文件 | 用途 |
-| --- | --- |
-| `component_vault.db` | 管理员库存、账户登记信息和 MQTT 配置 |
-| `users/<账户ID>.db` | 普通账户库存 |
-| `config.json` | 管理员密钥、Web 地址和允许来源等 |
-| 数据库文件旁的 `.photos/` 目录 | 对应账户的已同步原图 |
-| `logs/server.log` | 滚动运行日志，也可在 DSM 的容器日志页查看输出 |
-
-## 3. 环境变量和网页配置的优先级
-
-新安装优先通过 `/setup` 设置管理员密钥、管理台地址、允许来源和 Web 写入。已有部署若设置非空的 `API_TOKEN`、`ADMIN_WEB_URL`、`ADMIN_WEB_ORIGINS` 或 `WEB_INVENTORY_ENABLED`，对应的网页字段受环境变量控制。重建容器前应确认需要保留的设置已经保存，避免密钥或允许来源失效。
-
-Web 与 API 使用同一主机名和协议，端口可以不同。允许来源填写实际打开 Web 页面的 `协议://主机:端口`，例如 `http://nas:8081`。管理台以 `POST /auth/session` 换取 API 会话 Cookie，浏览器只将 API 地址保存在 localStorage。反向代理部署请保留 `/auth/*`、`/admin-api/*` 和 `/health` 等 API 路径。
-
-MQTT 配置保存在 SQLite，优先于 MQTT 环境默认值，按网页提示重启 API 后生效。嘉立创公开目录查询无需 OpenAPI 凭据。高级环境变量须明确传入 API 容器，单独写在宿主 `.env` 中不会自动传递。[高级配置](runbook.md#environment-variables)
-
-自 dev.31 起，构建版本随镜像发布。`.env` 中的渠道键和镜像地址决定部署目标，`/health` 返回当前运行的 API 版本。
-
-## 4. API Token 在哪里
-
-- 首次配置页保存的管理员密钥在 `/data/config.json` 的 `API_TOKEN` 字段。已设非空环境变量的部署以环境变量为准。
-- 普通账户使用自身的密钥。管理员可在 Web 的「账户管理」创建、停用或重置账户，密钥在创建和重置时展示。[账户管理](accounts.md)
-- 直接从已运行的 Compose API 容器核对当前生效的管理员密钥，可在私有终端执行以下命令。请勿将输出放入故障反馈。
+## 7. 更新单容器
 
 ```sh
-docker compose -f docker-compose.hub.yml exec api python -c 'from app.config import get_settings; print(get_settings().api_token)'
+docker compose -f docker-compose.hub.yml pull
+docker compose -f docker-compose.hub.yml up -d
 ```
 
-源码 Compose 省略 `-f docker-compose.hub.yml`。群晖已将 `/data` 映射到宿主目录时，可以在 File Station 查看配置文件。
-
-## 5. 401 与忘记 Token
-
-先确认客户端访问的是 API 的地址，并使用当前账户密钥。管理员忘记密钥时，可通过有权限的容器或宿主数据目录核对生效来源。环境变量管理的密钥需更新原部署配置后重建 API。重置会使旧密钥失效，库存仍保存在原数据目录。
-
-极早期没有配置文件的旧库存可能仍使用旧默认密钥 `change-me`。这是升级兼容，适用于确实沿用旧默认值的部署。全新部署需要首次设置。
-
-## 6. 升级前备份与回退
-
-停 API 后备份完整 `/data`，包括各账户数据库和 SQLite 辅助文件、`config.json`、照片目录。另存 Compose、`.env`、原项目名和挂载来源。使用命名卷的部署继续使用原卷。将原卷改为空宿主目录不会自动迁移数据。
-
-恢复时使用能读取备份格式的版本，检查账户、照片和库存。切换镜像本身不会回退数据库。客户端仍未同步的库存变更和 BOM 预设需要单独备份。
-
-## 7. 客户端提示“服务端版本过老”或无法确认账户身份
-
-1. 核对客户端填的是 API 地址，例如 `http://nas:8787`，不带 `/setup`。先访问该地址的 `/health`，用 `version` 和 `revision` 核对实际部署。
-2. 运行客户端「测试连接」。`/auth/me` 返回 404 时，检查 API 版本和反向代理。返回 HTML 时检查是否填成 Web 地址或命中代理错误页。若直连 API 成功，域名失败，核对代理是否转发 `/auth/*`、`/sync/*` 和 `/health`。
-3. `401` 时核对账户密钥是否有效、账户是否启用。遇到账户绑定不匹配，先恢复原工作区使用的服务器和账户，或按[账户指南](accounts.md)迁移本地库存。
-
-若镜像标签已更新但实际版本未变，确认项目没有固定到旧镜像，再从原部署目录拉取并重建。独立容器参照[群晖手动更新](docker-manual.md#5-手动更新或切换渠道)。
+若固定版本，只需调整 `.env` 中的 `COMPONENT_VAULT_IMAGE`。更新前建议备份完整 `/data`，更新后核对 `/health` 中的版本和提交号，并验证 Web 登录与客户端同步。

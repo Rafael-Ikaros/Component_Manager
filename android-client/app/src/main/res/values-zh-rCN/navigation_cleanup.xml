@@ -9,7 +9,7 @@
     <string name="import_menu_manual">手动录入</string>
     <string name="import_menu_manual_hint">适用于没有可用条码或商城资料的元件</string>
     <string name="settings_inventory_data">库存与数据</string>
-    <string name="settings_locations_title">管理库位</string>
-    <string name="settings_locations_hint">创建独立库位、维护库位名称</string>
-    <string name="settings_backup_hint">导出 Excel 备份，恢复或迁移库存</string>
+    <string name="settings_locations_title">管理仓库树</string>
+    <string name="settings_locations_hint">管理元件、耗材和其他零件的分类层级</string>
+    <string name="settings_backup_hint">管理本机 PACK 完整备份和 Excel 表格备份</string>
 </resources>

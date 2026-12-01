@@ -257,7 +257,7 @@ class SettingsDraftUiTest {
         compose.onNodeWithTag("settings_detail_list").performScrollToNode(hasText(saveLabel))
         compose.onNodeWithText(saveLabel).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("https://draft.example", savedUrl) }
-        val syncLabel = context.getString(R.string.action_sync_now)
+        val syncLabel = context.getString(R.string.transfer_push)
         compose.onNodeWithTag("settings_detail_list").performScrollToNode(hasText(syncLabel))
         compose.onNodeWithText(syncLabel).assertIsDisplayed()
     }
@@ -322,8 +322,11 @@ class SettingsDraftUiTest {
         compose.onNodeWithTag("primary-server-url").performTextReplacement("https://updated.example")
         details.performScrollToNode(hasText(testLabel))
         compose.onNodeWithTag("settings_connection_feedback").assertDoesNotExist()
-        val syncLabel = context.getString(R.string.action_sync_now)
+        val syncLabel = context.getString(R.string.transfer_push)
         compose.onNodeWithTag("settings_detail_list").performScrollToNode(hasText(syncLabel))
         compose.onNodeWithText(syncLabel).assertIsNotEnabled()
+        val pullLabel = context.getString(R.string.transfer_pull)
+        compose.onNodeWithTag("settings_detail_list").performScrollToNode(hasText(pullLabel))
+        compose.onNodeWithText(pullLabel).assertIsNotEnabled()
     }
 }

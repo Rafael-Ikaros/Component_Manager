@@ -63,6 +63,7 @@ def test_round_trip_lww_tombstones_retry_and_inventory_unchanged(client):
 
 
 def test_account_isolation_auth_binding_and_cookie_read(client):
+    assert client.put("/admin-api/accounts/warehouse-access", headers=ADMIN, json={"shared": False}).status_code == 200
     assert _sync(client, [], {}).status_code == 401
     accounts = [client.post("/admin-api/accounts", headers=ADMIN, json={"name": name}).json()
                 for name in ("Alice", "Bob")]

@@ -13,6 +13,7 @@ import com.componentvault.android.model.InventoryStockFilter
 import com.componentvault.android.model.OverviewUiState
 import com.componentvault.android.model.StockMovementRecord
 import com.componentvault.android.model.StorageLocationRecord
+import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.model.officialRclSpecificationSummary
 
 /** Builds the inventory and overview screens from one loaded repository snapshot. */
@@ -22,6 +23,8 @@ internal class InventoryStateProjector(
     private val issuedQuantities: Map<String, Long>,
     private val locations: List<StorageLocationRecord>,
     private val allocations: List<ComponentAllocationRecord>,
+    private val warehouseFilter: WarehouseTreeRepository.ComponentFilterSnapshot =
+        WarehouseTreeRepository.ComponentFilterSnapshot(emptyList(), emptyMap(), emptySet()),
 ) {
     private val allocationsByComponent by lazy { allocations.groupBy { it.componentId } }
 
@@ -34,6 +37,7 @@ internal class InventoryStateProjector(
             .sortedWith(compareBy<ComponentRecord> { it.quantity }.thenBy { it.name.lowercase() })
             .take(6)
             .map(::listItem),
+        lowStockTypedItems = snapshot.typedLowStockItems,
         recentMovements = movements.take(8),
     )
 
@@ -47,13 +51,26 @@ internal class InventoryStateProjector(
         return InventoryScreenUiState(
             totalComponentCount = components.count { !it.deleted },
             filters = filters,
-            availableCategories = CategoryFilterSemantics.options(components.map { it.category }),
-            availableLocations = (locations.filterNot { it.deleted }.map { it.id } +
+            availableCategories = if (warehouseFilter.hasTree) {
+                (warehouseFilter.categories + if (components.any { !it.deleted && it.id !in warehouseFilter.categoryByComponentId }) listOf("待分配分类") else emptyList())
+                    .distinct().sortedBy { it.lowercase() }
+            } else CategoryFilterSemantics.options(components.map { it.category }),
+            availableLocations = if (warehouseFilter.hasTree) {
+                // Show only packages present in the selected first-level category.
+                // The selected package value itself is kept by the view model when
+                // the category changes, so the filters remain independent.
+                components.filterNot { it.deleted }.filter { component ->
+                    filters.category.isNullOrBlank() ||
+                        (warehouseFilter.categoryByComponentId[component.id] ?: "待分配分类")
+                            .equals(filters.category, ignoreCase = true)
+                }.map { it.packageName.trim() }
+                    .filter(String::isNotBlank).distinctBy { it.lowercase() }
+                    .sortedBy { it.lowercase() }
+            } else (locations.filterNot { it.deleted }.map { it.id } +
                 components.filterNot { it.deleted }.map { it.location } +
                 allocations.filter { it.quantity > 0 && it.componentId in activeComponentIds }
                     .map { it.locationId })
-                .filter { it.isNotBlank() }
-                .distinct().sortedBy { it.lowercase() },
+                .filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() },
             list = InventoryListUiState(
                 items = filtered.map(::listItem),
                 selectedComponentId = selected?.id,
@@ -87,16 +104,26 @@ internal class InventoryStateProjector(
         val filtered = components.filter { component ->
             val matchesLowStock = filters.stockFilter != InventoryStockFilter.LowStock || component.isLowStock
             val matchesQuery = InventorySearch.matches(component, filters.query)
+            val componentCategory = if (warehouseFilter.hasTree) {
+                warehouseFilter.categoryByComponentId[component.id] ?: "待分配分类"
+            } else component.category
             val matchesCategory = filters.category.isNullOrBlank() ||
-                CategoryFilterSemantics.sameCategory(component.category, filters.category.orEmpty())
+                if (warehouseFilter.hasTree) componentCategory.equals(filters.category, ignoreCase = true)
+                else CategoryFilterSemantics.sameCategory(component.category, filters.category.orEmpty())
             val componentAllocations = allocationsByComponent[component.id].orEmpty()
-            val matchesLocation = filters.location.isNullOrBlank() ||
+            val selectedPackage = filters.location?.takeIf { selected ->
+                warehouseFilter.hasTree && components.any { !it.deleted && it.packageName.equals(selected, ignoreCase = true) }
+            }
+            val matchesLocation = filters.location.isNullOrBlank() || if (selectedPackage != null) {
+                component.packageName.equals(selectedPackage, ignoreCase = true)
+            } else {
                 (component.quantity == 0 && component.location == filters.location) ||
-                (if (componentAllocations.isEmpty()) {
-                    component.location == filters.location && component.quantity > 0
-                } else {
-                    componentAllocations.any { it.locationId == filters.location && it.quantity > 0 }
-                })
+                    (if (componentAllocations.isEmpty()) {
+                        component.location == filters.location && component.quantity > 0
+                    } else {
+                        componentAllocations.any { it.locationId == filters.location && it.quantity > 0 }
+                    })
+            }
             matchesLowStock && matchesQuery && matchesCategory && matchesLocation
         }
         return when (filters.sort) {
@@ -117,7 +144,9 @@ internal class InventoryStateProjector(
         id = component.id,
         name = component.name,
         sku = component.sku,
-        category = component.category,
+        category = if (warehouseFilter.hasTree) {
+            warehouseFilter.categoryByComponentId[component.id] ?: "待分配分类"
+        } else component.category,
         packageName = component.packageName,
         location = component.location,
         quantity = component.quantity,

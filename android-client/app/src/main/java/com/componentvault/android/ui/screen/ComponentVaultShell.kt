@@ -1,5 +1,13 @@
 package com.componentvault.android.ui.screen
 
+import androidx.activity.compose.BackHandler
+
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -9,15 +17,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,6 +66,7 @@ import com.componentvault.android.ui.theme.VaultPageTitle
 import com.componentvault.android.model.InventorySortOption
 import com.componentvault.android.model.InventoryStockFilter
 import com.componentvault.android.model.InventoryUiState
+import com.componentvault.android.model.ComponentLabelSeed
 
 @Composable
 internal fun ComponentVaultAppShell(
@@ -82,6 +85,9 @@ internal fun ComponentVaultAppShell(
     onAddComponent: () -> Unit,
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
+    onPrintInventoryGroupLabel: (String, String) -> Unit = { _, _ -> },
+    onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
+    onTypedInventoryChanged: () -> Unit = {},
     onOpenBluetoothPrint: () -> Unit = {},
     onPrintSelectedComponents: ((List<String>) -> Unit)? = null,
     onEditComponent: (String) -> Unit,
@@ -108,6 +114,7 @@ internal fun ComponentVaultAppShell(
     onOpenMovementDetail: (String) -> Unit,
     onOpenSettingsHome: () -> Unit,
     onOpenSyncSettings: () -> Unit,
+    onOpenQuotePricingSettings: () -> Unit = {},
     selectedSettingsSection: SettingsSection?,
     onBackFromSettingsSection: () -> Unit,
     settingsContent: @Composable (PaddingValues) -> Unit,
@@ -131,6 +138,9 @@ internal fun ComponentVaultAppShell(
         onAddComponent = onAddComponent,
         onImportComponent = onImportComponent,
         onGenerateLabel = onGenerateLabel,
+        onPrintInventoryGroupLabel = onPrintInventoryGroupLabel,
+        onPrintTypedItemLabel = onPrintTypedItemLabel,
+        onTypedInventoryChanged = onTypedInventoryChanged,
         onOpenBluetoothPrint = onOpenBluetoothPrint,
         onPrintSelectedComponents = onPrintSelectedComponents,
         onEditComponent = onEditComponent,
@@ -157,6 +167,7 @@ internal fun ComponentVaultAppShell(
         onOpenMovementDetail = onOpenMovementDetail,
         onOpenSettingsHome = onOpenSettingsHome,
         onOpenSyncSettings = onOpenSyncSettings,
+        onOpenQuotePricingSettings = onOpenQuotePricingSettings,
         selectedSettingsSection = selectedSettingsSection,
         onBackFromSettingsSection = onBackFromSettingsSection,
         settingsContent = settingsContent,
@@ -184,6 +195,9 @@ internal fun ComponentVaultAppShellContent(
     onAddComponent: () -> Unit,
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
+    onPrintInventoryGroupLabel: (String, String) -> Unit = { _, _ -> },
+    onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
+    onTypedInventoryChanged: () -> Unit = {},
     onOpenBluetoothPrint: () -> Unit = {},
     onPrintSelectedComponents: ((List<String>) -> Unit)? = null,
     onEditComponent: (String) -> Unit,
@@ -210,6 +224,7 @@ internal fun ComponentVaultAppShellContent(
     onOpenMovementDetail: (String) -> Unit,
     onOpenSettingsHome: () -> Unit,
     onOpenSyncSettings: () -> Unit,
+    onOpenQuotePricingSettings: () -> Unit = {},
     selectedSettingsSection: SettingsSection? = null,
     onBackFromSettingsSection: () -> Unit = {},
     settingsContent: @Composable (PaddingValues) -> Unit = {},
@@ -240,14 +255,19 @@ internal fun ComponentVaultAppShellContent(
     }
     val effectiveSnackbarHostState = snackbarHostState ?: remember { SnackbarHostState() }
     val destinationStateHolder = rememberSaveableStateHolder()
+    val quotePageVisible = rememberSaveable(destination) { mutableStateOf(false) }
+    BackHandler(enabled = quotePageVisible.value) { quotePageVisible.value = false }
     val inventorySelectionMode = rememberSaveable { mutableStateOf(false) }
 
     val topBar: @Composable () -> Unit = {
         VaultScreenHeader(
-            title = title,
-            caption = caption,
-            onBack = onBackFromSettingsSection.takeIf { settingsDetail != null },
+            title = if (quotePageVisible.value) androidx.compose.ui.res.stringResource(R.string.quote_calculator_title) else title,
+            caption = caption.takeUnless { quotePageVisible.value },
+            onBack = if (quotePageVisible.value) ({ quotePageVisible.value = false }) else onBackFromSettingsSection.takeIf { settingsDetail != null },
             actions = {
+                if (destination == InventoryDestination.FilamentInventory && !quotePageVisible.value) {
+                    androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = true }) { Text(androidx.compose.ui.res.stringResource(R.string.quote_calculator_action)) }
+                }
                 if (uiState.isBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             },
         )
@@ -278,7 +298,7 @@ internal fun ComponentVaultAppShellContent(
                 val label = strings.shell.destinationLabel(item)
                 item(
                     selected = destination == item,
-                    onClick = { onDestinationChange(item) },
+                    onClick = { quotePageVisible.value = false; onDestinationChange(item) },
                     icon = { Icon(item.icon, contentDescription = label) },
                     label = { Text(label) },
                     colors = navigationItemColors,
@@ -325,7 +345,9 @@ internal fun ComponentVaultAppShellContent(
         ) { padding ->
             Box(Modifier.fillMaxSize().then(pageEntranceMotion(destination))) {
                 destinationStateHolder.SaveableStateProvider(destination.name) {
-                    ShellContent(
+                    if (quotePageVisible.value) {
+                        FilamentQuoteWorkspaceScreen(modifier = Modifier.padding(padding))
+                    } else ShellContent(
                         contentPadding = padding,
                         uiState = uiState,
                         destination = destination,
@@ -341,6 +363,9 @@ internal fun ComponentVaultAppShellContent(
                         onOpenComponentDetail = onOpenComponentDetail,
                         onImportComponent = onImportComponent,
                         onGenerateLabel = onGenerateLabel,
+                        onPrintInventoryGroupLabel = onPrintInventoryGroupLabel,
+                        onPrintTypedItemLabel = onPrintTypedItemLabel,
+                        onTypedInventoryChanged = onTypedInventoryChanged,
                         onOpenBluetoothPrint = onOpenBluetoothPrint,
                         onPrintSelectedComponents = onPrintSelectedComponents,
                         onEditComponent = onEditComponent,
@@ -415,7 +440,7 @@ internal fun VaultScreenHeader(
 }
 
 @Composable
-private fun VaultBottomNavigation(
+internal fun VaultBottomNavigation(
     destination: InventoryDestination,
     onDestinationChange: (InventoryDestination) -> Unit,
 ) {
@@ -429,9 +454,15 @@ private fun VaultBottomNavigation(
         InventoryDestination.entries.forEach { item ->
             val selected = destination == item
             val label = strings.shell.destinationLabel(item)
+            val compactLabel = androidx.compose.ui.res.stringResource(when (item) {
+                InventoryDestination.Inventory -> R.string.navigation_component
+                InventoryDestination.FilamentInventory -> R.string.navigation_filament
+                InventoryDestination.PartsInventory -> R.string.navigation_parts
+                else -> item.labelResId
+            })
             val tint = if (selected) colors.primary else colors.onSurfaceVariant
             Column(
-                Modifier.weight(1f).heightIn(min = 55.dp)
+                Modifier.weight(if (item == InventoryDestination.Inventory) 1.35f else 1f).heightIn(min = 55.dp)
                     .selectable(selected, role = Role.Tab, onClick = { onDestinationChange(item) })
                     .semantics { contentDescription = label },
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -448,11 +479,12 @@ private fun VaultBottomNavigation(
                         InventoryDestination.Inventory -> R.drawable.v2_boxes
                         InventoryDestination.Movements -> R.drawable.v2_arrow_left_right
                         InventoryDestination.Settings -> R.drawable.v2_sliders_horizontal
+                        InventoryDestination.FilamentInventory -> R.drawable.v2_database
+                        InventoryDestination.PartsInventory -> R.drawable.v2_warehouse
                     }
                     Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
                 }
-                Text(label, color = tint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                CompactNavigationLabel(compactLabel, tint)
             }
         }
     }
@@ -475,6 +507,9 @@ private fun ShellContent(
     onOpenComponentDetail: (String) -> Unit,
     onImportComponent: () -> Unit,
     onGenerateLabel: (String) -> Unit,
+    onPrintInventoryGroupLabel: (String, String) -> Unit,
+    onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit,
+    onTypedInventoryChanged: () -> Unit,
     onOpenBluetoothPrint: () -> Unit,
     onPrintSelectedComponents: ((List<String>) -> Unit)?,
     onEditComponent: (String) -> Unit,
@@ -506,6 +541,22 @@ private fun ShellContent(
     onOpenInventory: () -> Unit,
 ) {
     when (destination) {
+        InventoryDestination.FilamentInventory -> TypedInventoryScreen(
+            contentPadding = contentPadding,
+            inventoryType = "filament",
+            onPrintGroupLabel = onPrintInventoryGroupLabel,
+            onPrintTypedItemLabel = onPrintTypedItemLabel,
+            onInventoryChanged = onTypedInventoryChanged,
+        )
+
+        InventoryDestination.PartsInventory -> TypedInventoryScreen(
+            contentPadding = contentPadding,
+            inventoryType = "parts",
+            onPrintGroupLabel = onPrintInventoryGroupLabel,
+            onPrintTypedItemLabel = onPrintTypedItemLabel,
+            onInventoryChanged = onTypedInventoryChanged,
+        )
+
         InventoryDestination.Inventory -> InventoryContent(
             contentPadding = contentPadding,
             uiState = uiState.inventory,
@@ -574,5 +625,22 @@ private fun ShellContent(
         )
 
         InventoryDestination.Settings -> settingsContent(contentPadding)
+    }
+}
+
+/** Fit the short label to each tab, including six-tab phone layouts. */
+@Composable
+private fun CompactNavigationLabel(label: String, tint: androidx.compose.ui.graphics.Color) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val availableWidth = with(density) { maxWidth.toPx() }.toInt() - 1
+        var fontSize = 12f
+        while (fontSize > 1f && measurer.measure(label, style = style.copy(fontSize = fontSize.sp), softWrap = false).size.width > availableWidth) {
+            fontSize -= 0.25f
+        }
+        Text(label, color = tint, style = style.copy(fontSize = fontSize.sp),
+            maxLines = 1, softWrap = false, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }

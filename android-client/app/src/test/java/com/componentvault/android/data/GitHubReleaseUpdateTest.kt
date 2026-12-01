@@ -83,6 +83,21 @@ class GitHubReleaseUpdateTest {
     }
 
     @Test
+    fun anotherRepositoryReleaseIsNotTrusted() {
+        val result = GitHubReleaseParser.parse(
+            releaseJson(pageUrl = "https://github.com/another-owner/Component_Manager/releases/tag/v0.3.10"),
+        )
+        assertIs<ReleaseCheckResult.InvalidReleaseLinks>(result)
+    }
+
+    @Test
+    fun anotherRepositoryApkIsNotTrusted() {
+        assertIs<ReleaseCheckResult.InvalidReleaseLinks>(GitHubReleaseParser.parse(
+            releaseJson(assetUrl = "https://github.com/another-owner/Component_Manager/releases/download/v0.3.10/component-vault-android-release.apk"),
+        ))
+    }
+
+    @Test
     fun draftAndPrereleaseResponsesAreNotEligible() {
         assertIs<ReleaseCheckResult.NoRelease>(GitHubReleaseParser.parse(releaseJson(draft = true)))
         assertIs<ReleaseCheckResult.NoRelease>(GitHubReleaseParser.parse(releaseJson(prerelease = true)))

@@ -108,7 +108,7 @@ internal fun OverviewContent(
             OverviewSectionHeading(strings.overview.metricLowStock,
                 stringResource(R.string.v2_overview_view_low_stock), onOpenLowStock)
         }
-        if (uiState.lowStockItems.isEmpty()) {
+        if (uiState.lowStockItems.isEmpty() && uiState.lowStockTypedItems.isEmpty()) {
             item {
                 Text(strings.common.emptyAllComponentsHealthy, color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
@@ -138,6 +138,19 @@ internal fun OverviewContent(
                         modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
                 }
                 HorizontalDivider(color = colors.outlineVariant)
+            }
+        }
+        items(uiState.lowStockTypedItems.take(3).size) { index ->
+            val item = uiState.lowStockTypedItems[index]
+            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(androidx.compose.ui.res.stringResource(if (item.inventoryType == "filament") com.componentvault.android.R.string.feature_filament_21 else com.componentvault.android.R.string.feature_parts_23),
+                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+                Text("${item.quantity} ${item.unit} / ${item.minimum} ${item.unit}",
+                    color = colors.error, style = MaterialTheme.typography.labelMedium)
             }
         }
         item {
