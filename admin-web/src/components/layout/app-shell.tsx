@@ -1,34 +1,36 @@
 import { useI18n } from "@/lib/i18n";
 import { Archive, ClipboardList, DatabaseZap, LayoutDashboard, LogOut, Package, Settings, ShieldCheck, UserRound } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, matchPath, useLocation } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BOM_PATH, BOM_PRESETS_PATH, hasBomPermission, isBomPath } from "@/lib/bom-navigation";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 
 const navigationItems = [
-  { to: "/dashboard", label: "概览", icon: LayoutDashboard },
-  { to: "/inventory", label: "元件库存", icon: DatabaseZap },
-  { to: "/inventory-types", label: "耗材库存", icon: Package },
-  { to: "/parts", label: "零件库存", icon: Archive },
-  { to: "/bom", label: "BOM 配料", icon: ClipboardList },
-  { to: "/bom-presets", label: "BOM 预设", icon: ClipboardList },
-  { to: "/sync", label: "同步", icon: ShieldCheck },
-  { to: "/settings", label: "设置", icon: Settings },
+  { to: "/dashboard", label: "概览", mobileLabel: "首页", icon: LayoutDashboard },
+  { to: "/inventory", label: "元件库存", mobileLabel: "元件", icon: DatabaseZap },
+  { to: "/inventory-types", label: "耗材库存", mobileLabel: "耗材", icon: Package },
+  { to: "/parts", label: "零件库存", mobileLabel: "零件", icon: Archive },
+  { to: BOM_PATH, label: "BOM 配料", mobileLabel: "BOM", icon: ClipboardList },
+  { to: BOM_PRESETS_PATH, label: "BOM 预设", mobileLabel: "BOM", icon: ClipboardList },
+  { to: "/sync", label: "同步", mobileLabel: "同步", icon: ShieldCheck },
+  { to: "/settings", label: "设置", mobileLabel: "设置", icon: Settings },
 ] as const;
 
 export function AppShell() {
   const { t, locale } = useI18n();
   const { identity, logout, session, logoutError } = useAuth();
   const { pathname } = useLocation();
-  const hasPermission = (permission: "inventory.read" | "bom.read") => identity?.role === "admin" || (identity?.permissions ?? []).includes(permission);
+  const canReadInventory = identity?.role === "admin" || identity?.permissions?.includes("inventory.read");
   const visibleNavigationItems = navigationItems.filter(({ to }) => {
     if (to === "/settings") return true;
-    if (to === "/bom" || to === "/bom-presets") return hasPermission("bom.read");
-    return hasPermission("inventory.read");
+    if (isBomPath(to)) return hasBomPermission(identity, "bom.read");
+    return canReadInventory;
   });
+  const mobileNavigationItems = visibleNavigationItems.filter(({ to }) => to !== BOM_PRESETS_PATH);
   const accountDialog = useRef<HTMLDialogElement>(null);
   const accountLabel = locale === "zh-CN" ? "当前账户" : "Current account";
 
@@ -119,19 +121,24 @@ export function AppShell() {
             {logoutError ? <p role="alert" className="mb-4 text-red-700">{t("退出失败，请重试。")}{logoutError}</p> : null}
             <Outlet />
           </main>
-          <nav aria-label={locale === "zh-CN" ? "主导航" : "Main navigation"} className="fixed inset-x-0 bottom-0 z-20 grid border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden" style={{ gridTemplateColumns: `repeat(${Math.max(1, visibleNavigationItems.length)}, minmax(0, 1fr))` }}>
-            {visibleNavigationItems.map(({ icon: Icon, label, to }) => (
-              <NavLink key={to} to={to} aria-label={t(label)} className={({ isActive }) =>
-                cn("flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring",
-                  isActive ? "text-primary" : "text-muted-foreground")}>
-                {({ isActive }) => <>
-                  <span className={cn("flex h-6 w-10 items-center justify-center rounded-lg", isActive && "bg-primary text-primary-foreground")}>
+          <nav aria-label={locale === "zh-CN" ? "主导航" : "Main navigation"} className="fixed inset-x-0 bottom-0 z-20 grid border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden" style={{ gridTemplateColumns: `repeat(${Math.max(1, mobileNavigationItems.length)}, minmax(0, 1fr))` }}>
+            {mobileNavigationItems.map(({ icon: Icon, label, mobileLabel, to }) => {
+              const currentPage = Boolean(matchPath({ path: to, end: true }, pathname));
+              const isActive = currentPage || (to === BOM_PATH && isBomPath(pathname));
+              return (
+                <Link key={to} to={to} aria-label={to === BOM_PATH ? "BOM" : t(label)}
+                  aria-current={currentPage ? "page" : isActive ? "location" : undefined}
+                  className={cn(
+                    "flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring",
+                    isActive ? "text-primary" : "text-muted-foreground",
+                  )}>
+                  <span className={cn("flex h-6 w-10 max-w-full items-center justify-center rounded-lg", isActive && "bg-primary text-primary-foreground")}>
                     <Icon className="h-4 w-4" aria-hidden="true" />
                   </span>
-                  <span>{to === "/bom" || to === "/bom-presets" ? "BOM" : t(label)}</span>
-                </>}
-              </NavLink>
-            ))}
+                  <span className="max-w-full truncate">{t(mobileLabel)}</span>
+                </Link>
+              );
+            })}
           </nav>
         </div>
       </div>

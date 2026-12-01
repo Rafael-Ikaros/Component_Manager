@@ -75,7 +75,7 @@ export function BomPresetsPage() {
         <CardDescription>{t("仅显示有效预设，删除记录保留用于同步。")}</CardDescription>
       </CardHeader>
       <CardContent className="pt-4 lg:pt-0">
-        {presets.length === 0 ? <p className="text-sm text-muted-foreground">{t("暂无已同步的 BOM 预设。请先在 Android 或 Windows 客户端保存并同步预设。")}</p> : <>
+        {presets.length === 0 ? <p className="text-sm text-muted-foreground">{t("暂无 BOM 预设。可在配料页保存，或在 Android 端保存后同步。")}</p> : <>
           <ul className="divide-y lg:hidden">
             {visiblePresets.map((preset) => (
               <li key={preset.id}>
