@@ -123,7 +123,7 @@ COMPONENT_VAULT_DOCKER_CHANNEL=latest
 docker compose -f docker-compose.hub.yml pull
 docker compose -f docker-compose.hub.yml up -d --remove-orphans
    ```
-5. 确认 Compose 只显示一个应用服务 `app`，检查 `/health`、Web 登录、Android 同步和库存记录。
+5. 确认 Compose 只显示一个应用服务 `app`，检查 `/health`、Web 登录、Android 同步和库存记录。旧版只有 Token 时，按[密码迁移步骤](accounts.md#从只有-api-token-的版本升级)设置密码。
 
 保持原 Compose 项目名可复用原有项目命名卷。若改了项目名或卷名，必须显式映射旧数据卷，不能让应用启动在新建空卷上。
 

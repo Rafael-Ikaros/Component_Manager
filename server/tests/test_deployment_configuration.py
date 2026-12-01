@@ -341,7 +341,9 @@ def test_legacy_business_database_keeps_old_default_token(deployment: Path) -> N
     get_settings.cache_clear()
     assert get_settings().api_token == "change-me"
     with TestClient(create_app()) as client:
-        assert client.get("/setup/status").json() == {"configured": True}
+        assert client.get("/setup/status").json() == {"configured": True, "legacy_admin_requires_token": True}
+        payload = {"legacy_admin_bootstrap": True, "admin_username": "vaultadmin", "admin_password": "fixture-only-password"}
+        assert client.post("/setup/config", headers={"Authorization": "Bearer change-me"}, json=payload).status_code == 409
 
 
 def test_unreadable_existing_database_is_not_treated_as_new(deployment: Path) -> None:
@@ -357,3 +359,35 @@ def test_validation_never_echoes_token(deployment: Path) -> None:
         response = client.post("/setup/config", json=_payload(secret))
     assert response.status_code == 422
     assert secret not in response.text
+
+
+def test_token_only_upgrade_sets_first_password_without_changing_config(deployment: Path) -> None:
+    original = {
+        "API_TOKEN": TOKEN,
+        "ADMIN_WEB_ORIGINS": ["http://nas.local:8081"],
+        "ADMIN_WEB_URL": "http://nas.local:8081",
+        "WEB_INVENTORY_ENABLED": True,
+    }
+    path = deployment / "config.json"
+    path.write_text(json.dumps(original), encoding="utf-8")
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    bootstrap = {
+        "legacy_admin_bootstrap": True,
+        "admin_username": "vaultadmin",
+        "admin_password": "upgrade-fixture-password",
+    }
+    with TestClient(create_app()) as client:
+        assert client.get("/setup/status").json() == {"configured": True, "legacy_admin_bootstrap": True}
+        assert 'id="legacyForm"' in client.get("/setup").text
+        changed = client.post("/setup/config", headers=auth, json=bootstrap)
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["admin_password_configured"] is True
+        assert client.get("/setup/status").json() == {"configured": True}
+        login = client.post("/auth/session", json={"username": bootstrap["admin_username"], "password": bootstrap["admin_password"]})
+        assert login.status_code == 200, login.text
+        assert client.get("/setup/config").status_code == 200
+        assert client.post("/setup/config", headers=auth, json=bootstrap).status_code == 409
+        assert client.get("/auth/me", headers=auth).status_code == 200
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert {field: saved[field] for field in original} == original
+    assert bootstrap["admin_password"] not in path.read_text(encoding="utf-8")

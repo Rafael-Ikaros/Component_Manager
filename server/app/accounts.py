@@ -120,21 +120,17 @@ def init_registry(settings: Settings) -> None:
         for column, definition in additions.items():
             if column not in existing:
                 connection.execute(f"ALTER TABLE accounts ADD COLUMN {column} {definition}")
-        rows = connection.execute("SELECT account_id,name,name_key,username_key,permissions_json FROM accounts").fetchall()
+        # Only accounts that predate the permissions column receive legacy
+        # defaults. A stored empty list is an explicit permissions choice.
+        if "permissions_json" not in existing:
+            connection.execute("UPDATE accounts SET permissions_json=?", (json.dumps(DEFAULT_USER_PERMISSIONS),))
+        rows = connection.execute("SELECT account_id,name FROM accounts WHERE username='' OR username_key=''").fetchall()
         for row in rows:
             username = str(row["name"])
-            permissions = row["permissions_json"]
-            try:
-                valid_permissions = json.loads(permissions)
-            except (TypeError, json.JSONDecodeError):
-                valid_permissions = []
-            if not valid_permissions:
-                valid_permissions = list(DEFAULT_USER_PERMISSIONS)
             connection.execute(
                 "UPDATE accounts SET username=CASE WHEN username='' THEN ? ELSE username END, "
-                "username_key=CASE WHEN username_key='' THEN ? ELSE username_key END, "
-                "permissions_json=? WHERE account_id=?",
-                (username, username.casefold(), json.dumps(valid_permissions), row["account_id"]),
+                "username_key=CASE WHEN username_key='' THEN ? ELSE username_key END WHERE account_id=?",
+                (username, username.casefold(), row["account_id"]),
             )
         connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_username ON accounts(username_key) WHERE username_key <> ''")
         connection.execute("""
@@ -159,11 +155,14 @@ def init_registry(settings: Settings) -> None:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS warehouse_access (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
-                shared INTEGER NOT NULL DEFAULT 1,
+                shared INTEGER NOT NULL DEFAULT 0,
                 generation INTEGER NOT NULL DEFAULT 0
             )
         """)
-        connection.execute("INSERT OR IGNORE INTO warehouse_access(id) VALUES(1)")
+        # The pre-sharing schema kept every account's warehouse separate.
+        # Explicitly seed isolation, including if an existing table has an older
+        # DEFAULT clause, but never overwrite a saved choice or its generation.
+        connection.execute("INSERT OR IGNORE INTO warehouse_access(id, shared) VALUES(1, 0)")
 
 
 def _server_id(connection: sqlite3.Connection) -> str:

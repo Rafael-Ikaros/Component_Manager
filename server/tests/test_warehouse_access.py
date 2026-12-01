@@ -1,4 +1,6 @@
+from contextlib import closing
 from io import BytesIO
+import sqlite3
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
@@ -47,8 +49,17 @@ def ids(client, headers):
     return {row["id"] for row in client.get("/sync/pull", headers=headers).json()["components"] if not row["deleted"]}
 
 
-def test_default_shared_inventory_respects_permissions_and_account_binding(client):
-    assert client.get(PATH, headers=ADMIN).json() == {"shared": True, "generation": 0}
+def test_fresh_warehouses_are_isolated(client):
+    assert client.get(PATH, headers=ADMIN).json() == {"shared": False, "generation": 0}
+    _, first = account(client, "Alice")
+    _, second = account(client, "Bob")
+    push(client, first, "alice-only")
+    assert ids(client, first) == {"alice-only"}
+    assert ids(client, second) == ids(client, ADMIN) == set()
+
+
+def test_opt_in_shared_inventory_respects_permissions_and_account_binding(client):
+    assert client.put(PATH, headers=ADMIN, json={"shared": True}).json() == {"shared": True, "generation": 1}
     alice, first = account(client, "Alice")
     _, second = account(client, "Bob")
     _, viewer = account(client, "Reader", ["inventory.read"])
@@ -62,6 +73,9 @@ def test_default_shared_inventory_respects_permissions_and_account_binding(clien
     assert client.get("/sync/pull", headers=first | {"X-Component-Vault-Account-Id": "admin"}).status_code == 403
     assert client.delete("/admin-api/accounts/" + alice["account_id"], headers=ADMIN).status_code == 200
     assert ids(client, second) == {"shared-part"}
+    with TestClient(create_app()) as restarted:
+        assert restarted.get(PATH, headers=ADMIN).json() == {"shared": True, "generation": 1}
+        assert ids(restarted, second) == {"shared-part"}
 
 
 def test_switch_preserves_independent_warehouses_sessions_and_persists(client):
@@ -94,7 +108,7 @@ def test_switch_invalidates_pending_upload_even_after_return_to_same_mode(client
     snapshot = client.get("/sync/inventory/snapshot", headers=headers).content
     with ZipFile(BytesIO(snapshot)) as archive:
         assert "manifest.json" in archive.namelist()
-    for shared in (False, True):
+    for shared in (True, False):
         assert client.put(PATH, headers=ADMIN, json={"shared": shared}).status_code == 200
     result = client.post("/sync/inventory/snapshot?mode=merge&expected_revision=" + revision,
                          headers=headers, files={"file": ("stock.pack", snapshot)})
@@ -105,6 +119,8 @@ def test_switch_invalidates_pending_upload_even_after_return_to_same_mode(client
 
 def test_shared_photos_are_not_removed_with_account(client):
     from hashlib import sha256
+
+    assert client.put(PATH, headers=ADMIN, json={"shared": True}).status_code == 200
     alice, headers = account(client, "Alice")
     payload = b"\x89PNG\r\n\x1a\nshared-photo"
     key = sha256(payload).hexdigest() + ".png"
@@ -139,3 +155,43 @@ def test_switch_during_upload_rejects_stale_authenticated_destination(client, sh
         client.app.dependency_overrides.pop(require_token)
     assert client.put(PATH, headers=ADMIN, json={"shared": shared}).status_code == 200
     assert ids(client, headers) == {"keep"}
+
+
+
+def test_legacy_registry_keeps_private_inventory_and_account_permissions(client):
+    from app.accounts import DEFAULT_USER_PERMISSIONS
+
+    alice, first = account(client, "Alice")
+    push(client, ADMIN, "admin-only")
+    push(client, first, "alice-only")
+    # Use the 0.7.9 registry schema while preserving account and inventory data.
+    with closing(sqlite3.connect(get_settings().database_path)) as db, db:
+        db.execute("DROP TABLE warehouse_access")
+        for column in ("permissions_json", "role", "password_hash", "password_salt", "username_key", "username"):
+            if column == "username_key":
+                db.execute("DROP INDEX idx_accounts_username")
+            db.execute(f"ALTER TABLE accounts DROP COLUMN {column}")
+
+    with TestClient(create_app()) as upgraded:
+        assert upgraded.get(PATH, headers=ADMIN).json() == {"shared": False, "generation": 0}
+        assert ids(upgraded, ADMIN) == {"admin-only"}
+        assert ids(upgraded, first) == {"alice-only"}
+        identity = upgraded.get("/auth/me", headers=first).json()
+        assert identity["account_id"] == alice["account_id"]
+        assert identity["username"] == "Alice"
+        assert set(identity["permissions"]) == set(DEFAULT_USER_PERMISSIONS)
+
+
+def test_explicit_empty_permissions_are_preserved_across_restarts(client):
+    created, created_headers = account(client, "No access", [])
+    assert created["permissions"] == []
+    default, patched_headers = account(client, "Default access")
+    assert default["permissions"]
+    patched = client.patch("/admin-api/accounts/" + default["account_id"], headers=ADMIN, json={"permissions": []})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["permissions"] == []
+
+    with TestClient(create_app()) as restarted:
+        for headers in (created_headers, patched_headers):
+            assert restarted.get("/auth/me", headers=headers).json()["permissions"] == []
+            assert restarted.get("/sync/pull", headers=headers).status_code == 403

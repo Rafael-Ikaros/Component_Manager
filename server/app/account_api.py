@@ -48,7 +48,7 @@ class AccountCreate(BaseModel):
     username: str | None = Field(default=None, min_length=3, max_length=120)
     password: str | None = Field(default=None, min_length=10, max_length=256)
     role: str = "user"
-    permissions: list[str] = Field(default_factory=list, max_length=32)
+    permissions: list[str] | None = Field(default=None, max_length=32)
 
     @field_validator("username")
     @classmethod
@@ -185,7 +185,7 @@ def post_account(draft: AccountCreate, settings: Settings = Depends(get_settings
     try:
         account, token = create_account(settings, draft.name, username=draft.username,
                                         password=draft.password, role=draft.role,
-                                        permissions=draft.permissions or None)
+                                        permissions=draft.permissions)
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return account | {"api_token": token}
