@@ -9,6 +9,7 @@ internal fun inventoryDiagnosticFields(state: InventoryScreenUiState): List<Pair
     "query_length" to state.filters.query.length,
     "query_active" to state.filters.query.isNotBlank(),
     "category_active" to !state.filters.category.isNullOrBlank(),
-    "location_active" to !state.filters.location.isNullOrBlank(),
+    "package_active" to !state.filters.packageName.isNullOrBlank(),
+    "location_active" to !state.filters.locationId.isNullOrBlank(),
     "stock" to state.filters.stockFilter,
 )

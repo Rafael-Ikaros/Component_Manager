@@ -35,6 +35,8 @@ data class InventoryScreenUiState(
     val filters: InventoryFiltersUiState = InventoryFiltersUiState(),
     val availableCategories: List<String> = emptyList(),
     val availableLocations: List<String> = emptyList(),
+    val availablePackages: List<String> = emptyList(),
+    val packageClearedForCategory: Boolean = false,
     val list: InventoryListUiState = InventoryListUiState(),
     val detail: InventoryDetailUiState = InventoryDetailUiState(),
     val storageLocations: List<StorageLocationRecord> = emptyList(),
@@ -46,7 +48,8 @@ data class InventoryFiltersUiState(
     val query: String = "",
     val stockFilter: InventoryStockFilter = InventoryStockFilter.All,
     val category: String? = null,
-    val location: String? = null,
+    val locationId: String? = null,
+    val packageName: String? = null,
     val sort: InventorySortOption = InventorySortOption.UpdatedNewest,
 )
 

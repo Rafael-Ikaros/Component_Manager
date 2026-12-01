@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import com.componentvault.android.model.InventoryFiltersUiState
 import com.componentvault.android.model.InventoryListItemUiState
 import com.componentvault.android.model.InventoryListUiState
 import com.componentvault.android.model.InventoryScreenUiState
@@ -95,5 +96,37 @@ class InventoryShortViewportUiTest {
             assertEquals(100, state.value.list.items.first().quantity)
             assertEquals(0, writes)
         }
+    }
+
+    @Test
+    fun emptyFilterResultOffersOneClickClear() {
+        val state = mutableStateOf(InventoryScreenUiState(
+            totalComponentCount = 1,
+            filters = InventoryFiltersUiState(query = "no match", locationId = "A01", packageName = "0603"),
+        ))
+        compose.setContent {
+            ProvideComponentVaultStrings(runtimeComponentVaultStrings()) {
+                MaterialTheme {
+                    Box(Modifier.width(320.dp).height(600.dp)) {
+                        InventoryContent(
+                            contentPadding = PaddingValues(), uiState = state.value, statusMessage = "",
+                            layoutMode = InventoryLayoutMode(
+                                widthClass = InventoryWidthClass.Compact, supportsListDetail = false,
+                                formPresentation = InventoryFormPresentation.FullScreenRoute,
+                                secondaryPanePresentation = InventorySecondaryPanePresentation.FullScreenRoute,
+                            ),
+                            onQueryChange = {}, onStockFilterChange = {}, onCategoryChange = {}, onLocationChange = {},
+                            onClearFilters = { state.value = state.value.copy(filters = InventoryFiltersUiState()) },
+                            onSortChange = {}, onSelectComponent = {}, onOpenComponentDetail = {}, onImportComponent = {},
+                            onGenerateLabel = {}, onEditComponent = {}, onRequestDeleteComponent = {}, onRecordMovement = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("inventory_list").performScrollToIndex(1)
+        compose.onNodeWithTag("inventory_clear_filters").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(InventoryFiltersUiState(), state.value.filters) }
+        compose.onNodeWithTag("inventory_clear_filters").assertDoesNotExist()
     }
 }

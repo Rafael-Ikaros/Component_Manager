@@ -629,6 +629,8 @@ internal fun ComponentVaultApp(
                         },
                         onCategoryChange = viewModel::updateCategoryFilter,
                         onLocationChange = viewModel::updateLocationFilter,
+                        onPackageChange = viewModel::updatePackageFilter,
+                        onClearFilters = viewModel::clearInventoryFilters,
                         onScanInventory = { inventoryScannerVisible = true },
                         onSortChange = viewModel::updateSort,
                         onSelectComponent = { componentId ->
