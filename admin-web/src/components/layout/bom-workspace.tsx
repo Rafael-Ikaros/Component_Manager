@@ -6,7 +6,7 @@ import { hasBomPermission } from "@/lib/bom-navigation";
 import { useI18n } from "@/lib/i18n";
 import { createRequestId } from "@/lib/request-id";
 
-export type BomLine = { id: string; sku: string; name: string; model: string; package_name: string; quantity_per_set: number; reference: string; component_id?: string | null; excluded?: boolean };
+export type BomLine = { id: string; sku: string; name: string; model: string; package_name: string; quantity_per_set: number; reference: string; component_id?: string | null; component_label?: string; excluded?: boolean };
 export const newBomLine = (): BomLine => ({ id: createRequestId(), sku: "", name: "", model: "", package_name: "", quantity_per_set: 1, reference: "" });
 
 export function BomWorkspace() {

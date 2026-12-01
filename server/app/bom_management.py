@@ -3,14 +3,16 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from io import BytesIO
 import json
+import re
 import sqlite3
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, model_validator
 
 from .admin.operations import _canonical_payload, _now_datetime_after, _require_version, AdminOperationConflict
 from .auth import require_token
+from .bom_matching import candidate_summary, load_inventory_matcher
 from .config import Settings, get_settings
 from .costs import movement_cost
 from .database import get_db
@@ -20,6 +22,7 @@ from .storage import load_allocations
 
 router = APIRouter(prefix="/admin-api/bom", tags=["bom-management"], dependencies=[Depends(require_token)])
 MAX_BOM_BYTES = 32 * 1024 * 1024
+_INT_LIMIT = 2**31 - 1
 
 
 class BomLineDraft(BaseModel):
@@ -44,6 +47,8 @@ class BomDraft(BaseModel):
         ids = [line.id for line in self.lines]
         if len(ids) != len(set(ids)):
             raise ValueError("BOM line IDs must be unique.")
+        if any(line.quantity_per_set * self.production_sets > _INT_LIMIT for line in self.lines):
+            raise ValueError("BOM demand exceeds the 32-bit integer range.")
         return self
 
 
@@ -52,23 +57,14 @@ class BomIssueDraft(BomDraft):
     expected_updated_at: dict[str, str] = Field(default_factory=dict)
 
 
-def _active_component(db: sqlite3.Connection, line: BomLineDraft):
-    if line.component_id:
-        return db.execute("SELECT * FROM components WHERE id=? AND deleted=0", (line.component_id,)).fetchone()
-    if line.sku:
-        row = db.execute("SELECT * FROM components WHERE sku=? AND deleted=0", (line.sku.strip(),)).fetchone()
-        if row is not None:
-            return row
-    terms = [line.model, line.name]
-    for term in terms:
-        if term and term.strip():
-            row = db.execute("SELECT * FROM components WHERE name=? AND deleted=0 ORDER BY updated_at DESC LIMIT 1", (term.strip(),)).fetchone()
-            if row is not None:
-                return row
-    return None
+@router.get("/candidates")
+def search_bom_candidates(q: str = Query(min_length=1, max_length=200),
+                          db: sqlite3.Connection = Depends(get_db)):
+    return {"items": [candidate_summary(row) for row in load_inventory_matcher(db).search(q)]}
 
 
 def _preview(db: sqlite3.Connection, draft: BomDraft) -> dict[str, object]:
+    matcher = load_inventory_matcher(db)
     output = []
     for line in draft.lines:
         requested = line.quantity_per_set * draft.production_sets
@@ -78,19 +74,30 @@ def _preview(db: sqlite3.Connection, draft: BomDraft) -> dict[str, object]:
                            "requested": requested, "excluded": True, "matched": False, "available": 0,
                            "shortage": 0, "component": None, "reference": line.reference})
             continue
-        component = _active_component(db, line)
+        match_status = "manual" if line.component_id else "unmatched"
+        candidates = []
+        if line.component_id:
+            component = matcher.by_id.get(line.component_id)
+            if component is None:
+                match_status = "stale_selection"
+        else:
+            kind, candidates = matcher.exact(line.sku, line.model, line.package_name)
+            component = candidates[0] if len(candidates) == 1 else None
+            match_status = kind if component is not None else "ambiguous" if candidates else "unmatched"
         if component is None:
             output.append({"line_id": line.id, "sku": line.sku, "name": line.name, "model": line.model,
                            "package_name": line.package_name, "quantity_per_set": line.quantity_per_set,
                            "requested": requested, "excluded": False, "matched": False, "available": 0,
-                           "shortage": requested, "component": None, "reference": line.reference})
+                           "shortage": requested, "component": None, "reference": line.reference,
+                           "match_status": match_status,
+                           "candidates": [candidate_summary(row) for row in candidates[:50]]})
             continue
         available = int(component["quantity"])
         allocations = [dict(item) for item in load_allocations(db, component["id"])] if component["inventory_managed"] else []
         output.append({"line_id": line.id, "sku": line.sku, "name": line.name, "model": line.model,
                        "package_name": line.package_name, "quantity_per_set": line.quantity_per_set,
                        "requested": requested, "excluded": False, "matched": True, "available": available,
-                       "shortage": max(0, requested - available), "component": {
+                       "shortage": max(0, requested - available), "match_status": match_status, "component": {
                            "id": component["id"], "sku": component["sku"], "name": component["name"],
                            "category": component["category"], "package_name": component["package_name"],
                            "updated_at": component["updated_at"], "inventory_managed": bool(component["inventory_managed"]),
@@ -119,9 +126,64 @@ def _preview(db: sqlite3.Connection, draft: BomDraft) -> dict[str, object]:
         "matched_count": sum(1 for line in output if line["matched"]),
         "unmatched_count": sum(1 for line in output if not line["matched"] and not line["excluded"]),
         "shortage_count": sum(1 for line in output if line["shortage"] > 0),
-        "can_issue": all(line["shortage"] == 0 for line in output),
+        "can_issue": bool(grouped) and all(line["shortage"] == 0 for line in output),
         "total_requested": sum(line["requested"] for line in output if not line["excluded"]),
     }
+
+
+# Mirror the default Android BomRowsMapper aliases (separate SKU from MPN).
+_IMPORT_ALIASES = {
+    "sku": "sku 料号 立创编号 物料编码 物料编号 产品编码 productcode partnumber lcscpart supplierpart supplierpartnumber 元件编号",
+    "model": "model mpn 型号 制造商料号 manufacturerpart manufacturerpartnumber",
+    "package_name": "package packagecase 封装 封装规格 footprint encapstandard",
+    "quantity_per_set": "qty quantity 数量 用量 单套用量 需求数量 单套数量",
+    "name": "name 名称 品名 元件名称 description 描述 comment value 器件名称 参数",
+    "reference": "reference references refdes designator 位号 参考位号",
+}
+_IMPORT_FIELDS = {alias: field for field, aliases in _IMPORT_ALIASES.items() for alias in aliases.split()}
+
+
+def _header_key(value: object) -> str:
+    return re.sub(r"[\s_\-/().#]+", "", str(value or "").strip().lower())
+
+
+def _parse_import_rows(iterator) -> list[dict]:
+    for _, row in iterator:
+        if any(value is not None and str(value).strip() for value in row):
+            headers = row
+            break
+    else:
+        raise HTTPException(422, "工作表没有表头。")
+    columns: dict[str, int] = {}
+    for index, header in enumerate(headers):
+        if field := _IMPORT_FIELDS.get(_header_key(header)):
+            columns.setdefault(field, index)
+    if "quantity_per_set" not in columns or not columns.keys() & {"sku", "model", "name"}:
+        raise HTTPException(422, "BOM 必须包含数量列，以及料号、型号或名称列之一。")
+
+    lines = []
+    for row_number, row in iterator:
+        if not any(value is not None and str(value).strip() for value in row):
+            continue
+        if len(lines) >= 5000:
+            raise HTTPException(422, "BOM 数据行超过 5000 行限制。")
+        values = {}
+        for field, column in columns.items():
+            cell = row[column] if column < len(row) else None
+            values[field] = str(cell).strip() if cell is not None else ""
+        quantity = values.pop("quantity_per_set")
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", quantity) or int(quantity) > _INT_LIMIT:
+            raise HTTPException(422, f"第 {row_number} 行数量必须是正整数且不超过 {_INT_LIMIT}。")
+        try:
+            lines.append(BomLineDraft(
+                id=f"line-{row_number}", quantity_per_set=int(quantity),
+                **{field: value or None for field, value in values.items()},
+            ).model_dump())
+        except ValueError as error:
+            raise HTTPException(422, f"第 {row_number} 行 BOM 字段超出限制。") from error
+    if not lines:
+        raise HTTPException(422, "没有可用的 BOM 需求行。")
+    return lines
 
 
 @router.post("/import")
@@ -133,47 +195,29 @@ async def import_bom(file: UploadFile = File(...)) -> dict[str, object]:
     if suffix.endswith(".csv"):
         import csv
         from io import StringIO
-        rows = list(csv.DictReader(StringIO(raw.decode("utf-8-sig"))))
-    elif suffix.endswith(".xlsx") or suffix.endswith(".xlsm"):
+        try:
+            contents = raw.decode("utf-8-sig")
+            header = next((line for line in contents.splitlines() if line.strip()), "")
+            delimiter = "\t" if header.count("\t") > header.count(",") else ","
+            lines = _parse_import_rows(enumerate(csv.reader(StringIO(contents), delimiter=delimiter, strict=True), 1))
+        except (UnicodeError, csv.Error) as error:
+            raise HTTPException(422, "无法读取 BOM；请检查 CSV 格式和 UTF-8 编码。") from error
+    elif suffix.endswith((".xlsx", ".xlsm")):
         try:
             from openpyxl import load_workbook
-            workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+            workbook = load_workbook(BytesIO(raw), read_only=True, data_only=False)
+            try:
+                sheet = next((sheet for sheet in workbook.worksheets if sheet.sheet_state == "visible"), workbook.worksheets[0])
+                lines = _parse_import_rows(enumerate(sheet.iter_rows(values_only=True), 1))
+            finally:
+                workbook.close()
+        except HTTPException:
+            raise
         except Exception as error:
             raise HTTPException(422, "Unable to read the BOM workbook.") from error
-        sheet = workbook.active
-        iterator = sheet.iter_rows(values_only=True)
-        headers = [str(value or "").strip() for value in next(iterator, ())]
-        rows = [dict(zip(headers, values)) for values in iterator]
-        workbook.close()
     else:
         raise HTTPException(415, "Supported BOM formats are .xlsx, .xlsm and .csv.")
 
-    def get(row: dict, *keys: str):
-        normalized = {str(key or "").strip().casefold(): value for key, value in row.items()}
-        for key in keys:
-            value = normalized.get(key.casefold())
-            if value is not None and str(value).strip():
-                return str(value).strip()
-        return ""
-
-    lines = []
-    for index, row in enumerate(rows, 1):
-        sku = get(row, "LCSC Part #", "LCSC Part", "SKU", "料号", "立创编号", "元件编号", "型号")
-        name = get(row, "Comment", "Value", "Name", "Description", "名称", "器件名称", "参数")
-        package = get(row, "Footprint", "Package", "封装", "封装规格")
-        model = get(row, "Manufacturer Part", "MPN", "Model", "制造商料号", "型号")
-        qty = get(row, "Quantity", "Qty", "数量", "单套数量", "用量") or "1"
-        reference = get(row, "Designator", "Reference", "RefDes", "位号")
-        try:
-            quantity = int(float(qty))
-        except (ValueError, TypeError):
-            quantity = 0
-        if not any((sku, name, model)):
-            continue
-        lines.append({"id": f"line-{index}", "sku": sku or None, "name": name or None, "model": model or None,
-                      "package_name": package or None, "quantity_per_set": max(1, quantity), "reference": reference or None})
-    if not lines:
-        raise HTTPException(422, "No BOM component rows could be recognized.")
     return {"source_name": file.filename or "BOM", "project_name": (file.filename or "BOM").rsplit(".", 1)[0],
             "production_sets": 1, "lines": lines}
 
