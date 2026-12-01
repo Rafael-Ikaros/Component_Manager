@@ -4,7 +4,7 @@
 
 - [1Panel 面板部署](1panel-deployment.md)：编排创建、首次初始化、HTTPS、备份和更新。
 - [普通 Docker 容器部署](docker-standalone.md)：`docker run`、源码构建、数据持久化和更新回退。
-- **[群晖界面单容器部署图文教程](docker-manual.md)**。跟随 DSM 实机截图创建一个同时运行 API 与 Web 的应用容器，包含旧双容器迁移、备份和排障步骤。
+- [群晖 Container Manager 部署](docker-manual.md)。按实际镜像选择对应教程，包含升级、数据备份和排障步骤。
 - [可选的 Compose 部署](docker-quickstart.md)。包含端口、挂载、首次配置和账户密钥说明。
 - [切换正式版与开发版](docker-channels.md) · [可选的网页一键更新](server-web-update.md)。
 
@@ -12,7 +12,7 @@
 
 `0.7.8` 和 `0.7.9-dev.29` 等旧固定版本使用配套的 API、Web 标签。从 `0.7.9-dev.8` 起，旧开发版的 Web 与 Updater 共用 `web-*` 管理镜像。
 
-当前正式版与开发版的新部署均使用单容器布局：`rafaelikaros/component_manager:latest`、`:dev` 或固定版本标签默认启动 `app`，同一容器内同时运行 API 和 Web。只有可选 Updater 继续使用单独辅助容器。`web-*` 标签及 `web` 命令仅为旧版 API/Web 拆分部署保留兼容入口。
+镜像的 `io.componentvault.image-layout` 标签决定部署方式。`unified` 使用同一镜像分别启动 `api` 和 `web` 两个容器，`single` 才能在一个容器中同时提供两个端口。 [检查已拉取的镜像](docker-quickstart.md#选择部署方式)
 
 ## 先分清账号、仓库和两种 Token
 

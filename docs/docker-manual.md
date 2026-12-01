@@ -1,5 +1,7 @@
 # 群晖 Container Manager 单容器部署
 
+若映像详情中的默认命令为 `api`，请使用[群晖双容器图文教程](https://github.com/Rafael-Ikaros/Component_Manager/blob/v0.7.9/docs/docker-manual.md)。以下端口设置适用于默认命令为 `all`、布局为 `single` 的镜像。
+
 其他环境见 [1Panel 面板部署](1panel-deployment.md)或[普通 Docker 容器部署](docker-standalone.md)。使用 Compose 见 [Compose 教程](docker-quickstart.md)。
 
 当前版本将 API 和 Web 管理台合并在**一个应用容器**中。容器内部 API 监听 `8787`，Nginx Web 监听 `80`；默认宿主机映射为 `8787 → 8787` 与 `8081 → 80`。只需创建一个应用容器及一个 `/data` 数据挂载，不再创建单独的 Web 容器。
@@ -49,8 +51,8 @@ http://NAS地址:8081
 
 ## 4. 从旧版两个容器迁移
 
-1. 备份完整 `/data`，包括 `component_vault.db`、`config.json`、`users/`、账户照片目录及 SQLite 辅助文件。
-2. 停止旧 API 与 Web 容器。
+1. 在映像详情确认目标默认命令为 `all`。记录旧 API 的数据挂载、两个端口和镜像版本。
+2. 暂停更新及客户端写入，停止旧 API 与 Web 容器。用 File Station 把旧 API 的完整数据目录复制到独立的备份目录，核对数据库、配置、用户目录和照片文件。使用 Docker 命名卷的项目见[停机归档与回退](docker-quickstart.md#6-从旧版-apiweb-双容器迁移到单容器)。
 3. 删除旧 API 与 Web 容器本体。删除操作中不要选择删除数据卷或宿主数据目录。
 4. 按第 2 节创建一个新容器，挂载旧 API 容器原先使用的同一个 `/data` 目录，并映射两个端口。
 5. 启动后验证 `/health`、Web 登录、账户列表、库存数量、BOM 预设和 Android 同步。

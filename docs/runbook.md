@@ -2,9 +2,9 @@
 
 ## 已发布镜像的部署
 
-群晖可[在界面创建单一应用容器](docker-manual.md)，也可使用[普通 Compose](docker-quickstart.md)。该容器同时运行 API 与 Web，不向应用挂载 Docker socket。重建 `app` 前先停机备份完整数据目录，保留原 `/data` 映射、双端口和生效的自定义环境变量。[容器启动排障](docker-manual.md#分阶段排障) · [正式版与开发版切换](docker-channels.md)
+先[核对目标镜像布局](docker-quickstart.md#选择部署方式)。`unified` 用两个容器分别运行 API 和 Web，`single` 由一个应用容器运行两个服务。重建前先停机备份完整数据目录，保留原 `/data` 映射、端口和自定义环境变量。[群晖部署与排障](docker-manual.md) · [正式版与开发版切换](docker-channels.md)
 
-可选的网页一键更新使用 `docker-compose.hub-web-update.yml`。Updater 需要真实部署目录中的 `.env`、原项目路径和 Docker 管理访问。[群晖 Compose 实拍步骤与备份恢复](server-web-update.md#群晖一次性配置)
+可选的网页一键更新使用 `docker-compose.hub-web-update.yml`。Updater 需要真实部署目录中的 `.env`、原项目路径和 Docker 管理访问。[按镜像布局选择网页更新器模板](server-web-update.md)
 
 ### 独立 Docker CI 与发布渠道
 
@@ -12,25 +12,25 @@
 
 ### 排查镜像与客户端账户接口不一致
 
-Web 版本来自浏览器加载的构建，API 版本来自管理台所连接的同一 `app` 容器内的服务端。dev.31 起，API 读取镜像内的 `app/_container_build.json`，`/health` 与 `/admin-api/about` 使用同一个构建身份。管理台把 `v0.7.9-dev.31` 显示为 `dw31`。Docker OCI 标签和版本比较沿用正式的发布版本号。
+Web 版本来自浏览器加载的构建，API 版本来自管理台实际连接的服务端。dev.31 起，API 读取镜像内的 `app/_container_build.json`，`/health` 与 `/admin-api/about` 使用同一个构建身份。管理台把 `v0.7.9-dev.31` 显示为 `dw31`。Docker OCI 标签和版本比较沿用正式的发布版本号。
 
-更新后仍看到旧版本时，先比较直连 API 的 `/health` 与「关于服务端」显示的 API 地址和版本，再核对运行中 `app` 容器的 Image ID。目标是 dev.30 或更早的版本时，重建容器应省略旧容器的 `COMPONENT_VAULT_BUILD_VERSION`、`COMPONENT_VAULT_BUILD_REVISION`，由目标镜像提供其版本值。[版本核对与排障](docker-manual.md#核对-web-和-api-版本)
+更新后仍看到旧版本时，先比较直连 API 的 `/health` 与「关于服务端」显示的 API 地址和版本，再核对运行中 `app` 容器的 Image ID。目标是 dev.30 或更早的版本时，重建容器应省略旧容器的 `COMPONENT_VAULT_BUILD_VERSION`、`COMPONENT_VAULT_BUILD_REVISION`，由目标镜像提供其版本值。[版本核对与排障](docker-manual.md#6-排障)
 
-见[账户接口排障](docker-quickstart.md#7-客户端提示服务端版本过老或无法确认账户身份)。
+见[账户指南](accounts.md)。
 先核对实际 API `/health` 版本及认证 `/auth/me`，再检查端口、反向代理和账户密钥。
 
 ## Admin console deployment and API token
 
 首次密钥属于管理员，普通账户由管理员创建；会话、权限和删除范围见[账户指南](accounts.md)。
 Web/API 需同站点且精确允许 Web origin；网页保存的设置与非空环境变量的优先级见
-[配置说明](docker-quickstart.md#3-环境变量和网页配置的优先级)。MQTT 有独立的数据库配置优先级。
+[配置说明](docker-quickstart.md#3-端口及环境变量)。MQTT 有独立的数据库配置优先级。
 
 升级前一致备份整个 `/data`，包含管理员账户注册表、`users/`、配置及各账户 `.db.photos/`。
 回退到不支持账户的旧程序会令普通账户无法登录；换镜像不能撤销数据库迁移。
 
 ### API token discovery
 
-按[密钥查找步骤](docker-quickstart.md#4-api-token-在哪里)确定当前生效值。
+首次配置和现有账户的密钥管理见[账户指南](accounts.md)。
 管理员密钥不是 Docker Hub 或 GitHub Token；普通用户需要自己的账户密钥。
 不要为了升级清空现有 API_TOKEN，也不要让旧客户端绕过账户绑定上传。
 
@@ -153,7 +153,7 @@ Putting an advanced key in the host `.env` alone does not pass it to the API.
 When replacing an existing Compose file, keep any custom API environment entries
 and `/data` mounts. Use the setup page for application settings saved under `/data`.
 Non-empty setup-managed environment values remain authoritative until the override
-is removed. [Configuration priority](docker-quickstart.md#3-环境变量和网页配置的优先级)
+is removed. [Configuration priority](docker-quickstart.md#3-端口及环境变量)
 Persistent API state includes account SQLite files, `config.json`, each account's
 `<database-path>.photos/` directory and bounded `/data/logs/server.log` files.
 Uvicorn also writes stdout/stderr for Docker/NAS viewers. Photo files need no

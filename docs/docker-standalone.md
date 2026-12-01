@@ -1,10 +1,28 @@
 # 普通 Docker 容器部署
 
-适用于已安装 Docker Engine 的 Linux 服务器，不要求安装 1Panel 或使用 Compose。一个应用容器同时提供 API 与 Web 管理台。使用面板的管理员可参阅 [1Panel 部署](1panel-deployment.md)，使用 Compose 的管理员可参阅 [Compose 部署](docker-quickstart.md)。
+适用于已安装 Docker Engine 的 Linux 服务器，不要求安装 1Panel 或使用 Compose。先根据镜像布局选择容器数量。使用面板的管理员可参阅 [1Panel 部署](1panel-deployment.md)，使用 Compose 的管理员可参阅 [Compose 部署](docker-quickstart.md)。
 
 本文命令在服务器的 Linux shell 中执行，需要当前用户有 Docker 操作权限；按本机配置使用 `sudo`。Docker 安装方法见 [Docker 官方文档](https://docs.docker.com/engine/install/)。
 
-## 1. 确定镜像和访问地址
+## 已发布双容器镜像
+
+先[核对镜像布局](docker-quickstart.md#选择部署方式)。对 `unified` 镜像，首次安装可在 Linux 主机执行以下命令。开发渠道可把变量改为 `rafaelikaros/component_manager:dev`。
+
+```sh
+image=rafaelikaros/component_manager:latest
+docker pull "$image"
+sudo mkdir -p /opt/component-vault/data /opt/component-vault/backups
+docker run -d --name component-vault-api --restart unless-stopped \
+  -p 8787:8787 --mount type=bind,source=/opt/component-vault/data,target=/data "$image" api
+docker run -d --name component-vault-web --restart unless-stopped \
+  -p 8081:80 "$image" web
+curl -fsS http://127.0.0.1:8787/health
+curl -I http://127.0.0.1:8081/
+```
+
+按第 4 节配置账号和 Web 登录。升级这种部署时使用同一目标版本分别重建两个容器，保留 API 的数据挂载。以下单容器示例适用于检查结果为 `single` 的镜像。
+
+## 1. 单容器镜像和访问地址
 
 | 项目 | 本文示例 | 用途 |
 | --- | --- | --- |
@@ -104,24 +122,24 @@ Android 服务器地址为 `http://服务器IP:8787`，**不能填网页端口 `
 
 PACK 适合导出当前可访问的库存及被引用照片，不包含所有账号凭据和部署设置。迁移服务器或更新前应额外备份整个 `/data`，其中包含主数据库、`users/`、照片目录、`config.json` 和日志。
 
-以下命令适用于本文 bind mount 目录。先暂停客户端写入并停容器，避免直接复制运行中的 SQLite 数据库造成不一致：
+以下命令使用本文的目录。先暂停客户端写入，再停下拥有 `/data` 的容器。双容器部署使用 `component-vault-api`，单容器部署把下面变量改为 `component-vault`。
 
 ```sh
-docker stop component-vault
-sudo tar -C /opt/component-vault \
+data_container=component-vault-api
+docker stop "$data_container" && sudo tar -C /opt/component-vault \
   -czf "/opt/component-vault/backups/data-$(date +%Y%m%d-%H%M%S).tar.gz" data
-docker start component-vault
+docker start "$data_container"
 ```
 
 备份失败时先检查错误，再决定是否继续更新。妥善保存归档，里面包含账号和服务凭据；同时记录当前镜像 ID、挂载和端口：
 
 ```sh
-docker inspect --format '{{.Image}}' component-vault
-docker inspect --format '{{json .Mounts}}' component-vault
-docker port component-vault
+docker inspect --format '{{.Image}}' "$data_container"
+docker inspect --format '{{json .Mounts}}' "$data_container"
+docker port "$data_container"
 ```
 
-恢复归档时，先停止应用容器，将归档解压到一个新的空目录，检查内容后，将容器的 `/data` 指向恢复出的 `data`，按第 2 节原端口重新创建容器。例如：
+恢复归档时，先停止应用容器，将归档解压到一个新的空目录，检查内容后，将容器的 `/data` 指向恢复出的 `data`，按原来的双容器或单容器步骤重新创建容器。例如：
 
 ```sh
 sudo mkdir -p /opt/component-vault/restore-check
@@ -133,10 +151,14 @@ sudo tar -xzf /opt/component-vault/backups/替换为实际备份文件.tar.gz \
 
 ## 7. 更新与回退
 
-先完成第 6 节的停机备份，记录更新前镜像 ID及原配置，再拉取目标镜像。下面沿用正式渠道，固定版本部署需替换为目标标签：
+先完成第 6 节的停机备份，记录更新前镜像 ID及原配置，再拉取目标镜像。双容器部署先拉取目标镜像并[核对布局](docker-quickstart.md#选择部署方式)。目标仍为 `unified` 时，按原配置停掉并移除 API、Web 两个容器，再用本页开头的两条 `docker run` 命令重建；原 API 的数据路径、端口和自定义设置要沿用。
+
+下面的命令适用于已有的单容器部署，固定版本部署需替换为目标标签。
 
 ```sh
 docker pull rafaelikaros/component_manager:latest
+# 确认目标镜像支持双服务，再停止原容器
+test "$(docker image inspect --format '{{index .Config.Labels "io.componentvault.image-layout"}}' rafaelikaros/component_manager:latest)" = single || exit 1
 docker stop component-vault
 docker rm component-vault
 docker run -d \

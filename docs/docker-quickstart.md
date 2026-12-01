@@ -2,11 +2,37 @@
 
 按环境选择：[1Panel 面板部署](1panel-deployment.md) · [普通 Docker 容器 / docker run](docker-standalone.md) · [群晖 Container Manager](docker-manual.md)。本篇侧重 Docker Compose。
 
-当前推荐部署方式为 **一个 `app` 容器同时运行 API 与 Web 管理台**。同一容器监听两个端口：`8787` 提供 Android/Windows 客户端及 API 访问，`80` 提供浏览器管理台。宿主机默认映射为 `8787:8787` 和 `8081:80`。
+API 使用 `8787`，Web 管理台使用 `80`，默认宿主机端口分别为 `8787` 和 `8081`。两个服务放在一个还是两个容器里，取决于实际拉取的镜像。
 
 可选的网页更新器 `updater` 仍可使用独立辅助容器。它只负责通过 Docker Compose 更新 `app`，不承载 API 或 Web，也不是正常库存运行所必需的。
 
-## 1. Docker Hub Compose 部署
+## 选择部署方式
+
+先拉取计划使用的镜像，再查看布局标签和默认命令。开发渠道把下列两处 `latest` 换成 `dev`。
+
+```sh
+docker pull rafaelikaros/component_manager:latest
+docker image inspect --format '{{index .Config.Labels "io.componentvault.image-layout"}} {{json .Config.Cmd}}' rafaelikaros/component_manager:latest
+```
+
+| 检查结果 | 部署方法 |
+| --- | --- |
+| `unified ["api"]` | 使用下方双容器模板。API 容器映射 `8787:8787` 并挂载 `/data`，Web 容器使用同一镜像、命令 `web`、映射 `8081:80`。 |
+| `single ["all"]` | 使用本文第 1 节的单容器模板。 |
+| 其他结果 | 查阅对应固定版本的部署说明。 |
+
+截至 2026-12-02，核对的 Docker Hub linux/amd64 正式渠道为 `v0.7.9`，开发渠道为 `v0.7.9-dev.31`，两者均为 `unified`。Android 单端预发布不会推进服务端镜像渠道。源码构建可按第 2 节使用单容器。
+
+**已发布双容器镜像的新安装**可在空项目目录运行以下命令。现有部署沿用原项目目录、项目名、模板和数据挂载。
+
+```sh
+curl -fL 'https://raw.githubusercontent.com/Rafael-Ikaros/Component_Manager/v0.7.9/docker-compose.hub.yml' -o docker-compose.hub.yml
+docker compose -f docker-compose.hub.yml --profile web up -d
+```
+
+需要网页更新的双容器部署使用[对应版本的 Updater 教程](https://github.com/Rafael-Ikaros/Component_Manager/blob/v0.7.9/docs/server-web-update.md)。群晖界面可使用[双容器图文教程](https://github.com/Rafael-Ikaros/Component_Manager/blob/v0.7.9/docs/docker-manual.md)。
+
+## 1. 布局为 single 的 Docker Hub Compose 部署
 
 下载本仓库的 `docker-compose.hub.yml`，与 `.env` 放在同一目录。最简单的正式版部署：
 
@@ -25,7 +51,8 @@ COMPONENT_VAULT_DOCKER_CHANNEL=dev
 也可以固定版本：
 
 ```dotenv
-COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:0.7.11
+# 填入已发布且布局为 single 的固定标签
+COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:<固定标签>
 ```
 
 `COMPONENT_VAULT_IMAGE` 优先于渠道变量。单容器模板只有 `app` 一个应用服务，不再设置 `api`、`admin-web` 服务，也不需要 `--profile web`。
@@ -106,32 +133,38 @@ COMPONENT_VAULT_DOCKER_CHANNEL=latest
 
 ## 6. 从旧版 API/Web 双容器迁移到单容器
 
-迁移前先安排维护窗口并备份完整 `/data`，包括数据库、`config.json`、`users/`、照片目录和 SQLite 辅助文件。记录原 Compose 项目名、`.env`、宿主机数据卷/目录及自定义端口。
+适用于 0.7.8 的 API/Web 两个镜像，也适用于 0.7.9 用同一镜像运行 API 和 Web 的项目。仓库数据在原 **API** 的 `/data`。有 Updater 的项目还要保留项目目录、项目名和 Updater 状态卷。网页里的渠道切换只负责更新现有部署；首次从两个业务容器改为一个，需要更换一次 Compose 模板或在群晖重新创建应用容器。
 
-**Compose 部署：**
+1. **先选目标。** 下载目标固定版本镜像，按[选择部署方式](#选择部署方式)确认是 `single ["all"]`。如果目标还是 `unified ["api"]`，请沿用双容器模板分别更新 API 和 Web。仅想试用本仓库源码的单容器时，可在单独目录按第 2 节验证。
+2. **记录和备份。** 保留原 Compose 文件、`.env`、项目名、原镜像版本及摘要、网络、端口和挂载。先暂停自动更新和客户端写入，停止旧 API、Web 以及已安装的 Updater。把 API 的完整 `/data` 备份到数据目录以外，包含 `config.json`、SQLite、`users/` 和照片。群晖绑定目录可停机后用 File Station 复制，命名卷可按下例归档。将 `old_api` 设为实际的旧 API 容器名。容器此时应处于已停止状态。
 
-1. 停止旧项目并移除旧容器，但不要删除命名卷：
    ```sh
-   docker compose -f 原docker-compose.yml down
+   old_api=component-vault-api
+   docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Source}} {{.Name}}{{end}}{{end}}' "$old_api"
+   backup_dir="$(mktemp -d "$PWD/cv-backup-XXXXXXXX")"
+   old_image="$(docker inspect --format '{{.Image}}' "$old_api")"
+   docker run --rm --volumes-from "$old_api:ro" -v "$backup_dir:/backup" \
+     --entrypoint tar "$old_image" -C /data -czf /backup/data.tar.gz .
+   tar -tzf "$backup_dir/data.tar.gz" > /dev/null
    ```
-   不要添加 `-v` 或 `--volumes`。
-2. 将原项目目录中的 Compose 文件替换为新版 `docker-compose.hub.yml`，保留原项目名和 `/data` 数据来源。若使用宿主机目录挂载，保持原路径不变。
-3. 将 `.env` 中镜像配置改为单一 `COMPONENT_VAULT_IMAGE`。旧的 `COMPONENT_VAULT_WEB_IMAGE` 不再需要。
-4. 检查解析结果并启动：
+
+3. **在同一原项目配置新模板。** 普通项目用 `docker-compose.hub.yml`，需要网页更新的项目用 `docker-compose.hub-web-update.yml`。将 `COMPONENT_VAULT_IMAGE` 指向已核对的目标镜像。把原 API 的读写挂载给 `app:/data`，保留对外 Web/API 端口和生效的环境配置。命名卷要核对实际卷名，必要时在模板的顶层 `volumes.component_vault_data.name` 指定原名。使用 Updater 时，其 `/data` 也指向同一数据源并只读，同时保留原 `/state`、部署目录、项目名及 Docker socket 挂载。
+4. **启动。** 在原项目目录中运行下列命令。将 `manifest` 改为上一步选用的文件，沿用原项目名。核对服务列表和数据卷，再启动。群晖 Container Manager 的「项目」可在原目录更新 YAML 后重新构建。独立容器用户见[群晖操作步骤](docker-manual.md#4-从旧版两个容器迁移)。
+
    ```sh
-   docker compose -f docker-compose.hub.yml config
-docker compose -f docker-compose.hub.yml pull
-docker compose -f docker-compose.hub.yml up -d --remove-orphans
+   manifest=docker-compose.hub.yml
+   docker compose -f "$manifest" config --services
+   docker compose -f "$manifest" config --volumes
+   docker compose -f "$manifest" up -d --remove-orphans
+   docker compose -f "$manifest" ps
    ```
-5. 确认 Compose 只显示一个应用服务 `app`，检查 `/health`、Web 登录、Android 同步和库存记录。旧版只有 Token 时，按[密码迁移步骤](accounts.md#从只有-api-token-的版本升级)设置密码。
 
-保持原 Compose 项目名可复用原有项目命名卷。若改了项目名或卷名，必须显式映射旧数据卷，不能让应用启动在新建空卷上。
-
-**群晖独立容器部署：**停止并删除旧 API 与 Web 容器本体，保留 `/data` 的宿主目录或 Docker 卷。用同一个新镜像创建一个容器，映射 `8787 → 8787` 和 `8081 → 80`，并将原有数据目录以读写方式挂载到 `/data`。Entrypoint 保持镜像默认值，命令留空，默认会同时启动 API 和 Web。
-
-迁移前后的容器数变化不会影响数据库结构。若首次设置页面重新出现或库存为空，应立即停止写入并检查 `/data` 是否指向原数据目录。
+5. **验收再恢复写入。** 用原端口打开 `/health` 和 Web 首页，核对 API 的版本与 revision。用原账号登录，抽查同一元件的总量、各库位、流水和照片。启用 Updater 的项目还应在「关于服务端」核对更新状态。若出现首次设置页、空库存或另一账号的数据，保持停写并核对 `/data` 挂载。
+6. **需要回退时**，停下新应用，把停机备份解压到一个新的空目录或空卷，用原 Compose、原版本镜像和原端口启动，把旧 API 的 `/data` 映射到恢复副本。旧程序只读取与它匹配的备份。核对原账号、数量、库位和流水后再恢复客户端写入。迁移后的数据卷保留作排查；恢复备份会回到备份时点。
 
 ## 7. 更新单容器
+
+先核对目标镜像布局为 `single`，再重建服务。
 
 ```sh
 docker compose -f docker-compose.hub.yml pull

@@ -1,5 +1,7 @@
 # 1Panel 面板部署
 
+在面板的镜像详情检查默认命令。默认命令为 `api` 时，导入[双容器 Compose 模板](docker-quickstart.md#选择部署方式)并启用 `web` profile，或按[普通 Docker 部署](docker-standalone.md#已发布双容器镜像)分别创建 API 和 Web。以下单容器编排适用于默认命令为 `all` 的镜像。
+
 适用于已经安装 1Panel 和 Docker 的 Linux 服务器。通过面板“容器 → 编排”创建一个同时运行 API 与 Web 的应用容器，不需要额外 MySQL、Redis 或独立 Web 容器。1Panel 不同版本的菜单名称可能略有差异，以下按“编排、容器、文件、网站”的功能说明。
 
 不使用面板可按[普通 Docker 容器部署](docker-standalone.md)操作；已有群晖部署见[群晖教程](docker-manual.md)。
