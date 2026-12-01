@@ -37,6 +37,22 @@ class InventoryDirectionalTransferTest {
     private fun quantity(db: android.database.sqlite.SQLiteDatabase, id: String): Int? =
         db.rawQuery("SELECT quantity FROM components WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) it.getInt(0) else null }
 
+    @Test fun warehouseSwitchInvalidatesReviewedPullBeforeAnyLocalWrite(): Unit = runBlocking {
+        withHelper { helper ->
+            component(helper.writableDatabase, "local", 7, "2026-12-01T00:00:00Z")
+            val preferences = context.getSharedPreferences("scope-test", Context.MODE_PRIVATE)
+            var scope = "shared:0"
+            val configuration = SyncConfiguration("device", "http://127.0.0.1:1", "key", false, "", "")
+            val transfer = InventoryDirectionalTransfer(context, helper, preferences, Any(), { configuration },
+                { _, _, path, _, _ -> if (path == "/auth/me") JSONObject()
+                    .put("server_id", "server").put("account_id", "account").put("inventory_scope", scope) else JSONObject() })
+            val review = transfer.prepare(InventoryTransferDirection.Pull)
+            scope = "account:1"
+            assertFailsWith<IllegalStateException> { transfer.execute(review, InventoryTransferMode.Replace) }
+            assertEquals(7, quantity(helper.readableDatabase, "local"))
+        }
+    }
+
     @Test fun inventoryPullMergePreservesLocalNewerRowsAndIndependentSettings() {
         withHelper { helper ->
             val db = helper.writableDatabase

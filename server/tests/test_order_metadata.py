@@ -150,6 +150,7 @@ def test_preview_is_read_only_when_web_writes_disabled(tmp_path, monkeypatch):
 
 def test_accounts_cannot_preview_or_apply_another_inventory_and_receipts_are_isolated(tmp_path, monkeypatch):
     with client_for(tmp_path, monkeypatch) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=AUTH, json={"shared": False}).status_code == 200
         seed(client)
         account = client.post("/admin-api/accounts", headers=AUTH, json={"name": "Alice"}).json()
         alice = {"Authorization": f"Bearer {account['api_token']}", "X-Component-Vault-Account-Id": account["account_id"]}

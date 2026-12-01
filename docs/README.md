@@ -27,6 +27,8 @@
 
 | 需要完成的操作 | 文档 |
 | --- | --- |
+| 在 1Panel 面板编排部署，配置域名、HTTPS、备份和更新 | [1Panel 部署流程](1panel-deployment.md) |
+| 使用 `docker run` 在普通 Linux 服务器部署、备份和更新 | [普通 Docker 容器部署流程](docker-standalone.md) |
 | 群晖手动创建一个同时运行 API/Web 的应用容器，不使用 Compose、不授予 Docker 控制权限 | [单容器部署与更新](docker-manual.md) |
 | 使用 Compose 安装、配置账户密钥和排障 | [Docker Compose 部署](docker-quickstart.md) |
 | 更新单一应用容器并沿用原库存 | [群晖单容器更新](docker-manual.md#5-更新单容器) · [Compose 更新](docker-quickstart.md#7-更新单容器) |

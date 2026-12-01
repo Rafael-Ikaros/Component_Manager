@@ -39,6 +39,7 @@ class Account:
     username: str = ""
     permissions: tuple[str, ...] = ()
     account_role: str = "user"
+    inventory_scope: str = ""
 
 
 @contextmanager
@@ -155,6 +156,14 @@ def init_registry(settings: Settings) -> None:
                 expires_at TEXT NOT NULL
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS warehouse_access (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                shared INTEGER NOT NULL DEFAULT 1,
+                generation INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        connection.execute("INSERT OR IGNORE INTO warehouse_access(id) VALUES(1)")
 
 
 def _server_id(connection: sqlite3.Connection) -> str:
@@ -165,6 +174,23 @@ def _server_id(connection: sqlite3.Connection) -> str:
 
 def _user_path(settings: Settings, account_id: str) -> str:
     return str(Path(settings.database_path).parent / "users" / f"{account_id}.db")
+
+
+def warehouse_access(settings: Settings) -> dict[str, object]:
+    with _connect(settings) as connection:
+        row = connection.execute("SELECT shared,generation FROM warehouse_access WHERE id=1").fetchone()
+        return {"shared": bool(row["shared"]), "generation": row["generation"]}
+
+
+def set_warehouse_access(settings: Settings, shared: bool) -> dict[str, object]:
+    # Switch routing only. Independent databases and their photos are retained;
+    # deleting an account must never remove the shared administrator database.
+    with _connect(settings) as connection:
+        connection.execute(
+            "UPDATE warehouse_access SET shared=?,generation=generation+1 WHERE id=1 AND shared<>?",
+            (int(shared), int(shared)),
+        )
+    return warehouse_access(settings)
 
 
 def user_database_paths(settings: Settings) -> list[str]:
@@ -188,10 +214,13 @@ def _permissions(raw: str | None, role: str) -> tuple[str, ...]:
 def _account(connection: sqlite3.Connection, settings: Settings, row: sqlite3.Row) -> Account:
     account_id = str(row["account_id"])
     account_role = str(row["role"] or "user")
+    access = connection.execute("SELECT shared,generation FROM warehouse_access WHERE id=1").fetchone()
+    shared = bool(access["shared"])
     return Account(
         _server_id(connection), account_id, str(row["name"]), "user",
-        _user_path(settings, account_id), str(row["username"] or row["name"]),
+        settings.database_path if shared else _user_path(settings, account_id), str(row["username"] or row["name"]),
         _permissions(row["permissions_json"], account_role), account_role,
+        f"{'shared' if shared else account_id}:{access['generation']}",
     )
 
 

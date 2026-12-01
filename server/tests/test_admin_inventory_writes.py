@@ -796,6 +796,7 @@ def test_bulk_delete_uses_only_authenticated_accounts_inventory(
     tmp_path: Path, monkeypatch
 ) -> None:
     with _client(tmp_path, monkeypatch, True) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=HEADERS, json={"shared": False}).status_code == 200
         users = [client.post("/admin-api/accounts", headers=HEADERS, json={
             "name": name,
             "permissions": ["inventory.read", "inventory.write", "inventory.delete"],

@@ -87,6 +87,7 @@ def test_preview_readonly_selected_apply_receipt_conflict_and_native_sync(tmp_pa
 def test_readonly_scan_with_write_gate_and_account_job_isolation(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "lookup_catalog", lambda sku: catalog.parse_catalog(sku, PUBLIC))
     with client_for(tmp_path, monkeypatch) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=AUTH, json={"shared": False}).status_code == 200
         seed(client)
         alice = client.post("/admin-api/accounts", headers=AUTH, json={"name": "Alice"}).json()
         headers = {"Authorization": f"Bearer {alice['api_token']}", "X-Component-Vault-Account-Id": alice["account_id"]}

@@ -9,7 +9,7 @@
     <string name="transfer_pull_target">目标本机已有库存数据。</string>
     <string name="transfer_counts">元件：%1$d · 耗材：%2$d · 零件：%3$d · 流水：%4$d</string>
     <string name="transfer_merge_help">合并保留双方独有记录；同一记录采用较新版本，数量不会相加。</string>
-    <string name="transfer_replace_server_help">覆盖将以本机快照替换服务器账户库存，移除来源中没有的目标记录；账户及其他设备本机数据不被替换。</string>
+    <string name="transfer_replace_server_help">覆盖将以本机快照替换目标服务器库存，移除来源中没有的目标记录。开启仓库互通时，会影响所有账号看到的共享仓库；其他设备本机数据保持不变。</string>
     <string name="transfer_replace_local_help">覆盖将以服务器快照替换本机库存，包括尚未推送的本机变更。</string>
     <string name="transfer_merge">合并</string>
     <string name="transfer_replace">覆盖目标库存</string>

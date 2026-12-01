@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useAuth } from "@/hooks/use-auth";
-import { ApiError, deleteJson, patchJson, postJson, requestJson } from "@/lib/api";
+import { ApiError, deleteJson, patchJson, postJson, putJson, requestJson } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import type { AccountPermission, AccountRole, ManagedAccount } from "@/lib/types";
 
@@ -22,6 +22,7 @@ type DeviceToken = { token_id: string; label: string; active: boolean; created_a
 export function AccountsSettingsCard() {
   const { session, logout } = useAuth();
   const resource = useAdminResource<ManagedAccount[]>("/admin-api/accounts");
+  const warehouse = useAdminResource<{ shared: boolean; generation: number }>("/admin-api/accounts/warehouse-access");
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -97,6 +98,19 @@ export function AccountsSettingsCard() {
       {notice ? <Alert><AlertDescription>{notice}</AlertDescription></Alert> : null}
       {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
       <section className="space-y-2 rounded-xl border p-3">
+        <h3 className="font-semibold">账号仓库互通</h3>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" role="switch" checked={warehouse.data?.shared ?? true} disabled={!warehouse.data || busy !== null} onChange={(event) => {
+          if (!session) return;
+          const shared = event.target.checked;
+          if (!window.confirm(shared
+            ? "开启后，所有账号与管理员共同管理同一仓库。已有独立仓库将保留，不会自动合并；可使用 PACK 合并导入。确认开启？"
+            : "关闭后，各账号切回自己的独立仓库；原有共享仓库保留给管理员。确认关闭？")) return;
+          void act("warehouse", async () => { await putJson(session, "/admin-api/accounts/warehouse-access", { shared }); await warehouse.reload(); }, "仓库互通设置已保存，请刷新库存页面。正在确认的手机端传输需重新检查。");
+        }}/>所有账号共用仓库（默认开启）</label>
+        <p className="text-xs text-muted-foreground">开启时，网页与 Android 均访问同一仓库，并继续遵守各账号权限。关闭时，各账号库存、照片、流水及 BOM 独立存储。切换不会删除或自动合并已有数据。</p>
+        {warehouse.error ? <p className="text-sm text-destructive">{warehouse.error} <Button size="sm" variant="outline" onClick={() => void warehouse.reload()}>重试</Button></p> : null}
+      </section>
+      <section className="space-y-2 rounded-xl border p-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">管理员设备令牌</h3><p className="text-xs text-muted-foreground">管理员 Android 登录后会获得独立令牌，可单独撤销，不影响 Web 管理员密码。</p></div><Button type="button" size="sm" variant="outline" onClick={() => adminTokensVisible ? setAdminTokensVisible(false) : void loadAdminTokens()}>{adminTokensVisible ? "收起" : "查看设备令牌"}</Button></div>
         {adminTokensVisible ? <div className="space-y-2">{adminTokens.map((token) => <div key={token.token_id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs"><span>{token.label} · {token.active ? "有效" : "已撤销"} · {token.last_used_at ?? "尚未使用"}</span>{token.active ? <Button size="sm" variant="destructive" onClick={() => { if (!session) return; void act(token.token_id, () => deleteJson(session, `/admin-api/accounts/admin/tokens/${encodeURIComponent(token.token_id)}`), "管理员设备令牌已撤销。").then(() => void loadAdminTokens()); }}>撤销</Button> : null}</div>)}{adminTokens.length === 0 ? <p className="text-xs text-muted-foreground">尚无管理员设备令牌。</p> : null}</div> : null}
       </section>
@@ -129,7 +143,7 @@ export function AccountsSettingsCard() {
           <fieldset className="space-y-2"><legend className="text-sm font-medium">权限</legend><div className="grid gap-2 sm:grid-cols-2">{permissionLabels.map(([permission, label]) => <label key={permission} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.permissions.includes(permission)} onChange={(e) => updateDraft(account, { permissions: e.target.checked ? [...draft.permissions, permission] : draft.permissions.filter((value) => value !== permission) })}/>{label}</label>)}</div></fieldset>
           <div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy !== null} onClick={() => { if (!session) return; void act(account.account_id, () => patchJson(session, `/admin-api/accounts/${encodeURIComponent(account.account_id)}`, { name: draft.name, username: draft.username, role: draft.role, permissions: draft.permissions }), "账户资料和权限已保存。"); }}>保存资料与权限</Button><Button size="sm" variant="outline" disabled={busy !== null} onClick={() => { if (!session) return; void act(account.account_id, () => patchJson(session, `/admin-api/accounts/${encodeURIComponent(account.account_id)}`, { active: !account.active }), account.active ? "账户已停用。" : "账户已启用。"); }}>{account.active ? "停用" : "启用"}</Button><Button size="sm" variant="outline" onClick={() => void loadTokens(account.account_id)}>设备令牌</Button><Button size="sm" variant="outline" onClick={() => { const next = window.prompt("输入新密码，至少 10 个字符"); if (!next) return; if (!session) return; void act(account.account_id, () => postJson(session, `/admin-api/accounts/${encodeURIComponent(account.account_id)}/reset-password`, { password: next }), "密码已重置，旧会话和设备令牌已撤销。"); }}>重置密码</Button><Button size="sm" variant="outline" onClick={() => { if (!session || !window.confirm("轮换旧版 API Token？现有设备应改为用户名密码重新登录。")) return; void act(account.account_id, async () => { const result = await postJson<{ api_token: string }>(session, `/admin-api/accounts/${encodeURIComponent(account.account_id)}/rotate-key`, {}); setRotatedToken(result.api_token); setCopied(false); }, "API Token 已轮换。"); }}>轮换旧 Token</Button><Button size="sm" variant="destructive" onClick={() => { setDeleteTarget(account); setDeleteName(""); }}>删除</Button></div>
           {visibleTokens === account.account_id ? <div className="rounded-lg bg-slate-50 p-3"><p className="mb-2 text-sm font-medium">设备令牌</p>{(tokens[account.account_id] ?? []).map((token) => <div key={token.token_id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-xs"><span>{token.label} · {token.active ? "有效" : "已撤销"} · {token.last_used_at ?? "尚未使用"}</span>{token.active ? <Button size="sm" variant="destructive" onClick={() => { if (!session) return; void act(token.token_id, () => deleteJson(session, `/admin-api/accounts/${encodeURIComponent(account.account_id)}/tokens/${encodeURIComponent(token.token_id)}`), "设备令牌已撤销。").then(() => void loadTokens(account.account_id)); }}>撤销</Button> : null}</div>)}{(tokens[account.account_id] ?? []).length === 0 ? <p className="text-xs text-muted-foreground">没有签发过设备令牌。</p> : null}</div> : null}
-          {deleteTarget?.account_id === account.account_id ? <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm"><p>删除会永久清除该账户服务端库存、BOM、流水和同步记录。</p><Input value={deleteName} onChange={(e) => setDeleteName(e.target.value)} placeholder={`输入 ${account.name} 确认`}/><div className="flex gap-2"><Button size="sm" variant="destructive" disabled={deleteName !== account.name || busy !== null} onClick={() => { if (!session) return; void act(account.account_id, async () => { await deleteJson(session, `/admin-api/accounts/${encodeURIComponent(account.account_id)}`); setDeleteTarget(null); }, "账户已删除。"); }}>永久删除</Button><Button size="sm" variant="outline" onClick={() => setDeleteTarget(null)}>取消</Button></div></div> : null}
+          {deleteTarget?.account_id === account.account_id ? <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm"><p>删除会永久清除该账户凭据与独立仓库；共享仓库中的库存和照片会保留。</p><Input value={deleteName} onChange={(e) => setDeleteName(e.target.value)} placeholder={`输入 ${account.name} 确认`}/><div className="flex gap-2"><Button size="sm" variant="destructive" disabled={deleteName !== account.name || busy !== null} onClick={() => { if (!session) return; void act(account.account_id, async () => { await deleteJson(session, `/admin-api/accounts/${encodeURIComponent(account.account_id)}`); setDeleteTarget(null); }, "账户已删除。"); }}>永久删除</Button><Button size="sm" variant="outline" onClick={() => setDeleteTarget(null)}>取消</Button></div></div> : null}
           <p className="text-xs text-muted-foreground">已保存权限：{draft.permissions.join("、") || "无"}</p>
         </div>;
       })}</div>

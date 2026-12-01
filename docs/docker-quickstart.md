@@ -1,5 +1,7 @@
 # Docker 单容器部署
 
+按环境选择：[1Panel 面板部署](1panel-deployment.md) · [普通 Docker 容器 / docker run](docker-standalone.md) · [群晖 Container Manager](docker-manual.md)。本篇侧重 Docker Compose。
+
 当前推荐部署方式为 **一个 `app` 容器同时运行 API 与 Web 管理台**。同一容器监听两个端口：`8787` 提供 Android/Windows 客户端及 API 访问，`80` 提供浏览器管理台。宿主机默认映射为 `8787:8787` 和 `8081:80`。
 
 可选的网页更新器 `updater` 仍可使用独立辅助容器。它只负责通过 Docker Compose 更新 `app`，不承载 API 或 Web，也不是正常库存运行所必需的。

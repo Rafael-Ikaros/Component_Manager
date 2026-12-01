@@ -9,6 +9,7 @@ function readPreference(): LanguagePreference {
 }
 
 export const en = {
+  "零件照片": "Part photo",
   "库存平均单价（CNY）": "Inventory weighted-average unit cost (CNY)",
   "成本未知": "Cost unknown",
   "购买金额依据": "Purchase amount basis",

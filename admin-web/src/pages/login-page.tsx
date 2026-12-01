@@ -62,5 +62,5 @@ export function LoginPage() {
 function safeReturnTo(value: unknown) {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return "/dashboard";
   const parsed = new URL(value, "https://component-vault.local");
-  return ["/dashboard", "/inventory", "/inventory-types", "/bom", "/bom-presets", "/sync", "/settings"].includes(parsed.pathname) ? `${parsed.pathname}${parsed.search}${parsed.hash}` : "/dashboard";
+  return ["/dashboard", "/inventory", "/inventory-types", "/parts", "/bom", "/bom-presets", "/sync", "/settings"].includes(parsed.pathname) ? `${parsed.pathname}${parsed.search}${parsed.hash}` : "/dashboard";
 }

@@ -36,6 +36,7 @@ def test_accounts_isolate_sync_and_web_inventory(tmp_path: Path, monkeypatch) ->
     monkeypatch.setenv("MQTT_ENABLED", "false")
     get_settings.cache_clear()
     with TestClient(create_app()) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=ADMIN, json={"shared": False}).status_code == 200
         admin_identity = client.get("/auth/me", headers=ADMIN).json()
         assert admin_identity["account_id"] == "admin"
         first = client.post("/admin-api/accounts", headers=ADMIN, json={"name": "Alice"})
@@ -158,6 +159,7 @@ def test_missing_account_database_never_recreated(tmp_path: Path, monkeypatch) -
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "inventory.db"))
     get_settings.cache_clear()
     with TestClient(create_app()) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=ADMIN, json={"shared": False}).status_code == 200
         created = client.post("/admin-api/accounts", headers=ADMIN, json={"name": "Alice"}).json()
     user_path = tmp_path / "users" / f"{created['account_id']}.db"
     user_path.unlink()

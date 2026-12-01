@@ -11,6 +11,7 @@ internal object InventoryPreferenceKeys {
     const val SYNC_CURSOR = "sync_cursor"
     const val BOUND_SERVER_ID = "bound_server_id"
     const val BOUND_ACCOUNT_ID = "bound_account_id"
+    const val BOUND_INVENTORY_SCOPE = "bound_inventory_scope"
     const val INVENTORY_PROTOCOL_MIGRATED = "inventory_protocol_migrated_v1"
     const val SYNC_RUN_STATE = "sync_run_state"
     const val SYNC_RUN_PHASE = "sync_run_phase"

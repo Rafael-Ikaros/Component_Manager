@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from typing import Annotated
 from pathlib import Path
+from dataclasses import replace
 
 from fastapi import Depends, Header, HTTPException, Request, status
 
 from .config import Settings, get_settings
-from .accounts import Account, authenticate
+from .accounts import Account, authenticate, warehouse_access
 from .web_sessions import COOKIE_NAME, authenticate_session, csrf_for_token
 
 
@@ -30,6 +31,9 @@ def require_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API token",
         )
+    if account.role == "admin":
+        access = warehouse_access(settings)
+        account = replace(account, inventory_scope=f"{'shared' if access['shared'] else 'admin'}:{access['generation']}")
     if account.role == "user" and not Path(account.database_path).is_file():
         raise HTTPException(
             status_code=503,
@@ -95,6 +99,8 @@ def _required_permission(request: Request) -> str | None:
         if method in {"GET", "HEAD", "OPTIONS"}:
             return "inventory.read"
         return "inventory.delete" if method == "DELETE" or "bulk-delete" in path else "inventory.write"
+    if path.startswith("/admin-api/component-photos"):
+        return "inventory.read"
     if path.startswith("/sync/inventory"):
         return "inventory.read" if method in {"GET", "HEAD", "OPTIONS"} else "inventory.write"
     if path.startswith("/sync/pull") or path.startswith("/sync/photos") and method == "GET":

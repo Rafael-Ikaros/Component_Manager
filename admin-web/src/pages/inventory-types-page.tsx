@@ -9,10 +9,12 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useAuth } from "@/hooks/use-auth";
+import { ComponentPhoto } from "@/components/component-photo";
+import { filamentBackground, filamentColors, localPhotoKey, remoteImageUrl } from "@/lib/inventory-media";
 import { deleteJson, downloadInventoryPack, importInventoryPack, postJson, putJson } from "@/lib/api";
 
 type Group = { id: string; inventory_type: "component" | "misc"; parent_id: string | null; name: string; source: string; source_key: string | null; sort_order: number; updated_at: string; assigned_components?: number; item_count?: number };
-type Filament = { id: string; group_id: string | null; material: string; brand: string; color_name: string; color_hex: string | null; diameter_mm: string; initial_weight_g: string; remaining_weight_g: string; spool_weight_g: string | null; sku: string | null; note: string | null };
+type Filament = { id: string; group_id: string | null; material: string; brand: string; color_name: string; color_hex: string | null; color_stops_json?: string | null; min_stock_g?: string; diameter_mm: string; initial_weight_g: string; remaining_weight_g: string; spool_weight_g: string | null; sku: string | null; note: string | null };
 type MiscItem = { id: string; sku: string | null; name: string; description: string | null; image_url: string | null; group_id: string | null; group_name?: string | null; unit: string; quantity: number; min_stock: number };
 type InventoryTab = "filament" | "misc" | "backup";
 type Props = { initialTab?: "filament" | "misc" };
@@ -29,6 +31,8 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
   const [material, setMaterial] = useState("");
   const [colorName, setColorName] = useState("");
   const [colorHex, setColorHex] = useState("#ffffff");
+  const [gradientStops, setGradientStops] = useState("");
+  const [minStockGrams, setMinStockGrams] = useState("0");
   const [weight, setWeight] = useState("1000");
   const [remainingWeight, setRemainingWeight] = useState("1000");
   const [filamentSku, setFilamentSku] = useState("");
@@ -107,6 +111,10 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
     if (!session || !filamentGroup) return;
     const initial = Number(weight);
     const remaining = Number(remainingWeight);
+    const stops = gradientStops.trim() ? gradientStops.split(/[,，\s]+/).filter(Boolean) : [];
+    if (stops.length && (stops.length < 2 || stops.length > 16 || stops.some((color) => !/^#[0-9a-fA-F]{6}$/.test(color)))) {
+      setError("渐变色需要 2 至 16 个 HEX 色值，用逗号分隔。"); return;
+    }
     if (!Number.isFinite(initial) || !Number.isFinite(remaining) || initial <= 0 || remaining < 0 || remaining > initial) {
       setError("当前余量必须在 0 到该卷初始净重之间（不能超过 100%）。如需新增耗材，请使用“导入耗材”创建另一卷记录。");
       return;
@@ -117,6 +125,8 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
       brand,
       color_name: colorName,
       color_hex: /^#[0-9a-fA-F]{6}$/.test(colorHex) ? colorHex : null,
+      color_stops_json: stops.length ? JSON.stringify(stops) : null,
+      min_stock_g: minStockGrams,
       diameter_mm: diameter,
       initial_weight_g: weight,
       remaining_weight_g: remainingWeight,
@@ -132,6 +142,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
 
   function resetFilamentForm() {
     setFilamentGroup(""); setBrand(""); setMaterial(""); setColorName(""); setColorHex("#ffffff");
+    setGradientStops(""); setMinStockGrams("0");
     setWeight("1000"); setRemainingWeight("1000"); setFilamentSku(""); setSpoolWeight("");
     setFilamentNote(""); setDiameter("1.75"); setEditingFilamentId(null); setShowForm(false);
   }
@@ -139,6 +150,8 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
   function editFilament(item: Filament) {
     setEditingFilamentId(item.id); setFilamentGroup(item.group_id ?? ""); setMaterial(item.material); setBrand(item.brand);
     setColorName(item.color_name); setColorHex(item.color_hex ?? "#ffffff"); setWeight(item.initial_weight_g);
+    setGradientStops(filamentColors(item.color_stops_json, item.color_hex).length > 1 ? filamentColors(item.color_stops_json, item.color_hex).join(", ") : "");
+    setMinStockGrams(item.min_stock_g ?? "0");
     setRemainingWeight(item.remaining_weight_g); setDiameter(item.diameter_mm); setFilamentSku(item.sku ?? "");
     setSpoolWeight(item.spool_weight_g ?? ""); setFilamentNote(item.note ?? ""); setShowForm(true);
   }
@@ -218,11 +231,13 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
             <Field label="材料类型"><Input value={material} readOnly required /></Field>
             <Field label="颜色名称"><Input value={colorName} onChange={(event) => setColorName(event.target.value)} required /></Field>
             <label className="space-y-1 text-sm"><span>颜色 HEX</span><div className="flex gap-2"><Input className="h-10 w-16 px-1" type="color" value={colorHex} onChange={(event) => setColorHex(event.target.value)} aria-label="颜色取色轮"/><Input aria-label="颜色 HEX 值" value={colorHex} onChange={(event) => setColorHex(event.target.value)} /></div></label>
+            <Field label="渐变色 HEX（逗号分隔，留空为单色）"><Input value={gradientStops} onChange={(event) => setGradientStops(event.target.value)} placeholder="#FF0000, #0000FF" /></Field>
             <Field label="初始净重（g）"><Input value={weight} onChange={(event) => setWeight(event.target.value)} type="number" min="1" step="0.1" required /></Field>
             <Field label="当前余量（g）"><Input value={remainingWeight} onChange={(event) => setRemainingWeight(event.target.value)} type="number" min="0" max={weight} step="0.1" required /></Field>
             <Field label="线径（mm）"><Input value={diameter} onChange={(event) => setDiameter(event.target.value)} type="number" min="0.1" step="0.01" required /></Field>
             <Field label="耗材 SKU"><Input value={filamentSku} onChange={(event) => setFilamentSku(event.target.value)} /></Field>
             <Field label="空卷重量（g）"><Input value={spoolWeight} onChange={(event) => setSpoolWeight(event.target.value)} type="number" min="0" step="0.1" /></Field>
+            <Field label="最低库存（g）"><Input value={minStockGrams} onChange={(event) => setMinStockGrams(event.target.value)} type="number" min="0" step="0.1" /></Field>
             <Field label="备注"><Input value={filamentNote} onChange={(event) => setFilamentNote(event.target.value)} /></Field>
             <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-3"><Button type="submit" disabled={busy || !session || !filamentGroup || !brand || !material || !colorName.trim()}>{editingFilamentId ? "保存修改" : "确认导入耗材"}</Button>{editingFilamentId ? <Button type="button" variant="outline" onClick={resetFilamentForm}>取消编辑</Button> : null}</div>
           </form> : <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={addMisc}>
@@ -234,7 +249,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
             <Field label="最低库存"><Input value={miscMinStock} onChange={(event) => setMiscMinStock(event.target.value)} type="number" min="0" step="1" /></Field>
             <Field label="图片地址（HTTP / HTTPS）"><Input value={miscImageUrl} onChange={(event) => setMiscImageUrl(event.target.value)} placeholder="https://..." /></Field>
             <Field label="描述"><Input value={miscDescription} onChange={(event) => setMiscDescription(event.target.value)} /></Field>
-            {miscImageUrl.trim() ? <div className="flex items-end gap-3"><img src={miscImageUrl} alt="零件预览" className="h-16 w-16 rounded-md border object-contain"/><span className="text-xs text-muted-foreground">图片预览</span></div> : null}
+            {miscImageUrl.trim() ? <div className="flex items-end gap-3"><PartPhoto value={miscImageUrl} name={miscName}/><span className="text-xs text-muted-foreground">图片预览</span></div> : null}
             <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-3"><Button type="submit" disabled={busy || !session || !miscName.trim() || !miscGroup}>{editingMiscId ? "保存修改" : "确认导入零件"}</Button>{editingMiscId ? <Button type="button" variant="outline" onClick={resetMiscForm}>取消编辑</Button> : null}</div>
           </form>}
           <p className="mt-4 text-xs text-muted-foreground">没有合适的一级或二级分类？请前往 <Link className="underline" to="/settings">设置中的仓库树管理</Link> 新建后返回刷新。</p>
@@ -254,11 +269,11 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
         const items = miscItemsByTopGroup.get(top.id) ?? [];
         if (items.length === 0) return null;
         return <Card key={top.id}><CardHeader><CardTitle>{top.name}</CardTitle><CardDescription>{items.length} 项零件</CardDescription></CardHeader><CardContent><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{items.map((item) => <div key={item.id} className="flex min-w-0 gap-3 rounded-lg border p-3">
-          {item.image_url ? <img src={item.image_url} alt={`${item.name}预览`} loading="lazy" className="h-20 w-20 shrink-0 rounded-md border bg-white object-contain"/> : <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground"><ImagePlus className="h-6 w-6"/></div>}
+          <PartPhoto value={item.image_url} name={item.name}/>
           <div className="min-w-0 flex-1"><div className="truncate font-medium">{item.name}</div><div className="mt-1 text-xs text-muted-foreground">{item.sku || "无编号"} · {groupPath(groups.find((group) => group.id === item.group_id), groups)}</div><div className="mt-2 tabular-nums text-sm">{item.quantity} {item.unit}<span className="ml-2 text-xs text-muted-foreground">最低库存 {item.min_stock}</span></div><div className="mt-2 flex flex-wrap gap-1"><Button size="sm" variant="outline" onClick={() => editMisc(item)}>编辑</Button><Button size="sm" variant="outline" onClick={() => { setMovementItem(item.id); setMovementType("outbound"); setMovementDestination(item.group_id ?? ""); }}>出入库</Button><Button size="sm" variant="ghost" onClick={() => session && void perform(() => deleteJson(session, `/admin-api/inventory/misc/${item.id}`), "零件已归档。")}><Trash2 className="h-4 w-4"/></Button></div></div>
         </div>)}</div></CardContent></Card>;
       })}
-      {(miscItemsByTopGroup.get("unassigned")?.length ?? 0) > 0 ? <Card><CardHeader><CardTitle>待分配分类</CardTitle><CardDescription>这些旧记录尚未匹配到有效的二级库位。创建仓库分类后，可以直接为每条记录重新分配。</CardDescription></CardHeader><CardContent><div className="space-y-2">{(miscItemsByTopGroup.get("unassigned") ?? []).map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3"><div className="min-w-0"><div className="truncate font-medium">{item.name}</div><div className="text-xs text-muted-foreground">{item.sku || "无编号"} · {item.quantity} {item.unit}</div></div><Button size="sm" variant="outline" onClick={() => editMisc(item)}>选择仓库分类</Button></div>)}</div></CardContent></Card> : null}
+      {(miscItemsByTopGroup.get("unassigned")?.length ?? 0) > 0 ? <Card><CardHeader><CardTitle>待分配分类</CardTitle><CardDescription>这些旧记录尚未匹配到有效的二级库位。创建仓库分类后，可以直接为每条记录重新分配。</CardDescription></CardHeader><CardContent><div className="space-y-2">{(miscItemsByTopGroup.get("unassigned") ?? []).map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3"><div className="flex min-w-0 items-center gap-3"><PartPhoto value={item.image_url} name={item.name}/><div className="min-w-0"><div className="truncate font-medium">{item.name}</div><div className="text-xs text-muted-foreground">{item.sku || "无编号"} · {item.quantity} {item.unit}</div></div></div><Button size="sm" variant="outline" onClick={() => editMisc(item)}>选择仓库分类</Button></div>)}</div></CardContent></Card> : null}
       {movementItem && !isFilament ? <><MovementCard title="零件出入库 / 分类调整" unit={currentMisc?.unit ?? "件"} itemName={currentMisc?.name ?? "零件"} value={movementQuantity} onValue={setMovementQuantity} movementType={movementType} onType={setMovementType} busy={busy} onCancel={() => setMovementItem("")} onSubmit={recordMovement}/>
         <label className="block max-w-md space-y-1 text-sm"><span>目标二级分类</span><select className="min-h-10 w-full rounded-md border bg-background px-3" value={movementDestination} onChange={(event) => setMovementDestination(event.target.value)}><option value="">保持当前分类</option>{miscLeafGroups.map((group) => <option key={group.id} value={group.id}>{groupPath(group, groups)}</option>)}</select></label>
       </> : null}
@@ -286,8 +301,16 @@ export function InventoryTypesPage({ initialTab = "filament" }: Props) {
   function resetForm() { if (isFilament) resetFilamentForm(); else resetMiscForm(); }
 
   function filamentGroupsByBrandView(entries: [string, Filament[]][]) {
-    return entries.map(([name, items]) => <Card key={name}><CardHeader><CardTitle>{name}</CardTitle><CardDescription>{items.length} 卷耗材</CardDescription></CardHeader><CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>颜色</TableHead><TableHead>材料 / 线径</TableHead><TableHead>余量</TableHead><TableHead>初始净重</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((item) => <TableRow key={item.id}><TableCell><div className="flex items-center gap-1"><span className="inline-block h-8 w-12 shrink-0 rounded-sm border border-black/20" style={{ backgroundColor: /^#[0-9a-fA-F]{6}$/.test(item.color_hex ?? "") ? item.color_hex! : "#ffffff" }}/><FilamentProgressGauge item={item}/><span className="ml-1">{item.color_name}</span></div></TableCell><TableCell>{item.material} · {item.diameter_mm} mm</TableCell><TableCell className="tabular-nums">{filamentRemainingPercent(item)}</TableCell><TableCell className="tabular-nums">{item.initial_weight_g} g</TableCell><TableCell><Button size="sm" variant="outline" onClick={() => editFilament(item)}>编辑</Button> <Button size="sm" variant="outline" onClick={() => { setMovementItem(item.id); setMovementType("outbound"); }}>消耗</Button> <Button size="sm" variant="ghost" onClick={() => session && void perform(() => deleteJson(session, `/admin-api/inventory/filaments/${item.id}`), "耗材已归档。")}><Trash2 className="h-4 w-4"/></Button></TableCell></TableRow>)}</TableBody></Table></div></CardContent></Card>);
+    return entries.map(([name, items]) => <Card key={name}><CardHeader><CardTitle>{name}</CardTitle><CardDescription>{items.length} 卷耗材</CardDescription></CardHeader><CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>颜色</TableHead><TableHead>材料 / 线径</TableHead><TableHead>余量</TableHead><TableHead>初始净重</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((item) => <TableRow key={item.id}><TableCell><div className="flex items-center gap-1"><span className="inline-block h-8 w-12 shrink-0 rounded-sm border border-black/20" style={{ background: filamentBackground(item.color_stops_json, item.color_hex) }}/><FilamentProgressGauge item={item}/><span className="ml-1">{item.color_name}</span></div></TableCell><TableCell>{item.material} · {item.diameter_mm} mm</TableCell><TableCell className="tabular-nums">{filamentRemainingPercent(item)}</TableCell><TableCell className="tabular-nums">{item.initial_weight_g} g</TableCell><TableCell><Button size="sm" variant="outline" onClick={() => editFilament(item)}>编辑</Button> <Button size="sm" variant="outline" onClick={() => { setMovementItem(item.id); setMovementType("outbound"); }}>消耗</Button> <Button size="sm" variant="ghost" onClick={() => session && void perform(() => deleteJson(session, `/admin-api/inventory/filaments/${item.id}`), "耗材已归档。")}><Trash2 className="h-4 w-4"/></Button></TableCell></TableRow>)}</TableBody></Table></div></CardContent></Card>);
   }
+}
+
+function PartPhoto({ value, name }: { value: string | null; name: string }) {
+  const key = localPhotoKey(value);
+  if (key) return <ComponentPhoto photoKey={key} name={name} kind="part" compact/>;
+  const url = remoteImageUrl(value);
+  return url ? <img src={url} alt={`${name}预览`} loading="lazy" className="h-20 w-20 shrink-0 rounded-md border bg-white object-contain"/>
+    : <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground"><ImagePlus className="h-6 w-6"/></div>;
 }
 
 function EmptyGroups({ label }: { label: string }) {
@@ -370,11 +393,11 @@ function FilamentProgressGauge({ item }: { item: Filament }) {
   const fraction = Number.isFinite(initial) && Number.isFinite(remaining) && initial > 0 && remaining >= 0
     ? Math.max(0, Math.min(1, remaining / initial))
     : 0;
-  const color = /^#[0-9a-fA-F]{6}$/.test(item.color_hex ?? "") ? item.color_hex! : "#ffffff";
+  const color = filamentColors(item.color_stops_json, item.color_hex)[0];
   const ticks = [0, 25, 50, 75, 100];
   return <div className="flex h-9 items-center" title={`该卷耗材剩余 ${filamentRemainingPercent(item)}`} aria-label={`该卷耗材剩余 ${filamentRemainingPercent(item)}`}>
     <div className="relative h-8 w-3 overflow-hidden rounded-[3px] border border-white/70 shadow-sm" style={{ backgroundColor: filamentGaugeTrackColor(color) }}>
-      <div className="absolute bottom-0 left-0 right-0 rounded-[2px]" style={{ height: `${fraction * 100}%`, backgroundColor: color }}/>
+      <div className="absolute bottom-0 left-0 right-0 rounded-[2px]" style={{ height: `${fraction * 100}%`, background: filamentBackground(item.color_stops_json, item.color_hex, "to top") }}/>
       {ticks.map((tick) => <span key={tick} className="absolute left-0 right-0 h-px bg-white/90" style={{ bottom: `${tick}%` }}/>) }
     </div>
   </div>;

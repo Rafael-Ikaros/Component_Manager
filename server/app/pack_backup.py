@@ -247,16 +247,23 @@ def _merge_allocation_rows(db: sqlite3.Connection, tables: dict[str, list[dict[s
     return [row for row in tables["component_allocations"] if str(row.get("component_id")) in eligible]
 
 
-def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object]]], mode: str, *, inventory_only: bool = False, expected_revision: str | None = None) -> dict[str, object]:
+def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object]]], mode: str, *, inventory_only: bool = False, expected_revision: str | None = None, scope: str = "", scope_registry: str | None = None, scope_account_id: str = "") -> dict[str, object]:
     if mode not in {"merge", "replace"}: raise ValueError("Restore mode must be merge or replace.")
     totals: dict[str, int] = {}
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("PRAGMA defer_foreign_keys=ON")
+            if scope_registry is not None:
+                if scope_registry not in {"main", "warehouse_registry"}:
+                    raise ValueError("Invalid warehouse registry.")
+                access = db.execute(f"SELECT shared,generation FROM {scope_registry}.warehouse_access WHERE id=1").fetchone()
+                current_scope = f"{'shared' if access['shared'] else scope_account_id}:{access['generation']}"
+                if current_scope != scope:
+                    raise ValueError("Inventory destination changed; review the transfer again.")
             if expected_revision is not None:
                 from .inventory_transfer import inventory_state
-                if inventory_state(db)["revision"] != expected_revision:
+                if inventory_state(db, scope)["revision"] != expected_revision:
                     raise ValueError("Inventory destination changed; review the transfer again.")
             if inventory_only:
                 tables = {**tables, "bom_presets": [dict(row) for row in db.execute("SELECT * FROM bom_presets")]}

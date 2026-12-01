@@ -47,8 +47,14 @@ internal class InventoryPackLocalOperations(
         val photoStore = InventoryImageStore(context)
         val photoKeys = linkedSetOf<String>()
         for (table in listOf("components", "misc_inventory")) {
-            val raw = tables.getValue(table).toString(Charsets.UTF_8)
-            PHOTO_MARKER.findAll(raw).forEach { photoKeys += it.groupValues[1] }
+            // Scan decoded fields, not serialized JSON: a closing JSON quote or
+            // escaped newline is not a photo-marker boundary.
+            val rows = JSONArray(tables.getValue(table).toString(Charsets.UTF_8))
+            val field = if (table == "components") "description" else "image_url"
+            for (index in 0 until rows.length()) {
+                PHOTO_MARKER.findAll(rows.getJSONObject(index).optString(field))
+                    .forEach { photoKeys += it.groupValues[1] }
+            }
         }
         val photos = linkedMapOf<String, ByteArray>()
         val photoManifest = JSONArray()

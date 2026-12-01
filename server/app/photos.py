@@ -33,7 +33,8 @@ def photo_directory(database_path: str) -> Path:
 
 def referenced_keys(connection: sqlite3.Connection) -> set[str]:
     return {key for row in connection.execute(
-        "SELECT description FROM components WHERE deleted = 0 AND description IS NOT NULL"
+        "SELECT description FROM components WHERE deleted = 0 AND description IS NOT NULL "
+        "UNION ALL SELECT image_url FROM misc_inventory WHERE deleted = 0 AND image_url IS NOT NULL"
     ) if (key := photo_key(row[0])) is not None}
 
 

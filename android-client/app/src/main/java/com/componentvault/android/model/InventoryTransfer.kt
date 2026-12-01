@@ -12,6 +12,7 @@ data class InventoryTransferReview(
     val serverId: String,
     val accountId: String,
     val configurationGeneration: Int,
+    val inventoryScope: String = "",
 ) {
     val hasData: Boolean get() = counts.values.any { it > 0 }
 }

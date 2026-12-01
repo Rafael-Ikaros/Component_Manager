@@ -79,6 +79,7 @@ def test_validation_failure_preserves_complete_blob(client):
 
 
 def test_account_binding_isolation_and_account_deletion(client):
+    assert client.put("/admin-api/accounts/warehouse-access", headers=ADMIN, json={"shared": False}).status_code == 200
     assert client.get("/sync/photos").status_code == 401
     alice, bob = [client.post("/admin-api/accounts", headers=ADMIN, json={"name": n}).json() for n in ("Alice", "Bob")]
     auth = {"Authorization": "Bearer " + alice["api_token"]}
@@ -94,3 +95,36 @@ def test_account_binding_isolation_and_account_deletion(client):
     deleted = client.delete("/admin-api/accounts/" + alice["account_id"], headers=ADMIN)
     assert deleted.status_code == 200, deleted.text
     assert not directory.exists()
+
+
+def test_parts_photo_survives_pack_export_restore_and_reference_pruning(client):
+    from app.database import _connect
+    from app.pack_backup import build_pack, parse_pack, restore_pack, _restore_photos
+    from io import BytesIO
+    from zipfile import ZipFile
+    result = client.post("/sync/push", headers=ADMIN, json={
+        "device_id": "parts-photo", "typed_inventory_protocol": 1,
+        "misc_inventory": [{"id": "p", "name": "Screw", "description": "Independent description",
+                            "image_url": "本地图片：" + KEY, "unit": "pcs", "quantity": 3,
+                            "updated_at": "2026-12-01T00:00:00Z"}],
+    })
+    assert result.status_code == 200, result.text
+    assert client.get("/sync/photos", headers=ADMIN).json()["photos"][0]["key"] == KEY
+    assert put(client).status_code == 200
+    path = photo_directory(get_settings().database_path) / KEY
+    os.utime(path, (time.time() - 90000,) * 2)
+    assert client.get("/sync/photos", headers=ADMIN).json()["photos"][0]["available"] is True
+    assert path.exists()  # Pruning must treat parts references as live.
+    db = _connect(get_settings().database_path)
+    try:
+        for inventory_only in (False, True):
+            content = build_pack(db, inventory_only=inventory_only)
+            with ZipFile(BytesIO(content)) as archive:
+                assert archive.read("resources/photos/" + KEY) == PNG
+            _, tables, photos = parse_pack(content)
+            path.unlink()
+            restore_pack(db, tables, "replace", inventory_only=inventory_only)
+            assert _restore_photos(db, photos) == 1
+            assert client.get("/admin-api/component-photos/" + KEY, headers=ADMIN).content == PNG
+    finally:
+        db.close()

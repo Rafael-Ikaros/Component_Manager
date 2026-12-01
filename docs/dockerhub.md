@@ -2,6 +2,8 @@
 
 ## 部署者入口
 
+- [1Panel 面板部署](1panel-deployment.md)：编排创建、首次初始化、HTTPS、备份和更新。
+- [普通 Docker 容器部署](docker-standalone.md)：`docker run`、源码构建、数据持久化和更新回退。
 - **[群晖界面单容器部署图文教程](docker-manual.md)**。跟随 DSM 实机截图创建一个同时运行 API 与 Web 的应用容器，包含旧双容器迁移、备份和排障步骤。
 - [可选的 Compose 部署](docker-quickstart.md)。包含端口、挂载、首次配置和账户密钥说明。
 - [切换正式版与开发版](docker-channels.md) · [可选的网页一键更新](server-web-update.md)。

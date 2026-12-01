@@ -10,6 +10,7 @@ from .accounts import (
     issue_account_token, list_accounts, list_account_tokens, revoke_account_token,
     rotate_key, update_account, update_account_password, authenticate_credentials,
     hash_password,
+    warehouse_access, set_warehouse_access,
 )
 from .auth import require_admin, require_token
 from .config import Settings, get_settings
@@ -75,6 +76,20 @@ class PasswordUpdate(BaseModel):
 
 class AdminPasswordReset(BaseModel):
     password: str = Field(min_length=10, max_length=256)
+
+
+class WarehouseAccessUpdate(BaseModel):
+    shared: bool
+
+
+@router.get("/admin-api/accounts/warehouse-access", dependencies=[Depends(require_admin)])
+def get_warehouse_access(settings: Settings = Depends(get_settings)):
+    return warehouse_access(settings)
+
+
+@router.put("/admin-api/accounts/warehouse-access", dependencies=[Depends(require_admin)])
+def put_warehouse_access(draft: WarehouseAccessUpdate, settings: Settings = Depends(get_settings)):
+    return set_warehouse_access(settings, draft.shared)
 
 
 def _session_payload(account: Account, token: str, expires_at: str | None = None) -> dict[str, object]:
@@ -153,10 +168,11 @@ def change_own_password(draft: PasswordUpdate, account: Account = Depends(requir
 
 
 @router.get("/auth/me")
-def get_identity(account: Account = Depends(require_token)) -> dict[str, object]:
+def get_identity(account: Account = Depends(require_token), settings: Settings = Depends(get_settings)) -> dict[str, object]:
     return {"server_id": account.server_id, "account_id": account.account_id,
             "name": account.name, "username": account.username, "role": account.account_role if account.role != "admin" else "admin",
-            "permissions": list(account.permissions)}
+            "permissions": list(account.permissions),
+            "inventory_scope": account.inventory_scope or f"admin:{warehouse_access(settings)['generation']}"}
 
 
 @router.get("/admin-api/accounts", dependencies=[Depends(require_admin)])
@@ -227,7 +243,7 @@ def delete_account(account_id: str, request: Request,
         raise HTTPException(status_code=403, detail=str(error)) from error
     if path is None:
         raise HTTPException(status_code=404, detail="Account not found.")
-    request.app.state.spec_enrichment_jobs.cancel_account_and_wait(account_id, path)
+    request.app.state.spec_enrichment_jobs.cancel_account_and_wait(account_id)
     try:
         finish_account_deletion(settings, account_id)
     except OSError as error:

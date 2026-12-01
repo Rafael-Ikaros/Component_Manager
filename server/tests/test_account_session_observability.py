@@ -101,6 +101,7 @@ def test_delete_account_waits_for_enrichment_and_removes_only_its_database(
 ) -> None:
     entered, release = Event(), Event()
     with _client(tmp_path, monkeypatch) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=ADMIN, json={"shared": False}).status_code == 200
         alice = client.post("/admin-api/accounts", headers=ADMIN, json={"name": "Alice"}).json()
         bob = client.post("/admin-api/accounts", headers=ADMIN, json={"name": "Bob"}).json()
         alice_headers = {"Authorization": f"Bearer {alice['api_token']}"}

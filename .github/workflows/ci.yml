@@ -154,6 +154,7 @@ jobs:
           --tests 'com.componentvault.android.ui.screen.ImportLocationPickerUiTest'
           --tests 'com.componentvault.android.ui.screen.ComponentPhotoSessionTest'
           --tests 'com.componentvault.android.data.InventoryPhotoSyncTest'
+          --tests 'com.componentvault.android.data.InventoryPackMediaTest'
           --tests 'com.componentvault.android.data.ImportLearningPersistenceTest'
           --tests 'com.componentvault.android.data.TypedInventorySchemaMigrationTest'
           --tests 'com.componentvault.android.model.ImportMappingPriorityTest'

@@ -83,7 +83,7 @@ Web 管理台在手机上使用底部导航。新增「多类型库存」页面�
 
 ### 离线使用，按需连接自己的服务端
 
-每台原生客户端先保存本地修改，再按需同步。服务端为不同账户使用独立数据库，
+每台原生客户端先保存本地修改，再按需同步。含仓库互通功能的版本默认让各账号共用仓库，管理员可关闭互通以启用独立存储，
 可管理用户、设备、同步审计和冲突记录；Web 库存写入由管理员决定是否开启。
 MQTT 可把管理员库存状态发布给 Home Assistant 或看板。
 跨设备离线库存变更不会无条件自动合并。支持订单来源协议的 Android、Windows 和服务端可按同账户的立创订单号与源料号防重；历史无来源流水无法自动识别。详见[同步边界](docs/architecture.md)。
@@ -103,10 +103,10 @@ Android 客户端在「设置 → 关于与更新 → 应用更新」选择更�
 
 ### 让手机与网页共用库存
 
-可在群晖界面[创建单个应用容器](docs/docker-manual.md)，无需 Compose、`.env` 或 SSH；也可使用[普通 Compose 模板](docs/docker-quickstart.md)。普通部署只需一个业务容器，同时运行 API 与 Web，不向该容器挂载 Docker socket，也不要求特权模式。
+可按使用环境选择 [1Panel 面板编排](docs/1panel-deployment.md)、[普通 Docker 容器](docs/docker-standalone.md)、[Docker Compose](docs/docker-quickstart.md)，或在[群晖界面创建单个应用容器](docs/docker-manual.md)。普通部署只需一个业务容器，同时运行 API 与 Web，不向该容器挂载 Docker socket，也不要求特权模式。
 管理员账号、密码和 API Token 在 `/setup` 初始化，MQTT 在管理台设置。
 从当前单容器版本起，`rafaelikaros/component_manager:latest` 或 `:dev` 默认启动一个 `app` 容器。该容器内 API 监听 `8787`，Web 监听 `80`；宿主机默认映射 `8787:8787` 和 `8081:80`。Android 继续连接 `http://服务器IP:8787`，浏览器访问 `http://服务器IP:8081/`。历史 `web-latest`、`web-dev` 和固定版本 `web-*` 标签只作为旧拆分部署的兼容入口。
-首次访问 `http://服务器IP:8787/setup` 完成管理员初始化，再从 Web 管理台创建普通账户。同一账户的设备共享库存，不同账户相互隔离。
+首次访问 `http://服务器IP:8787/setup` 完成管理员初始化，再从 Web 管理台创建普通账户。含仓库互通功能的版本默认共用仓库，可在账户管理中关闭，切回各账号独立库存；切换保留原数据，详见[账号仓库互通](docs/accounts.md#账号仓库互通)。本分支尚未发布的功能不会自动出现在上游镜像中，部署当前工作区可按[源码构建步骤](docs/docker-standalone.md#从当前源码构建)操作。
 
 > [!NOTE]
 > **网页一键更新是可选项。** 普通部署只更新一个 `app` 容器，并沿用原 `/data` 映射。需要在网页触发更新时，再按[群晖 Compose 与 Updater 图文教程](docs/server-web-update.md#群晖一次性配置)增加独立的辅助 Updater 容器；Updater 不承载 API 或 Web，并需要 Docker 管理权限。
@@ -120,6 +120,8 @@ Android 客户端在「设置 → 关于与更新 → 应用更新」选择更�
 
 | 任务 | 文档 |
 | --- | --- |
+| 在 1Panel 创建编排、配置域名与 HTTPS | [1Panel 部署](docs/1panel-deployment.md) |
+| 在普通 Linux 服务器直接运行 Docker 容器 | [Docker 单容器部署](docs/docker-standalone.md) |
 | 连续扫码、C 编码清单、立创商城订单导入 | [批量入库](docs/batch-jlc-inbound.md) |
 | BOM、预设与配料 | [项目用料](docs/bom-and-migration.md) |
 | 采购金额、库存均价与 PCBA 材料成本 | [购买价格与材料成本](docs/inventory-cost.md) |

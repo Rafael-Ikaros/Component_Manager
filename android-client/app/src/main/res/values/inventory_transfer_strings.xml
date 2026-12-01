@@ -9,7 +9,7 @@
     <string name="transfer_pull_target">This device already contains inventory data.</string>
     <string name="transfer_counts">Components: %1$d · Filament: %2$d · Parts: %3$d · Movements: %4$d</string>
     <string name="transfer_merge_help">Merge keeps records unique to either side. For the same record, the newer version wins; quantities are not added together.</string>
-    <string name="transfer_replace_server_help">Overwrite replaces the server account inventory with this device’s snapshot, including removing destination records absent from the source. Accounts and other devices’ local data are not replaced.</string>
+    <string name="transfer_replace_server_help">Overwrite replaces the destination server inventory with this device’s snapshot, removing records absent from the source. When warehouse sharing is enabled, this changes the warehouse seen by all accounts. Other devices’ local data is unchanged.</string>
     <string name="transfer_replace_local_help">Overwrite replaces this device’s inventory with the server snapshot, including unsent local changes.</string>
     <string name="transfer_merge">Merge</string>
     <string name="transfer_replace">Overwrite destination</string>

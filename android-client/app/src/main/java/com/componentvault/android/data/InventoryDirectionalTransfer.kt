@@ -53,7 +53,7 @@ internal class InventoryDirectionalTransfer(
         val counts = target.getJSONObject("counts")
         return InventoryTransferReview(direction, counts.keys().asSequence().associateWith { counts.getInt(it) },
             target.getString("revision"), local.getString("revision"), identity.getString("server_id"),
-            identity.getString("account_id"), generation)
+            identity.getString("account_id"), generation, identity.optString("inventory_scope"))
     }
 
     suspend fun execute(review: InventoryTransferReview, mode: InventoryTransferMode): OperationResult {
@@ -62,6 +62,9 @@ internal class InventoryDirectionalTransfer(
             context.getString(R.string.sync_account_mismatch)
         }
         checkCurrent(review)
+        check(identity.optString("inventory_scope") == review.inventoryScope) {
+            context.getString(R.string.transfer_changed)
+        }
         val pack = InventoryPackLocalOperations(context, database)
         val file = File.createTempFile("inventory-transfer-", ".pack", context.cacheDir)
         try {
@@ -111,7 +114,9 @@ internal class InventoryDirectionalTransfer(
                     }
                 }
             } else {
-                file.writeBytes(exchange(endpoint.configuration, "/sync/inventory/snapshot", review.accountId))
+                val scopeQuery = if (review.inventoryScope.isBlank()) "" else
+                    "?expected_scope=" + java.net.URLEncoder.encode(review.inventoryScope, "UTF-8")
+                file.writeBytes(exchange(endpoint.configuration, "/sync/inventory/snapshot$scopeQuery", review.accountId))
                 currentCoroutineContext().ensureActive()
                 synchronized(configurationLock) {
                     checkCurrent(review)
@@ -125,8 +130,13 @@ internal class InventoryDirectionalTransfer(
             val message = context.getString(if (review.direction == InventoryTransferDirection.Push) R.string.transfer_push_complete else R.string.transfer_pull_complete)
             synchronized(configurationLock) {
                 checkCurrent(review)
+                if (preferences.getString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, "") != review.inventoryScope) {
+                    preferences.edit().remove(InventoryPreferenceKeys.BOM_ACK_VERSIONS)
+                        .remove(InventoryPreferenceKeys.BOM_SUCCESS_GENERATION).commit()
+                }
                 preferences.edit().putString(InventoryPreferenceKeys.BOUND_SERVER_ID, review.serverId)
                     .putString(InventoryPreferenceKeys.BOUND_ACCOUNT_ID, review.accountId)
+                    .putString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, review.inventoryScope)
                     .remove(InventoryPreferenceKeys.SYNC_CURSOR)
                     .putInt(InventoryPreferenceKeys.INVENTORY_SUCCESS_GENERATION, review.configurationGeneration)
                     .putInt(InventoryPreferenceKeys.SYNC_RUN_GENERATION, review.configurationGeneration)

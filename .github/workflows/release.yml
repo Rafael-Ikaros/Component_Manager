@@ -264,14 +264,14 @@ jobs:
           if [[ -n "$COMPONENT_VERSION" ]]; then
             version_args+=("-PcomponentVersionName=$COMPONENT_VERSION" "-PcomponentVersionCode=$ANDROID_VERSION_CODE")
           fi
-          bash ./gradlew --no-daemon --stacktrace assembleRelease "${version_args[@]}"
+          bash ./gradlew --no-daemon --stacktrace assembleRelease -PsplitApks=true "${version_args[@]}"
 
       - name: Verify package identity and APK signature
         id: normalize_android_artifact
         shell: bash
         run: |
           set -euo pipefail
-          APK_PATH=$(find android-client/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          APK_PATH='android-client/app/build/outputs/apk/release/app-universal-release.apk'
           if [[ -z "$APK_PATH" || ! -f "$APK_PATH" ]]; then
             echo '::error::Android release APK output was not found.'
             exit 1
@@ -289,6 +289,14 @@ jobs:
           mkdir -p artifacts/android
           ASSET_NAME='component-manager-bh2vsq-android-release.apk'
           cp "$APK_PATH" "artifacts/android/$ASSET_NAME"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            SPLIT_APK="android-client/app/build/outputs/apk/release/app-$abi-release.apk"
+            test -s "$SPLIT_APK"
+            SPLIT_PACKAGE=$("$AAPT" dump badging "$SPLIT_APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+            test "$SPLIT_PACKAGE" = 'com.componentvault.android'
+            "$APKSIGNER" verify --verbose "$SPLIT_APK"
+            cp "$SPLIT_APK" "artifacts/android/component-manager-bh2vsq-android-$abi-release.apk"
+          done
           echo "asset_name=$ASSET_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload Android artifact
@@ -296,6 +304,13 @@ jobs:
         with:
           name: android-release-apk
           path: artifacts/android/*.apk
+          if-no-files-found: error
+
+      - name: Upload R8 mapping for release crash diagnosis
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-release-mapping
+          path: android-client/app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error
 
   admin-web-release:
@@ -383,7 +398,7 @@ jobs:
           ANDROID_ONLY: ${{ inputs.android_only }}
           ANDROID_ASSET_NAME: ${{ needs.android-release.outputs.asset_name }}
         run: |
-          release_assets=("release-assets/android/$ANDROID_ASSET_NAME")
+          release_assets=(release-assets/android/*.apk)
           if [ "$ANDROID_ONLY" != "true" ]; then
             release_assets+=(release-assets/admin-web/component-vault-admin-web.zip)
           fi

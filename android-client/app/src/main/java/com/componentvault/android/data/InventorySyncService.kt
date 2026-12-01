@@ -765,6 +765,16 @@ internal class InventorySyncService(
         check(identity.optString("server_id").isNotBlank() && identity.optString("account_id").isNotBlank()) {
             text(R.string.sync_identity_missing_fields)
         }
+        val scope = identity.optString("inventory_scope")
+        synchronized(syncConfigurationLock) {
+            val previous = preferences.getString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, "").orEmpty()
+            if (scope != previous) {
+                preferences.edit().remove(InventoryPreferenceKeys.SYNC_CURSOR)
+                    .remove(InventoryPreferenceKeys.BOM_ACK_VERSIONS)
+                    .remove(InventoryPreferenceKeys.BOM_SUCCESS_GENERATION)
+                    .putString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, scope).commit()
+            }
+        }
         return identity
     }
 

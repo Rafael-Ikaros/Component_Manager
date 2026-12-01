@@ -106,6 +106,7 @@ def test_pull_is_read_only_and_excludes_bom(client):
 
 
 def test_transfer_is_account_scoped_and_permission_checked(client):
+    assert client.put("/admin-api/accounts/warehouse-access", headers=HEADERS, json={"shared": False}).status_code == 200
     user = client.post("/admin-api/accounts", headers=HEADERS, json={
         "name": "Limited", "permissions": ["inventory.read", "inventory.write"],
     }).json()

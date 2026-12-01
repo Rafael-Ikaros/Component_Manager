@@ -1,5 +1,7 @@
 # 群晖 Container Manager 单容器部署
 
+其他环境见 [1Panel 面板部署](1panel-deployment.md)或[普通 Docker 容器部署](docker-standalone.md)。使用 Compose 见 [Compose 教程](docker-quickstart.md)。
+
 当前版本将 API 和 Web 管理台合并在**一个应用容器**中。容器内部 API 监听 `8787`，Nginx Web 监听 `80`；默认宿主机映射为 `8787 → 8787` 与 `8081 → 80`。只需创建一个应用容器及一个 `/data` 数据挂载，不再创建单独的 Web 容器。
 
 ## 1. 下载镜像

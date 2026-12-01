@@ -117,6 +117,7 @@ def test_source_does_not_depend_on_amount(client, amount):
 
 
 def test_order_source_is_unique_per_account(client):
+    assert client.put("/admin-api/accounts/warehouse-access", headers=HEADERS, json={"shared": False}).status_code == 200
     for name in ("Synthetic A", "Synthetic B"):
         created = client.post("/admin-api/accounts", headers=HEADERS, json={"name": name})
         assert created.status_code == 201, created.text
