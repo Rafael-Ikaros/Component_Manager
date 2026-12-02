@@ -673,6 +673,18 @@ def test_old_database_initialization_preserves_data_and_adds_receipts(
             "INSERT INTO components VALUES "
             "('old','OLD','Old','电阻','DIP','L',NULL,7,1,'2026-01-01T00:00:00Z',0)"
         )
+        connection.execute(
+            """CREATE TABLE stock_movements (
+                id TEXT PRIMARY KEY, component_id TEXT NOT NULL REFERENCES components(id),
+                movement_type TEXT NOT NULL, quantity INTEGER NOT NULL, reason TEXT NOT NULL,
+                note TEXT, happened_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL
+            )"""
+        )
+        connection.execute(
+            "INSERT INTO stock_movements VALUES "
+            "('old-in','old','inbound',7,'Opening stock','Original note',"
+            "'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',0)"
+        )
     monkeypatch.setenv("DATABASE_PATH", str(path))
     get_settings.cache_clear()
     init_db(get_settings())
@@ -680,15 +692,23 @@ def test_old_database_initialization_preserves_data_and_adds_receipts(
         component = connection.execute(
             "SELECT quantity, location, inventory_managed FROM components"
         ).fetchone()
-        assert component[0] == 7
-        assert component[2] == 0
-        assert component[1].startswith("auto-package-lcsc-root-resistor-")
+        assert component == (7, "L", 0)
+        assert connection.execute(
+            "SELECT location_id, quantity FROM component_allocations WHERE component_id='old'"
+        ).fetchall() == []
+        assert connection.execute(
+            "SELECT component_id,movement_type,quantity,reason,note,happened_at,updated_at,deleted,"
+            "location_id,destination_location_id FROM stock_movements WHERE id='old-in'"
+        ).fetchone() == (
+            "old", "inbound", 7, "Opening stock", "Original note",
+            "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", 0, None, None,
+        )
         assignment = connection.execute(
-            "SELECT a.group_id, g.parent_id FROM component_group_assignments a "
+            "SELECT a.group_id, g.parent_id, g.name FROM component_group_assignments a "
             "JOIN inventory_groups g ON g.id=a.group_id WHERE a.component_id='old'"
         ).fetchone()
-        assert assignment[0] == component[1]
-        assert assignment[1] == "lcsc-root-resistor"
+        assert assignment[0].startswith("auto-package-lcsc-root-resistor-")
+        assert assignment[1:] == ("lcsc-root-resistor", "DIP")
         assert connection.execute(
             "SELECT COUNT(*) FROM admin_operation_receipts"
         ).fetchone()[0] == 0

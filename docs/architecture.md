@@ -130,12 +130,11 @@ Android 导入页创建库位统一调用主 ViewModel，完成后刷新共享�
 - Android, Windows, and server all use SQLite in the current architecture, and
   each runtime is implemented against live storage.
 
-API and admin Web run in separate containers. The unified image introduced in `0.7.9-dev.30`
-and adopted by stable `0.7.9` provides both roles and the optional Updater in one artifact.
-The Hub Compose template exposes Web through the optional `web` profile and keeps SQLite
-under `/data`. Fixed historical releases such as `0.7.8` and `0.7.9-dev.29` use their own Compose templates.
-Updating requires pulling the target image and recreating the containers.
-See [Docker Hub operations](dockerhub.md).
+The released `0.7.9` image runs API and Web as two containers (`api` and `web`).
+The current source image defaults to `all` and serves both ports in the `app` container.
+Both layouts keep SQLite under `/data`. An optional Updater runs separately.
+Use the release's own Compose template and check the target image layout before migrating.
+See [upgrading an existing deployment](docker-quickstart.md#6-从旧版-apiweb-双容器迁移到单容器).
 
 The API provides a separate, small `/setup` page on its own origin for first-run
 configuration and authenticated operational logs. It does not replace the React

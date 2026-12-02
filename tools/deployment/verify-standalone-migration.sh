@@ -84,9 +84,13 @@ web_id=$id
 api=$(address "$api_id" 8787)
 verify_old_health "$api"
 verify_web_api "$api" "$(address "$web_id" 80)"
-curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  --data-binary @- "$api/sync/push" <<'JSON' | jq -e '.accepted_components==1 and .accepted_stock_movements==1' >/dev/null
-{"device_id":"cli-migration-test","inventory_protocol":1,"cost_protocol":1,"storage_locations":[{"id":"cli-bin","name":"Drawer A","updated_at":"2025-01-01T00:00:00Z"}],"components":[{"id":"cli-fixture","sku":"CLI-TEST","name":"Test resistor","category":"Resistor","package_name":"0603","quantity":7,"min_stock":1,"location":"Drawer A","allocations":[{"location_id":"cli-bin","quantity":7}],"updated_at":"2025-01-01T00:00:00Z"}],"stock_movements":[{"id":"cli-receipt","component_id":"cli-fixture","movement_type":"inbound","quantity":7,"reason":"Fixture","location_id":"cli-bin","happened_at":"2025-01-01T00:00:00Z","updated_at":"2025-01-01T00:00:00Z"}]}
+API_BASE="$api" FIXTURE_TOKEN="$token" python -c '
+import json, os, runpy, sys
+http = runpy.run_path("tools/deployment/verify-v078-upgrade.py")["http"]
+accepted = json.loads(http(os.environ["API_BASE"], "/sync/push", json.load(sys.stdin), os.environ["FIXTURE_TOKEN"]))
+assert accepted["accepted_components"] == accepted["accepted_stock_movements"] == 1, accepted
+' <<'JSON'
+{"device_id":"cli-migration-test","inventory_protocol":1,"cost_protocol":1,"storage_locations":[{"id":"cli-bin","name":"Drawer A","updated_at":"2025-01-01T00:00:00Z"}],"components":[{"id":"cli-fixture","sku":"CLI-TEST","name":"Test resistor","category":"Resistor","package_name":"0603","quantity":7,"min_stock":1,"inventory_unit_cost":null,"location":"Drawer A","allocations":[{"location_id":"cli-bin","quantity":7}],"updated_at":"2025-01-01T00:00:00Z"}],"stock_movements":[{"id":"cli-receipt","component_id":"cli-fixture","movement_type":"inbound","quantity":7,"reason":"Fixture","location_id":"cli-bin","happened_at":"2025-01-01T00:00:00Z","updated_at":"2025-01-01T00:00:00Z"}]}
 JSON
 before=$(inventory "$api")
 jq -e '.stock[0].quantity==7 and .stock[0].allocations[0].quantity==7 and .movements[0].location_id=="cli-bin"' <<< "$before" >/dev/null

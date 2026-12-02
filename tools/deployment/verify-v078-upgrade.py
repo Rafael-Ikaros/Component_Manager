@@ -1,5 +1,7 @@
 """Rehearse old Compose deployments against the candidate image on a disposable Docker host."""
+import base64
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,12 +10,16 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 REPOSITORY = "rafaelikaros/component_manager"
 CANDIDATE = "component-vault-server:ci"
 TOKEN = "isolated-upgrade-ci-token"
+FIXTURE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQaPgPAAJjAaB56d6tAAAAAElFTkSuQmCC"
+)
+PHOTO_KEY = hashlib.sha256(FIXTURE_PNG).hexdigest() + ".png"
 
 
 def docker(*args):
@@ -30,16 +36,52 @@ def stage_template(source, target, web_port):
     target.write_text(template, encoding="utf-8")
 
 
+def safe_error_detail(body, secrets):
+    try:
+        detail = json.loads(body).get("detail")
+    except (AttributeError, ValueError):
+        return "No JSON error detail"
+
+    def filtered(item, keys):
+        return {key: item[key] for key in keys if isinstance(item.get(key), str)}
+
+    if isinstance(detail, list):
+        # Request validation errors can include the full input and context.
+        detail = [filtered(item, ("type", "msg")) for item in detail[:5] if isinstance(item, dict)]
+    elif isinstance(detail, dict):
+        detail = filtered(detail, ("code", "message"))
+    elif not isinstance(detail, str):
+        return "No supported JSON error detail"
+    message = json.dumps(detail, ensure_ascii=True)
+    for secret in secrets:
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    return message[:600]
+
+
 def request(base, path, payload=None, token=TOKEN, *, account_id=None, headers=None, method=None):
-    body = json.dumps(payload).encode() if payload is not None else None
+    if payload is None or isinstance(payload, bytes):
+        body = payload
+    else:
+        body = json.dumps(payload).encode()
     request_headers = {"Content-Type": "application/json"}
     if token is not None:
         request_headers["Authorization"] = f"Bearer {token}"
     if account_id is not None:
         request_headers["X-Component-Vault-Account-Id"] = account_id
     request_headers.update(headers or {})
-    with urlopen(Request(base + path, data=body, headers=request_headers, method=method), timeout=5) as response:
-        return response.read(), response.headers
+    req = Request(base + path, data=body, headers=request_headers, method=method)
+    try:
+        with urlopen(req, timeout=5) as response:
+            return response.read(), response.headers
+    except HTTPError as error:
+        if path in ("/", "/health"):
+            raise
+        key = payload.get("api_key") if isinstance(payload, dict) else None
+        secrets = (TOKEN, token, key, request_headers.get("Cookie"))
+        detail = safe_error_detail(error.read(8192), secrets)
+        raise RuntimeError(f"{req.get_method()} {path} returned HTTP {error.code}: {detail}") from None
+
 
 
 def http(*args, **kwargs):
@@ -114,9 +156,11 @@ def seed(api, token, account_id, prefix, quantity):
     component = {
         "id": f"{prefix}-component", "sku": f"{prefix.upper()}-UPGRADE-CI", "name": f"{prefix} upgrade fixture",
         "category": "CI fixtures", "package_name": "0603", "location": drawer_a,
-        "quantity": quantity, "min_stock": 2, "updated_at": ts,
+        "quantity": quantity, "min_stock": 2, "updated_at": ts, "inventory_unit_cost": None,
         "allocations": [{"location_id": drawer_a, "quantity": quantity}],
     }
+    if account_id is not None:
+        component["description"] = f"本地图片：{PHOTO_KEY}"
     push = {
         "device_id": f"{prefix}-upgrade-ci", "inventory_protocol": 1, "cost_protocol": 1,
         "storage_locations": [
@@ -152,6 +196,16 @@ def seed(api, token, account_id, prefix, quantity):
     }
     accepted = json.loads(http(api, "/sync/push", push, token, account_id=account_id))
     assert accepted["accepted_components"] == accepted["accepted_stock_movements"] == 1, accepted
+
+
+def upload_fixture_photo(api, token, account_id):
+    uploaded = json.loads(http(api, f"/sync/photos/{PHOTO_KEY}", FIXTURE_PNG, token,
+                               account_id=account_id, headers={"Content-Type": "image/png"}, method="PUT"))
+    assert uploaded["key"] == PHOTO_KEY and uploaded["size_bytes"] == len(FIXTURE_PNG), uploaded
+
+
+def check_fixture_photo(api, token, account_id):
+    assert http(api, f"/sync/photos/{PHOTO_KEY}", token=token, account_id=account_id) == FIXTURE_PNG
 
 
 def snapshot(api, token):
@@ -227,13 +281,16 @@ def rehearse(baseline, version, directory):
         assert web == web_origin
         account = json.loads(http(api, "/admin-api/accounts", {"name": "Migration QA"}))
         user_token = account["api_token"]
-        seed(api, user_token, account["account_id"], "user", 37)
+        user_id = account["account_id"]
+        seed(api, user_token, user_id, "user", 37)
         seed(api, TOKEN, None, "admin", 29)
         before = snapshot(api, user_token)
         admin = snapshot(api, TOKEN)
         assert before["identity"][1] != admin["identity"][1]
         check_seed(before, "user", 37)
         check_seed(admin, "admin", 29)
+        upload_fixture_photo(api, user_token, user_id)
+        check_fixture_photo(api, user_token, user_id)
         check_web_auth(api, web, user_token, before["identity"])
         check_web_auth(api, web, TOKEN, admin["identity"])
         data = old_mounts["api", "/data"]
@@ -259,6 +316,7 @@ def rehearse(baseline, version, directory):
             assert old_mounts["updater", "/state"] == upgraded["updater", "/state"]
             compose("exec", "-T", "updater", "test", "-f", "/state/migration-ci")
         assert snapshot(api, user_token) == before and snapshot(api, TOKEN) == admin
+        check_fixture_photo(api, user_token, user_id)
         check_web_auth(api, web, user_token, before["identity"])
         check_web_auth(api, web, TOKEN, admin["identity"])
         compose("stop")
@@ -274,9 +332,10 @@ def rehearse(baseline, version, directory):
         assert web == web_origin
         assert rollback["api", "/data"] == recovered and recovered != data
         assert snapshot(api, user_token) == before and snapshot(api, TOKEN) == admin
+        check_fixture_photo(api, user_token, user_id)
         check_web_auth(api, web, user_token, before["identity"])
         check_web_auth(api, web, TOKEN, admin["identity"])
-        print(f"Compose {version} → app → backup rollback verified (account, allocations, movements, API + Web).")
+        print(f"Compose {version} → app → backup rollback verified (accounts, photos, allocations, movements, API + Web).")
     except Exception:
         subprocess.run(["docker", *cmd, "logs", "--no-color", "--tail", "60"], check=False)
         raise

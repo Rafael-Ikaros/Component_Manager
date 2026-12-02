@@ -299,7 +299,7 @@ class WarehouseTreeRepositoryTest {
     }
 
     @Test
-    fun versionFifteenMigrationRetiresLegacyPresetKindsAndRebuildsOnlyUsedKinds() {
+    fun versionFifteenMigrationRebuildsUsedKindsAndPreservesPhysicalInventory() {
         val now = "2026-11-29T00:02:00Z"
         // v14's tree normalization marked former built-in kinds as custom while
         // retaining their stable default source keys.
@@ -368,6 +368,14 @@ class WarehouseTreeRepositoryTest {
             put("classification_method", "automatic"); put("confidence", 100); put("updated_at", now); put("deleted", 0)
         })
 
+        db.execSQL(
+            """
+            INSERT INTO stock_movements(id,component_id,movement_type,quantity,reason,happened_at,updated_at,location_id,destination_location_id)
+            VALUES('legacy-move','legacy-ic-component','transfer',2,'Physical transfer',?,?,'legacy-resistor-package','legacy-ic-package')
+            """.trimIndent(),
+            arrayOf(now, now),
+        )
+
         helper.onUpgrade(db, 14, 15)
 
         val activeIcKind = db.rawQuery(
@@ -394,7 +402,7 @@ class WarehouseTreeRepositoryTest {
             null,
         ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) }
         assertTrue(newLeafId != "legacy-ic-package")
-        assertEquals(newLeafId, db.rawQuery(
+        assertEquals("legacy-ic-package", db.rawQuery(
             "SELECT location FROM components WHERE id='legacy-ic-component'",
             null,
         ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) })
@@ -402,10 +410,21 @@ class WarehouseTreeRepositoryTest {
             "SELECT group_id FROM component_group_assignments WHERE component_id='legacy-ic-component' AND deleted=0",
             null,
         ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) })
-        assertEquals(7, db.rawQuery(
-            "SELECT quantity FROM component_allocations WHERE component_id='legacy-ic-component' AND location_id=?",
-            arrayOf(newLeafId),
-        ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getInt(0) })
+        assertEquals(mapOf("legacy-ic-package" to 7), db.rawQuery(
+            "SELECT location_id,quantity FROM component_allocations WHERE component_id='legacy-ic-component'",
+            null,
+        ).use { cursor -> buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getInt(1)) } })
+        assertEquals(mapOf("legacy-ic-package" to 0, "legacy-resistor-package" to 0), db.rawQuery(
+            "SELECT id,deleted FROM storage_locations WHERE id IN ('legacy-ic-package','legacy-resistor-package')",
+            null,
+        ).use { cursor -> buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getInt(1)) } })
+        assertEquals(listOf("legacy-resistor-package", "legacy-ic-package", now), db.rawQuery(
+            "SELECT location_id,destination_location_id,updated_at FROM stock_movements WHERE id='legacy-move'",
+            null,
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            listOf(cursor.getString(0), cursor.getString(1), cursor.getString(2))
+        })
         assertEquals(7, db.rawQuery(
             "SELECT quantity FROM components WHERE id='legacy-ic-component'",
             null,

@@ -2,8 +2,10 @@ package com.componentvault.android.data
 
 import android.app.Application
 import com.componentvault.android.R
+import com.componentvault.android.model.AppPreferences
 import com.componentvault.android.model.ComponentDraft
 import com.componentvault.android.model.MovementEntryDraft
+import com.componentvault.android.model.StorageLocationSaveIntent
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
@@ -33,33 +35,64 @@ class ComponentLocationEditTest {
     }
 
     @Test
-    fun editingPackageLeafMovesAllAllocationsAndKeepsTotal() = runBlocking {
+    fun changingPackageClassificationKeepsPhysicalAllocationsAndHistory() = runBlocking {
         val draft = ComponentDraft(
             sku = "LOCATION-EDIT", name = "Part", category = "IC", packageName = "SOT-23",
             location = "", description = "", quantity = 10, minStock = 0,
         )
         val created = repository.saveComponent(draft)
         assertTrue(created.isSuccess, created.message)
-        val componentId = requireNotNull(created.entityId)
         val original = repository.loadComponents().single()
-        val originalLeaf = original.location
-        assertTrue(originalLeaf.isNotBlank())
-        assertEquals(mapOf(originalLeaf to 10), allocations(componentId))
+        val secondBin = "physical-bin-b"
+        splitStock(original.id, original.location, secondBin)
+        val current = repository.loadComponents().single()
+        val movements = repository.loadMovements()
+        val newPackageLocation = "new-package-location"
+        addLocation(newPackageLocation, "IC / QFN-32")
 
         val edited = repository.saveComponent(draft.copy(
-            id = componentId,
+            id = current.id,
             packageName = "QFN-32",
-            expectedUpdatedAt = original.updatedAt,
+            location = newPackageLocation,
+            expectedUpdatedAt = current.updatedAt,
         ))
 
         assertTrue(edited.isSuccess, edited.message)
-        val updated = repository.loadComponents().single { it.id == componentId }
-        assertTrue(updated.location.isNotBlank())
-        assertTrue(updated.location != originalLeaf)
-        assertEquals(mapOf(originalLeaf to 0, updated.location to 10), allocations(componentId))
+        val updated = repository.loadComponents().single()
+        assertEquals(current.location, updated.location)
+        assertEquals(mapOf(original.location to 7, secondBin to 3), allocations(updated.id))
         assertEquals(10, updated.quantity)
         assertEquals("IC", updated.category)
         assertEquals("QFN-32", updated.packageName)
+        assertEquals(movements, repository.loadMovements())
+    }
+
+    @Test
+    fun explicitlyChangingImportLocationMovesAllAllocationsAndKeepsTotal() = runBlocking {
+        val draft = ComponentDraft(
+            sku = "EXPLICIT-MOVE", name = "Part", category = "IC", packageName = "SOT-23",
+            location = "", description = "", quantity = 10, minStock = 0,
+        )
+        val created = repository.saveComponent(draft)
+        assertTrue(created.isSuccess, created.message)
+        val original = repository.loadComponents().single()
+        val secondBin = "physical-bin-b"
+        splitStock(original.id, original.location, secondBin)
+        val current = repository.loadComponents().single()
+        val destination = "physical-bin-c"
+        addLocation(destination, "Bin C")
+
+        val edited = repository.saveImportedComponent(
+            draft.copy(id = current.id, location = destination, expectedUpdatedAt = current.updatedAt),
+            sourceCandidate = null,
+            appPreferences = AppPreferences(),
+        )
+
+        assertTrue(edited.isSuccess, edited.message)
+        val updated = repository.loadComponents().single()
+        assertEquals(destination, updated.location)
+        assertEquals(mapOf(original.location to 0, secondBin to 0, destination to 10), allocations(updated.id))
+        assertEquals(10, updated.quantity)
     }
 
     @Test
@@ -134,6 +167,20 @@ class ComponentLocationEditTest {
             draft.copy(id = "missing", expectedUpdatedAt = original.updatedAt),
         ).isSuccess)
         assertTrue(repository.loadComponents().isEmpty())
+    }
+
+    private suspend fun splitStock(componentId: String, source: String, destination: String) {
+        addLocation(destination, "Bin B")
+        val moved = repository.recordMovement(MovementEntryDraft(
+            componentId = componentId, movementType = "transfer", quantity = 3,
+            reason = "Move three", note = "", locationId = source, destinationLocationId = destination,
+        ))
+        assertTrue(moved.isSuccess, moved.message)
+    }
+
+    private suspend fun addLocation(id: String, name: String) {
+        val result = repository.saveStorageLocation(id, name, StorageLocationSaveIntent.Create)
+        assertTrue(result.isSuccess, result.message)
     }
 
     private fun allocations(componentId: String): Map<String, Int> {
