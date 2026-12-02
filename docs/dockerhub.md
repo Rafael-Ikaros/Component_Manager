@@ -116,7 +116,7 @@ GitHub Secrets 的官方说明见 [Using secrets in GitHub Actions](https://docs
 独立重跑只处理 Docker 镜像，沿用已有 Git tag。普通部署者可按[群晖单容器教程](docker-manual.md#5-更新单容器)或 [Compose 更新步骤](docker-quickstart.md#7-更新单容器)更新应用容器。
 手动触发方式见 [GitHub 官方说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)。
 
-旧版保留原有镜像布局。例如 dev.14 的固定标签是 `0.7.9-dev.14` 和 `web-0.7.9-dev.14`。当前应用固定标签 `<version>` 与渠道标签 `dev` / `latest` 启动单一 `app`；仍保留 `web-<version>`、`web-dev` 和 `web-latest` 作为旧 Web-only 容器兼容入口。历史 `updater-*` 标签保留，迁移方式见[网页更新指南](server-web-update.md#从独立-updater-镜像迁移)。
+旧版保留原有镜像布局。例如 dev.14 的固定标签是 `0.7.9-dev.14` 和 `web-0.7.9-dev.14`。开发渠道 `dev` 指向 `0.8.0-dev.8`，默认在单一 `app` 容器中运行 API 与 Web。正式渠道 `latest` 指向 `0.7.9`，使用 `unified` 双容器部署。`web-<version>`、`web-dev` 和 `web-latest` 为旧 Web-only 容器保留兼容入口。历史 `updater-*` 标签保留，迁移方式见[网页更新指南](server-web-update.md#从独立-updater-镜像迁移)。
 
 补发时，CI 先核对已有固定标签的版本、提交和两种架构，复用符合预期的摘要，只推送缺失的镜像。标签存在但身份不匹配，或 Docker Hub 查询失败时，任务会停止。需要发布修订后的镜像时使用新的版本号。
 

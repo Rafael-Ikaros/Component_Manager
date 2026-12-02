@@ -6,7 +6,7 @@
 
 ## 已发布双容器镜像
 
-先[核对镜像布局](docker-quickstart.md#选择部署方式)。对 `unified` 镜像，首次安装可在 Linux 主机执行以下命令。开发渠道可把变量改为 `rafaelikaros/component_manager:dev`。
+先[核对镜像布局](docker-quickstart.md#选择部署方式)。正式渠道 `latest` 当前为 `0.7.9`（`unified`），可在 Linux 主机执行以下双容器安装命令。开发渠道 `dev` 当前为 `0.8.0-dev.8`（`single`），请按第 2 节启动。
 
 ```sh
 image=rafaelikaros/component_manager:latest
@@ -31,9 +31,9 @@ curl -I http://127.0.0.1:8081/
 | API 端口 | `8787:8787` | 首次配置、账号登录、Android 同步 |
 | Web 端口 | `8081:80` | 浏览器管理台 |
 
-镜像 `rafaelikaros/component_manager:latest` 为上游正式渠道，`:dev` 为上游开发渠道；也可使用已经发布的固定版本标签。镜像提供 `linux/amd64` 和 `linux/arm64`，由 Docker 按宿主架构选择。旧 `web-*` 标签用于历史拆分部署，新安装只使用一个应用镜像。
+单容器部署可使用开发渠道 `rafaelikaros/component_manager:dev` 或固定标签 `rafaelikaros/component_manager:0.8.0-dev.8`。镜像提供 `linux/amd64` 和 `linux/arm64`，由 Docker 按宿主架构选择。旧 `web-*` 标签为历史拆分部署保留。
 
-**尚未发布的修复不会自动出现在渠道镜像中。** 如需验证当前源码中的仓库互通、照片等改动，请先按下方“从当前源码构建”生成镜像，或使用包含这些改动的已发布镜像；不要仅凭 `latest` 名称判断是否包含功能。
+需要验证尚未发布的改动时，请按下方“从当前源码构建”生成镜像。
 
 准备服务器 IP，例如 `192.168.1.10`。以下文档中的“服务器IP”均需替换为手机与电脑能够访问的地址。远程手机不能用 `127.0.0.1` 连接服务器。
 
@@ -45,17 +45,17 @@ curl -I http://127.0.0.1:8081/
 sudo mkdir -p /opt/component-vault/data /opt/component-vault/backups
 ```
 
-拉取并启动正式渠道：
+拉取并启动单容器开发版：
 
 ```sh
-docker pull rafaelikaros/component_manager:latest
+docker pull rafaelikaros/component_manager:dev
 docker run -d \
   --name component-vault \
   --restart unless-stopped \
   -p 8787:8787 \
   -p 8081:80 \
   --mount type=bind,source=/opt/component-vault/data,target=/data \
-  rafaelikaros/component_manager:latest
+  rafaelikaros/component_manager:dev
 ```
 
 命令保留默认 Entrypoint 和默认 `all` 启动模式，不需要添加 `api` 或 `web` 参数。此部署不需要特权模式、host 网络或 Docker socket 挂载。
@@ -156,9 +156,9 @@ sudo tar -xzf /opt/component-vault/backups/替换为实际备份文件.tar.gz \
 下面的命令适用于已有的单容器部署，固定版本部署需替换为目标标签。
 
 ```sh
-docker pull rafaelikaros/component_manager:latest
+docker pull rafaelikaros/component_manager:dev
 # 确认目标镜像支持双服务，再停止原容器
-test "$(docker image inspect --format '{{index .Config.Labels "io.componentvault.image-layout"}}' rafaelikaros/component_manager:latest)" = single || exit 1
+test "$(docker image inspect --format '{{index .Config.Labels "io.componentvault.image-layout"}}' rafaelikaros/component_manager:dev)" = single || exit 1
 docker stop component-vault
 docker rm component-vault
 docker run -d \
@@ -167,7 +167,7 @@ docker run -d \
   -p 8787:8787 \
   -p 8081:80 \
   --mount type=bind,source=/opt/component-vault/data,target=/data \
-  rafaelikaros/component_manager:latest
+  rafaelikaros/component_manager:dev
 ```
 
 `docker rm` 此处只移除已停止的应用容器，宿主机数据目录保留。已有端口、网络和环境变量与示例不同时，须按原配置重建。仅拉取镜像或重启旧容器不会切换到新镜像。

@@ -2,7 +2,7 @@
 
 先[核对镜像布局](docker-quickstart.md#选择部署方式)。`unified` 使用[双容器项目的网页更新教程](https://github.com/Rafael-Ikaros/Component_Manager/blob/v0.7.9/docs/server-web-update.md)。以下步骤适用于 `single` 镜像。
 
-Component Vault 的主应用现在由**一个 `app` 容器**同时提供 API 和 Web。普通部署只需 `app`，可以通过 Docker Compose 手动更新或使用 Watchtower。网页触发更新属于可选功能，需要增加一个辅助 `updater` 容器。
+开发渠道 `dev` 当前为 `0.8.0-dev.8`（`single`），正式渠道 `latest` 当前为 `0.7.9`（`unified`）。单容器主应用由**一个 `app` 容器**同时提供 API 和 Web。普通部署只需 `app`，可以通过 Docker Compose 手动更新或使用 Watchtower。网页触发更新属于可选功能，需要增加一个辅助 `updater` 容器。
 
 Updater 不提供库存 API 或 Web 页面，只负责调用 Docker Compose 拉取镜像并重建 `app`。它需要 Docker socket，因此仅在确实需要网页一键更新且接受该权限时启用。
 
@@ -13,7 +13,7 @@ Updater 不提供库存 API 或 Web 页面，只负责调用 Docker Compose 拉�
 ```dotenv
 COMPOSE_PROJECT_NAME=component-vault
 COMPONENT_VAULT_DEPLOY_DIR=/volume1/docker/component-vault
-COMPONENT_VAULT_DOCKER_CHANNEL=latest
+COMPONENT_VAULT_DOCKER_CHANNEL=dev
 ```
 
 `COMPONENT_VAULT_DEPLOY_DIR` 必须是宿主机上的绝对路径，并与 Compose 文件所在目录一致。部署项目应使用固定且可复用的项目名。
@@ -30,7 +30,7 @@ docker compose -f docker-compose.hub-web-update.yml ps
 
 ## 3. 网页更新流程
 
-管理员进入「设置 → 关于服务端」，检查更新并选择稳定版或开发版。确认后 updater 会：
+管理员进入「设置 → 关于服务端」，检查更新并选择与现有布局匹配的目标版本。当前单容器项目请选择开发版。确认后 updater 会：
 
 1. 检查 Compose 项目、配置文件和目标镜像；
 2. 拉取单一应用镜像；

@@ -4,17 +4,18 @@
 
 ## 选择渠道
 
-`.env` 中设置：
+开发渠道 `dev` 当前为 `0.8.0-dev.8`（`single`）。正式渠道 `latest` 当前为 `0.7.9`（`unified`），使用[对应双容器模板](docker-quickstart.md#选择部署方式)。
+
+使用单容器模板时，在 `.env` 中设置：
 
 ```dotenv
-COMPONENT_VAULT_DOCKER_CHANNEL=latest
+COMPONENT_VAULT_DOCKER_CHANNEL=dev
 ```
 
-开发版设置为 `dev`。固定到指定版本时使用：
+固定到该开发版本时使用：
 
 ```dotenv
-# 将实际发布且布局为 single 的固定标签填入下行
-COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:<固定标签>
+COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:0.8.0-dev.8
 ```
 
 固定镜像优先于渠道。新部署与更新都只需拉取、重建 `app`：

@@ -21,7 +21,7 @@ docker image inspect --format '{{index .Config.Labels "io.componentvault.image-l
 | `single ["all"]` | 使用本文第 1 节的单容器模板。 |
 | 其他结果 | 查阅对应固定版本的部署说明。 |
 
-截至 2026-12-02，核对的 Docker Hub linux/amd64 正式渠道为 `v0.7.9`，开发渠道为 `v0.7.9-dev.31`，两者均为 `unified`。Android 单端预发布不会推进服务端镜像渠道。源码构建可按第 2 节使用单容器。
+Docker Hub 的正式渠道 `latest` 当前为 `0.7.9`（`unified ["api"]`），开发渠道 `dev` 当前为 `0.8.0-dev.8`（`single ["all"]`）。两个渠道均提供 linux/amd64 和 linux/arm64。Android 单端预发布不会推进服务端镜像渠道。
 
 **已发布双容器镜像的新安装**可在空项目目录运行以下命令。现有部署沿用原项目目录、项目名、模板和数据挂载。
 
@@ -34,15 +34,7 @@ docker compose -f docker-compose.hub.yml --profile web up -d
 
 ## 1. 布局为 single 的 Docker Hub Compose 部署
 
-下载本仓库的 `docker-compose.hub.yml`，与 `.env` 放在同一目录。最简单的正式版部署：
-
-```sh
-docker compose -f docker-compose.hub.yml pull
-docker compose -f docker-compose.hub.yml up -d
-docker compose -f docker-compose.hub.yml ps
-```
-
-开发版在 `.env` 中设置：
+下载本仓库的 `docker-compose.hub.yml`。在同一目录的 `.env` 中选择单容器开发版：
 
 ```dotenv
 COMPONENT_VAULT_DOCKER_CHANNEL=dev
@@ -51,11 +43,17 @@ COMPONENT_VAULT_DOCKER_CHANNEL=dev
 也可以固定版本：
 
 ```dotenv
-# 填入已发布且布局为 single 的固定标签
-COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:<固定标签>
+# 固定到单容器开发版
+COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:0.8.0-dev.8
 ```
 
 `COMPONENT_VAULT_IMAGE` 优先于渠道变量。单容器模板只有 `app` 一个应用服务，不再设置 `api`、`admin-web` 服务，也不需要 `--profile web`。
+
+```sh
+docker compose -f docker-compose.hub.yml pull
+docker compose -f docker-compose.hub.yml up -d
+docker compose -f docker-compose.hub.yml ps
+```
 
 首次启动后：
 
@@ -126,7 +124,7 @@ Watchtower 默认每天检查一次。启用后它会更新单一 `app` 容器�
 ```dotenv
 COMPOSE_PROJECT_NAME=component-vault
 COMPONENT_VAULT_DEPLOY_DIR=/绝对路径/component-vault
-COMPONENT_VAULT_DOCKER_CHANNEL=latest
+COMPONENT_VAULT_DOCKER_CHANNEL=dev
 ```
 
 使用 `docker-compose.hub-web-update.yml` 启动。此模板包含 `app` 和可选的 `updater` 两个容器。Updater 需要挂载 Docker socket、部署目录和任务状态卷，因此只有接受 Docker 管理权限时才启用。普通部署无需安装它。
