@@ -228,10 +228,14 @@ jobs:
         timeout-minutes: 7
         run: bash tools/deployment/verify-standalone-migration.sh
 
-      - name: Verify single-container API and Web startup with optional updater
+      - name: Verify single-container Web update on an isolated registry
         if: steps.build_identity.outputs.single == 'true'
+        timeout-minutes: 12
         env:
-          SMOKE_STARTUP_ONLY: 'true'
+          SMOKE_STARTUP_ONLY: ${{ inputs.push_image || github.ref_type == 'tag' }}
+          SMOKE_LOCAL_REGISTRY: ${{ !inputs.push_image && github.ref_type != 'tag' }}
+          EXPECTED_VERSION: ${{ steps.build_identity.outputs.version }}
+          EXPECTED_REVISION: ${{ steps.build_identity.outputs.revision }}
         run: bash tools/deployment/verify-web-update.sh
 
       - name: Verify updater startup, authentication and persisted failed jobs
