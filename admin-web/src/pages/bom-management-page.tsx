@@ -2,7 +2,7 @@ import { useMemo, useState, type ChangeEvent } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, FileUp, PackageCheck, Plus, Save, Trash2 } from "lucide-react";
 import { BomComponentPicker, type BomCandidate } from "@/components/layout/bom-component-picker";
-import { newBomLine, useBomDraft, type BomLine } from "@/components/layout/bom-workspace";
+import { newBomLine, useBomDraft, type BomIssueReceipt } from "@/components/layout/bom-workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,14 +10,16 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useAuth } from "@/hooks/use-auth";
-import { importBomFile, postJson } from "@/lib/api";
+import { ApiError, importBomFile, postJson } from "@/lib/api";
 import { BOM_PRESETS_PATH, hasBomPermission } from "@/lib/bom-navigation";
+import { loadPresetLine, presetSourceRows, type BomLine, type PresetLine } from "@/lib/bom-preset-draft";
+import { clearPendingRequest, loadPendingRequest, requestForPayload, savePendingRequest, shouldRetainPending } from "@/lib/pending-request";
 import { useI18n } from "@/lib/i18n";
 import { createRequestId } from "@/lib/request-id";
 
 type PreviewLine = { line_id: string; sku: string | null; name: string | null; model: string | null; package_name: string | null; quantity_per_set: number; requested: number; excluded: boolean; matched: boolean; match_status?: string; candidates?: BomCandidate[]; available: number; shortage: number; reference: string | null; component: null | { id: string; sku: string; name: string; category: string; package_name: string; updated_at: string; inventory_managed: boolean; allocations: { location_id: string; quantity: number }[] } };
 type BomPreview = { project_name: string; production_sets: number; lines: PreviewLine[]; matched_count: number; unmatched_count: number; shortage_count: number; can_issue: boolean; total_requested: number };
-type PresetContent = { project_name: string; production_sets: number; lines: Array<{ id: string; sku: string | null; name: string | null; model: string | null; package_name: string | null; quantity_per_set: number; selection: string | null; excluded: boolean }> };
+type PresetContent = { project_name: string; production_sets: number; lines: PresetLine[] };
 type PresetResponse = { presets: Array<{ id: string; name: string; deleted: boolean; content: PresetContent | null }> };
 
 export function BomManagementPage() {
@@ -26,7 +28,10 @@ export function BomManagementPage() {
   const canWriteBom = hasBomPermission(identity, "bom.write");
   const canIssueBom = hasBomPermission(identity, "bom.issue");
   const presets = useAdminResource<PresetResponse>("/admin-api/bom-presets");
-  const { projectName, setProjectName, productionSets, setProductionSets, lines, setLines, presetName, setPresetName } = useBomDraft();
+  const {
+    projectName, setProjectName, productionSets, setProductionSets, lines, setLines, presetName, setPresetName,
+    issueStorageKey, pendingIssue, setPendingIssue, issueReceipt, setIssueReceipt, issueInFlight, scope,
+  } = useBomDraft();
   const [preview, setPreview] = useState<BomPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -36,7 +41,7 @@ export function BomManagementPage() {
   const countsValid = Number.isInteger(Number(productionSets)) && Number(productionSets) > 0 && lines.every((line) =>
     Number.isInteger(line.quantity_per_set) && line.quantity_per_set > 0 && line.quantity_per_set * Number(productionSets) <= 2147483647,
   );
-  const payload = useMemo(() => ({ project_name: projectName.trim(), production_sets: Number(productionSets), lines: lines.map(({ component_label: _label, ...line }) => line) }), [projectName, productionSets, lines]);
+  const payload = useMemo(() => ({ project_name: projectName.trim(), production_sets: Number(productionSets), lines: lines.map(({ component_label: _label, source_rows: _sources, ...line }) => line) }), [projectName, productionSets, lines]);
 
   function changeLine(id: string, patch: Partial<BomLine>) {
     setLines((current) => current.map((line) => line.id === id ? { ...line, ...patch } : line));
@@ -57,34 +62,62 @@ export function BomManagementPage() {
   }
 
   async function runPreview() {
-    if (!session || !canWriteBom || !countsValid) return;
+    if (!session || !canWriteBom || !countsValid || issueReceipt) return;
     setBusy(true); setError(null); setMessage(null);
     try {
-      const result = await postJson<BomPreview>(session, "/admin-api/bom/preview", payload);
+      const result = await postJson<BomPreview>(session, `/admin-api/bom/preview?expected_scope=${encodeURIComponent(scope)}`, payload);
       setPreview(result); setMessage("库存匹配预览已更新，尚未修改库存。");
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   }
 
   async function issue() {
-    if (!session || !canIssueBom || !preview?.can_issue) return;
-    const expected_updated_at = Object.fromEntries(preview.lines.flatMap((line) => line.component ? [[line.component.id, line.component.updated_at]] : []));
+    if (!session || !canIssueBom || issueInFlight.current) return;
+    let request = loadPendingRequest(issueStorageKey) ?? pendingIssue;
+    if (!request) {
+      if (!preview?.can_issue) return;
+      const expected_updated_at = Object.fromEntries(preview.lines.flatMap((line) =>
+        line.component ? [[line.component.id, line.component.updated_at]] : [],
+      ));
+      request = requestForPayload(null, { ...payload, expected_updated_at }, () => `web-bom-${createRequestId()}`);
+      savePendingRequest(issueStorageKey, request);
+      setPendingIssue(request);
+    }
+
+    const requestId = request.requestId;
+    function clearIssue() {
+      if (loadPendingRequest(issueStorageKey)?.requestId === requestId) clearPendingRequest(issueStorageKey);
+      setPendingIssue((current) => current?.requestId === requestId ? null : current);
+    }
+    issueInFlight.current = true;
+    setPreview(null);
+    setIssueReceipt(null);
     setBusy(true); setError(null); setMessage(null);
     try {
-      const result = await postJson<{ project_name: string; replayed: boolean; issued: Array<{ sku: string; name: string; quantity: number; remaining: number }>; movement_count: number }>(session, "/admin-api/bom/issue", {
-        ...payload, request_id: `web-bom-${createRequestId()}`, expected_updated_at,
+      const result = await postJson<BomIssueReceipt>(session, `/admin-api/bom/issue?expected_scope=${encodeURIComponent(scope)}`, {
+        ...JSON.parse(request.payload), request_id: requestId,
       });
-      setMessage(`BOM 出库完成：${result.issued.length} 种元件，生成 ${result.movement_count} 条库存流水。`);
-      setPreview(null); await runPreview();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(false); }
+      if (!Array.isArray(result?.issued)) throw new Error("服务端回执不完整，无法确认出库结果。");
+      clearIssue();
+      setIssueReceipt(result);
+    } catch (reason) {
+      if (reason instanceof ApiError && !shouldRetainPending(reason.status)
+        && reason.status !== 401 && reason.status !== 403) clearIssue();
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      issueInFlight.current = false;
+      setBusy(false);
+    }
   }
 
   async function savePreset() {
     if (!session || !canWriteBom || !presetName.trim()) return;
     setBusy(true); setError(null); setMessage(null);
     try {
-      await postJson(session, "/admin-api/bom/presets", { id: `web-preset-${createRequestId()}`, name: presetName.trim(), content: payload });
+      await postJson(session, "/admin-api/bom/presets", { id: `web-preset-${createRequestId()}`, name: presetName.trim(), content: {
+        ...payload,
+        lines: payload.lines.map((line, index) => ({ ...line, source_rows: presetSourceRows(lines[index]) })),
+      } });
       setMessage("BOM 预设已保存，并可通过现有多设备 BOM 同步协议共享。"); setPresetName(""); await presets.reload();
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
@@ -94,7 +127,7 @@ export function BomManagementPage() {
     const preset = presets.data?.presets.find((item) => item.id === id);
     if (!preset?.content) return;
     setProjectName(preset.content.project_name); setProductionSets(String(preset.content.production_sets));
-    setLines(preset.content.lines.map((line) => ({ id: line.id, sku: line.sku ?? "", name: line.name ?? "", model: line.model ?? "", package_name: line.package_name ?? "", quantity_per_set: line.quantity_per_set, reference: "", component_id: line.selection })));
+    setLines(preset.content.lines.map(loadPresetLine));
     setPicker(null); setPreview(null); setMessage(`已载入预设：${preset.name}`);
   }
 
@@ -106,6 +139,21 @@ export function BomManagementPage() {
     {!canWriteBom ? <Alert><AlertDescription>{t("当前账户不能导入、预览或保存 BOM。")}</AlertDescription></Alert> : null}
     {error ? <Alert variant="destructive"><AlertTitle>操作失败</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
     {message ? <Alert><AlertDescription>{message}</AlertDescription></Alert> : null}
+    {issueReceipt ? <Alert>
+      <AlertTitle>BOM 出库完成</AlertTitle>
+      <AlertDescription>
+        {issueReceipt.project_name} · 已出库 {issueReceipt.issued.length} 种元件
+        {issueReceipt.movement_count === undefined ? "" : `，生成 ${issueReceipt.movement_count} 条库存流水`}。
+      </AlertDescription>
+      <Button className="mt-2" variant="outline" onClick={() => { setIssueReceipt(null); setPreview(null); setMessage(null); }}>
+        准备下一批
+      </Button>
+    </Alert> : null}
+    {pendingIssue ? <Alert>
+      <AlertTitle>{busy ? "正在提交 BOM 出库" : "BOM 出库结果待确认"}</AlertTitle>
+      <AlertDescription>可以重试原出库请求并获取同一批次的结果。</AlertDescription>
+      <Button className="mt-2" variant="outline" onClick={() => void issue()} disabled={busy || !canIssueBom}>重试原出库请求</Button>
+    </Alert> : null}
 
     <Card>
       <CardHeader><CardTitle>项目与 BOM 来源</CardTitle><CardDescription>支持 XLSX、XLSM 和 CSV。保留手工维护及现有 BOM 预设。</CardDescription></CardHeader>
@@ -143,12 +191,12 @@ export function BomManagementPage() {
           <div className="flex flex-wrap items-end gap-1">
             <Button variant="outline" size="sm" disabled={!canWriteBom || !!line.excluded}
               onClick={() => setPicker({ id: line.id, candidates: preview?.lines.find((result) => result.line_id === line.id)?.candidates ?? [] })}>
-              {line.component_id ? "更换库存元件" : "手动选料"}
+              {line.component_id != null ? "更换库存元件" : "手动选料"}
             </Button>
-            {line.component_id ? <Button variant="ghost" size="sm" disabled={!canWriteBom}
+            {line.component_id != null ? <Button variant="ghost" size="sm" disabled={!canWriteBom}
               onClick={() => { changeLine(line.id, { component_id: null, component_label: undefined }); setPicker(null); }}>恢复自动匹配</Button> : null}
           </div>
-          {line.component_id ? <p className="break-all text-xs text-muted-foreground md:col-span-7">
+          {line.component_id != null ? <p className="break-all text-xs text-muted-foreground md:col-span-7">
             {line.component_label || "已有手动匹配，预览可核对元件。"}
           </p> : null}
           {picker?.id === line.id && canWriteBom && !line.excluded ? <div className="min-w-0 md:col-span-7">
@@ -165,7 +213,7 @@ export function BomManagementPage() {
         </fieldset>
         {!countsValid ? <p role="status" className="text-sm text-destructive">生产套数和每套数量必须是有效的正整数。</p> : null}
         <div className="flex flex-wrap items-end gap-2 border-t pt-3">
-          <Button onClick={() => void runPreview()} disabled={busy || !canWriteBom || !countsValid || !projectName.trim() || !lines.length}><FileUp className="mr-2 h-4 w-4"/>匹配库存并预览</Button>
+          <Button onClick={() => void runPreview()} disabled={busy || !!pendingIssue || !!issueReceipt || !canWriteBom || !countsValid || !projectName.trim() || !lines.length}><FileUp className="mr-2 h-4 w-4"/>匹配库存并预览</Button>
           <Input className="max-w-xs" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder="保存为预设名称"/>
           <Button variant="outline" onClick={() => void savePreset()} disabled={busy || !canWriteBom || !countsValid || !projectName.trim() || !presetName.trim()}><Save className="mr-2 h-4 w-4"/>保存预设</Button>
         </div>
@@ -181,7 +229,7 @@ export function BomManagementPage() {
         <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>需求</TableHead><TableHead>匹配库存元件</TableHead><TableHead>请求数量</TableHead><TableHead>可用数量</TableHead><TableHead>缺料</TableHead><TableHead>物理库位</TableHead></TableRow></TableHeader><TableBody>{preview.lines.map((line) => <TableRow key={line.line_id}><TableCell className="min-w-40"><div className="font-medium">{line.sku || line.name || line.model || line.line_id}</div><div className="text-xs text-muted-foreground">{line.reference || line.package_name || ""}</div></TableCell><TableCell className="min-w-44">{line.component ? <><div className="font-medium">{line.component.name}</div><div className="text-xs text-muted-foreground">{line.component.sku} · {line.component.package_name}</div></> : line.excluded ? "已排除" : line.match_status === "ambiguous" ? "多条精确匹配，请手动选料" : line.match_status === "stale_selection" ? "之前选择的元件不存在，请重新选料" : "未匹配"}{!line.component && !line.excluded && canWriteBom ? <Button
           type="button" size="sm" variant="ghost" disabled={busy} className="block px-0 text-primary underline"
           onClick={() => setPicker({ id: line.line_id, candidates: line.candidates ?? [] })}>选料</Button> : null}</TableCell><TableCell>{line.excluded ? "不出库" : line.requested}</TableCell><TableCell>{line.available}</TableCell><TableCell className={line.shortage ? "font-semibold text-destructive" : "text-muted-foreground"}>{line.shortage}</TableCell><TableCell>{line.component?.allocations.length ? line.component.allocations.map((item) => `${item.location_id}: ${item.quantity}`).join("，") : "未分配封装库位"}</TableCell></TableRow>)}</TableBody></Table></div>
-        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">出库时会再次检查库存版本和数量，所有元件及流水在同一事务中提交。</p><Button onClick={() => void issue()} disabled={busy || !canIssueBom || !preview.can_issue}><PackageCheck className="mr-2 h-4 w-4"/>确认 BOM 批量出库</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">出库时会再次检查库存版本和数量，所有元件及流水在同一事务中提交。</p><Button onClick={() => void issue()} disabled={busy || !!pendingIssue || !canIssueBom || !preview.can_issue}><PackageCheck className="mr-2 h-4 w-4"/>确认 BOM 批量出库</Button></div>
       </CardContent>
     </Card> : null}
   </section>;

@@ -1,4 +1,5 @@
 from decimal import Decimal
+import sqlite3
 
 import pytest
 
@@ -35,6 +36,7 @@ def _issue(client, component, quantity_per_set, production_sets):
     assert retry.status_code == 200, retry.text
     assert retry.json()["replayed"] is True
     assert retry.json()["issued"] == first.json()["issued"]
+    assert retry.json()["movement_count"] == first.json()["movement_count"]
     repeated_snapshot = client.get("/sync/pull", headers=HEADERS).json()
     for field in ("components", "stock_movements", "sync_cursor"):
         assert repeated_snapshot[field] == after[field]
@@ -150,3 +152,76 @@ def test_web_bom_mixes_managed_and_scalar_stock(tmp_path, monkeypatch):
                 for m in snapshot["stock_movements"] if m["movement_type"] == "outbound"} == {
             managed["id"]: ("A", "4"), "scalar-item": (None, "9"),
         }
+
+
+def test_web_bom_replays_reply_from_legacy_receipt(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch, True) as client:
+        assert _create_location(client).status_code == 201
+        component = _create_component(client).json()
+        stocked = client.post(
+            f"/admin-api/components/{component['id']}/movements", headers=HEADERS, json=_movement(component),
+        ).json()
+        request = {
+            "project_name": "Historical receipt", "request_id": "legacy-bom-receipt",
+            "lines": [{"id": "first", "component_id": component["id"], "quantity_per_set": 1}],
+            "expected_updated_at": {component["id"]: stocked["updated_at"]},
+        }
+        first = client.post("/admin-api/bom/issue", headers=HEADERS, json=request)
+        assert first.status_code == 200, first.text
+        with sqlite3.connect(tmp_path / "sync.db") as connection:
+            connection.execute(
+                "UPDATE admin_operation_receipts SET target_id=json_extract(target_id, '$.issued') WHERE request_id=?",
+                (request["request_id"],),
+            )
+
+        replay = client.post("/admin-api/bom/issue", headers=HEADERS, json=request)
+        assert replay.status_code == 200, replay.text
+        assert replay.json() == {
+            "project_name": request["project_name"], "replayed": True, "issued": first.json()["issued"],
+        }
+
+
+def test_scoped_bom_issue_rejects_a_previous_inventory_generation(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch, True) as client:
+        created = client.post("/admin-api/accounts", headers=HEADERS, json={
+            "name": "BOM operator", "permissions": ["inventory.read", "inventory.write", "bom.write", "bom.issue"],
+        })
+        assert created.status_code == 201, created.text
+        account = created.json()
+        user = {"Authorization": "Bearer " + account["api_token"],
+                "X-Component-Vault-Account-Id": account["account_id"]}
+        payload = {
+            "device_id": "scope-test",
+            "components": [{
+                "id": "same-part", "sku": "SAME", "name": "Part", "category": "Test",
+                "package_name": "SMD", "location": "", "quantity": 5, "min_stock": 0,
+                "updated_at": "2026-01-01T00:00:00Z",
+            }],
+        }
+        for headers in (HEADERS, user):
+            stocked = client.post("/sync/push", headers=headers, json=payload)
+            assert stocked.status_code == 200, stocked.text
+        scope = client.get("/auth/me", headers=user).json()["inventory_scope"]
+        draft = {"project_name": "Old inventory", "lines": [{"id": "row", "sku": "SAME", "quantity_per_set": 1}]}
+        preview = client.post("/admin-api/bom/preview", headers=user, params={"expected_scope": scope}, json=draft)
+        assert preview.status_code == 200, preview.text
+        expected_timestamp = preview.json()["lines"][0]["component"]["updated_at"]
+        issue = draft | {"request_id": "before-warehouse-switch", "expected_updated_at": {"same-part": expected_timestamp}}
+
+        for shared in (True, False):
+            changed = client.put("/admin-api/accounts/warehouse-access", headers=HEADERS, json={"shared": shared})
+            assert changed.status_code == 200, changed.text
+            response = client.post("/admin-api/bom/issue", headers=user, params={"expected_scope": scope}, json=issue)
+            assert response.status_code == 409, response.text
+            assert "Warehouse access changed" in response.json()["detail"]
+            assert client.get("/sync/pull", headers=user).json()["components"][0]["quantity"] == 5
+
+        current_scope = client.get("/auth/me", headers=user).json()["inventory_scope"]
+        params = {"expected_scope": current_scope}
+        result = client.post("/admin-api/bom/issue", headers=user, params=params, json=issue)
+        assert result.status_code == 200, result.text
+        replay = client.post("/admin-api/bom/issue", headers=user, params=params, json=issue)
+        assert replay.status_code == 200, replay.text
+        assert replay.json() == result.json() | {"replayed": True}
+        assert client.get("/sync/pull", headers=user).json()["components"][0]["quantity"] == 4
+        assert client.get("/sync/pull", headers=HEADERS).json()["components"][0]["quantity"] == 5

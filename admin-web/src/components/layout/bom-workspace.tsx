@@ -1,12 +1,22 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Outlet, useOutletContext } from "react-router-dom";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useAuth } from "@/hooks/use-auth";
+import { fetchIdentity } from "@/lib/api";
 import { hasBomPermission } from "@/lib/bom-navigation";
 import { useI18n } from "@/lib/i18n";
+import type { BomLine } from "@/lib/bom-preset-draft";
+import { loadPendingRequest, pendingStorageKey } from "@/lib/pending-request";
 import { createRequestId } from "@/lib/request-id";
+import type { AdminSession } from "@/lib/types";
 
-export type BomLine = { id: string; sku: string; name: string; model: string; package_name: string; quantity_per_set: number; reference: string; component_id?: string | null; component_label?: string; excluded?: boolean };
+export type BomIssueReceipt = {
+  project_name: string;
+  replayed: boolean;
+  issued: Array<{ sku: string; name: string; quantity: number; remaining: number }>;
+  movement_count?: number;
+};
+
 export const newBomLine = (): BomLine => ({ id: createRequestId(), sku: "", name: "", model: "", package_name: "", quantity_per_set: 1, reference: "" });
 
 export function BomWorkspace() {
@@ -16,23 +26,55 @@ export function BomWorkspace() {
     return <Alert><AlertDescription>{t("当前账户没有查看 BOM 的权限。")}</AlertDescription></Alert>;
   }
 
-  // The draft lives only while this workspace is mounted in the same account/session.
-  return <BomWorkspaceContent key={JSON.stringify([session.apiBaseUrl, session.csrfToken, identity.server_id, identity.account_id])} />;
+  return <BomWorkspaceContent
+    key={JSON.stringify([session.apiBaseUrl, session.csrfToken, identity.server_id, identity.account_id])}
+    session={session} serverId={identity.server_id} accountId={identity.account_id}
+  />;
 }
 
-function BomWorkspaceContent() {
-  const draft = useBomDraftState();
-  return <Outlet context={draft} />;
+function BomWorkspaceContent({ session, serverId, accountId }: { session: AdminSession; serverId: string; accountId: string }) {
+  const [scope, setScope] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void fetchIdentity(session).then((identity) => {
+      if (!active) return;
+      if (identity.server_id !== serverId || identity.account_id !== accountId || !identity.inventory_scope) {
+        setError("无法确认当前库存范围，请重新加载页面。");
+        return;
+      }
+      setScope(identity.inventory_scope);
+    }).catch((reason) => {
+      if (active) setError(reason instanceof Error ? reason.message : String(reason));
+    });
+    return () => { active = false; };
+  }, [session, serverId, accountId]);
+  if (!scope) {
+    return <Alert><AlertDescription>{error ?? "正在确认当前库存范围…"}</AlertDescription></Alert>;
+  }
+  const issueStorageKey = pendingStorageKey(session.apiBaseUrl, "bom-issue", JSON.stringify([serverId, accountId, scope]));
+  return <ScopedBomWorkspace key={issueStorageKey} issueStorageKey={issueStorageKey} scope={scope} />;
 }
 
-function useBomDraftState() {
+function ScopedBomWorkspace({ issueStorageKey, scope }: { issueStorageKey: string; scope: string }) {
+  const draft = useBomDraftState(issueStorageKey);
+  return <Outlet context={{ ...draft, scope }} />;
+}
+
+function useBomDraftState(issueStorageKey: string) {
   const [projectName, setProjectName] = useState("新项目");
   const [productionSets, setProductionSets] = useState("1");
   const [lines, setLines] = useState<BomLine[]>(() => [newBomLine()]);
   const [presetName, setPresetName] = useState("");
-  return { projectName, setProjectName, productionSets, setProductionSets, lines, setLines, presetName, setPresetName };
+  const [pendingIssue, setPendingIssue] = useState(() => loadPendingRequest(issueStorageKey));
+  const [issueReceipt, setIssueReceipt] = useState<BomIssueReceipt | null>(null);
+  const issueInFlight = useRef(false);
+  return {
+    issueStorageKey, pendingIssue, setPendingIssue, issueReceipt, setIssueReceipt, issueInFlight,
+    projectName, setProjectName, productionSets, setProductionSets, lines, setLines, presetName, setPresetName,
+  };
 }
 
 export function useBomDraft() {
-  return useOutletContext<ReturnType<typeof useBomDraftState>>();
+  return useOutletContext<ReturnType<typeof useBomDraftState> & { scope: string }>();
 }

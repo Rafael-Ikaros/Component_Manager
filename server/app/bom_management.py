@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from io import BytesIO
 import json
+from pathlib import Path
 import re
 import sqlite3
 from uuid import uuid4
@@ -10,8 +11,10 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, model_validator
 
-from .admin.operations import _canonical_payload, _now_datetime_after, _require_version, AdminOperationConflict
+from .accounts import Account
+from .admin.operations import _canonical_payload, _now_datetime_after, AdminOperationConflict
 from .auth import require_token
+from .bom_presets import BomPresetContent, BomPresetSourceRow
 from .bom_matching import candidate_summary, load_inventory_matcher
 from .config import Settings, get_settings
 from .costs import movement_cost
@@ -23,6 +26,7 @@ from .storage import load_allocations
 router = APIRouter(prefix="/admin-api/bom", tags=["bom-management"], dependencies=[Depends(require_token)])
 MAX_BOM_BYTES = 32 * 1024 * 1024
 _INT_LIMIT = 2**31 - 1
+_SCOPE_CHANGED = "Warehouse access changed; reload the BOM workspace and preview again."
 
 
 class BomLineDraft(BaseModel):
@@ -74,9 +78,9 @@ def _preview(db: sqlite3.Connection, draft: BomDraft) -> dict[str, object]:
                            "requested": requested, "excluded": True, "matched": False, "available": 0,
                            "shortage": 0, "component": None, "reference": line.reference})
             continue
-        match_status = "manual" if line.component_id else "unmatched"
+        match_status = "manual" if line.component_id is not None else "unmatched"
         candidates = []
-        if line.component_id:
+        if line.component_id is not None:
             component = matcher.by_id.get(line.component_id)
             if component is None:
                 match_status = "stale_selection"
@@ -104,20 +108,16 @@ def _preview(db: sqlite3.Connection, draft: BomDraft) -> dict[str, object]:
                            "allocations": allocations,
                        }, "reference": line.reference})
 
-    # Several BOM rows may point to the same stock item. Availability must be
-    # checked against their combined demand, otherwise the preview can claim
-    # that every row is satisfiable while issue() later rejects the total.
-    grouped: dict[str, list[int]] = {}
-    for index, result in enumerate(output):
-        component = result.get("component")
-        if component is not None and not result["excluded"]:
-            grouped.setdefault(str(component["id"]), []).append(index)
-    for indexes in grouped.values():
-        total_requested = sum(int(output[index]["requested"]) for index in indexes)
-        available = int(output[indexes[0]]["available"])
-        aggregate_shortage = max(0, total_requested - available)
-        if aggregate_shortage:
-            output[indexes[0]]["shortage"] = max(int(output[indexes[0]]["shortage"]), aggregate_shortage)
+    # Allocate each component's stock once, in BOM order.
+    remaining_by_component: dict[str, int] = {}
+    for result in output:
+        component = result["component"]
+        if component is not None:
+            component_id = component["id"]
+            remaining = remaining_by_component.get(component_id, result["available"])
+            result["available"] = remaining
+            result["shortage"] = max(0, result["requested"] - remaining)
+            remaining_by_component[component_id] = max(0, remaining - result["requested"])
     return {
         "project_name": draft.project_name,
         "production_sets": draft.production_sets,
@@ -126,7 +126,7 @@ def _preview(db: sqlite3.Connection, draft: BomDraft) -> dict[str, object]:
         "matched_count": sum(1 for line in output if line["matched"]),
         "unmatched_count": sum(1 for line in output if not line["matched"] and not line["excluded"]),
         "shortage_count": sum(1 for line in output if line["shortage"] > 0),
-        "can_issue": bool(grouped) and all(line["shortage"] == 0 for line in output),
+        "can_issue": bool(remaining_by_component) and all(line["shortage"] == 0 for line in output),
         "total_requested": sum(line["requested"] for line in output if not line["excluded"]),
     }
 
@@ -223,23 +223,41 @@ async def import_bom(file: UploadFile = File(...)) -> dict[str, object]:
 
 
 @router.post("/preview")
-def preview_bom(draft: BomDraft, db: sqlite3.Connection = Depends(get_db)):
+def preview_bom(draft: BomDraft, db: sqlite3.Connection = Depends(get_db),
+                account: Account = Depends(require_token), expected_scope: str | None = Query(None, max_length=160)):
+    if expected_scope is not None and expected_scope != account.inventory_scope:
+        raise HTTPException(409, _SCOPE_CHANGED)
     return _preview(db, draft)
 
 
 @router.post("/issue")
-def issue_bom(draft: BomIssueDraft, settings: Settings = Depends(get_settings), db: sqlite3.Connection = Depends(get_db)):
+def issue_bom(draft: BomIssueDraft, settings: Settings = Depends(get_settings), db: sqlite3.Connection = Depends(get_db),
+              account: Account = Depends(require_token), expected_scope: str | None = Query(None, max_length=160)):
     if not settings.web_inventory_enabled:
         raise HTTPException(403, "Web inventory editing is disabled.")
+    if expected_scope is not None and expected_scope != account.inventory_scope:
+        raise HTTPException(409, _SCOPE_CHANGED)
+    registry = "main"
+    if expected_scope is not None and Path(account.database_path).resolve() != Path(settings.database_path).resolve():
+        db.execute("ATTACH DATABASE ? AS warehouse_registry", (settings.database_path,))
+        registry = "warehouse_registry"
     canonical = _canonical_payload(draft)
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
+            if expected_scope is not None:
+                access = db.execute(f"SELECT shared,generation FROM {registry}.warehouse_access WHERE id=1").fetchone()
+                current_scope = f"{'shared' if access['shared'] else account.account_id}:{access['generation']}"
+                if expected_scope != current_scope:
+                    raise AdminOperationConflict(_SCOPE_CHANGED)
             receipt = db.execute("SELECT operation,target_id,payload_json FROM admin_operation_receipts WHERE request_id=?", (draft.request_id,)).fetchone()
             if receipt is not None:
                 if receipt["operation"] != "bom_issue" or receipt["payload_json"] != canonical:
                     raise AdminOperationConflict("request_id was already used for a different BOM issue.")
-                return {"project_name": draft.project_name, "replayed": True, "issued": json.loads(receipt["target_id"])}
+                result = json.loads(receipt["target_id"])
+                if isinstance(result, list):
+                    result = {"issued": result}
+                return {"project_name": draft.project_name, "replayed": True, **result}
             preview = _preview(db, draft)
             if not preview["can_issue"]:
                 raise AdminOperationConflict("BOM has unmatched lines or insufficient stock. Refresh the preview before issuing.")
@@ -321,20 +339,29 @@ def issue_bom(draft: BomIssueDraft, settings: Settings = Depends(get_settings), 
                                       components=batch,
                                       stock_movements=[move for move in movements if move.component_id in component_ids])
                 save_sync_payload_in_transaction(db, payload)
-            target = json.dumps(issued, ensure_ascii=False, separators=(",", ":"))
+            result = {"issued": issued, "movement_count": len(movements)}
+            target = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
             db.execute("INSERT INTO admin_operation_receipts(request_id,operation,target_id,payload_json,created_at) VALUES(?,?,?,?,?)",
                        (draft.request_id, "bom_issue", target, canonical, datetime.now(timezone.utc).isoformat()))
-            return {"project_name": draft.project_name, "replayed": False, "issued": issued, "movement_count": len(movements)}
+            return {"project_name": draft.project_name, "replayed": False, **result}
     except (AdminOperationConflict, ValueError) as error:
         raise HTTPException(409, str(error)) from error
     except sqlite3.IntegrityError as error:
         raise HTTPException(409, "BOM issue failed due to an inventory data conflict.") from error
 
 
+class BomPresetLineDraft(BomLineDraft):
+    source_rows: list[BomPresetSourceRow] = Field(default_factory=list)
+
+
+class BomPresetDraftContent(BomDraft):
+    lines: list[BomPresetLineDraft] = Field(min_length=1, max_length=5000)
+
+
 class BomPresetDraft(BaseModel):
     id: str = Field(min_length=1, max_length=120)
     name: str = Field(min_length=1, max_length=200)
-    content: BomDraft
+    content: BomPresetDraftContent
 
 
 @router.post("/presets")
@@ -354,11 +381,14 @@ def save_bom_preset(draft: BomPresetDraft, settings: Settings = Depends(get_sett
         "lines": [{
             "id": line.id, "sku": line.sku, "name": line.name, "model": line.model,
             "package_name": line.package_name, "quantity_per_set": line.quantity_per_set,
-            "selection": line.component_id, "excluded": line.excluded, "source_rows": [],
-        } for line in draft.content.lines],
+            "selection": line.component_id, "excluded": line.excluded,
+            "source_rows": line.source_rows or ([BomPresetSourceRow(
+                sheet_name="BOM", row_number=index, quantity_per_set=line.quantity_per_set,
+                fields={"reference": line.reference.strip()},
+            )] if line.reference and line.reference.strip() else []),
+        } for index, line in enumerate(draft.content.lines, 2)],
     }
     try:
-        from .bom_presets import BomPresetContent
         validated = BomPresetContent.model_validate(content)
     except Exception as error:
         raise HTTPException(422, "BOM preset content is invalid.") from error

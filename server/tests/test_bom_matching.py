@@ -26,6 +26,8 @@ CASES = [
     ({"name": "仅这个名字", "package_name": "0603"}, "unmatched", None),
     ({"component_id": "b", "sku": "C123"}, "manual", "b"),
     ({"component_id": "missing", "sku": "C123"}, "stale_selection", None),
+    ({"component_id": "", "sku": "C123"}, "stale_selection", None),
+    ({"component_id": None, "sku": "C123"}, "exact_sku", "a"),
 ]
 
 
@@ -61,17 +63,21 @@ def test_matches_android_exact_rules_and_manual_candidate_search(tmp_path, monke
         assert [item["id"] for item in search.json()["items"]] == ["a", "b", "c"]
 
 
-def test_duplicate_demand_and_all_excluded_cannot_issue(tmp_path, monkeypatch):
+@pytest.mark.parametrize("quantities,shortages", [
+    ((3, 3), [0, 1]),
+    ((6, 6), [1, 6]),
+])
+def test_duplicate_demand_and_all_excluded_cannot_issue(tmp_path, monkeypatch, quantities, shortages):
     with _client(tmp_path, monkeypatch, True) as client:
         seed(client)
         payload = {"project_name": "Same component", "lines": [
-            {"id": "sku", "sku": "C123", "quantity_per_set": 3},
-            {"id": "model", "model": "ABC-1", "package_name": "0603", "quantity_per_set": 3},
+            {"id": "sku", "sku": "C123", "quantity_per_set": quantities[0]},
+            {"id": "model", "model": "ABC-1", "package_name": "0603", "quantity_per_set": quantities[1]},
         ]}
         response = client.post("/admin-api/bom/preview", headers=HEADERS, json=payload)
         assert response.status_code == 200, response.text
         assert not response.json()["can_issue"]
-        assert sum(line["shortage"] for line in response.json()["lines"]) == 1
+        assert [line["shortage"] for line in response.json()["lines"]] == shortages
         for line in payload["lines"]:
             line["excluded"] = True
         assert not client.post("/admin-api/bom/preview", headers=HEADERS, json=payload).json()["can_issue"]
@@ -114,3 +120,29 @@ def test_import_never_turns_a_bad_quantity_into_one(tmp_path, monkeypatch, quant
         response = client.post("/admin-api/bom/import", headers=HEADERS, files={"file": ("board.csv", contents)})
         assert response.status_code == 422, response.text
         assert "第 2 行" in response.json()["detail"]
+
+
+def test_web_preset_interoperates_with_native_selection_exclusion_and_source_rows(tmp_path, monkeypatch):
+    native_source = {
+        "sheet_name": "Board", "row_number": 7, "quantity_per_set": 2,
+        "fields": {"参考位号": "R1,R2", "Comment": "10k"},
+    }
+    with _client(tmp_path, monkeypatch, True) as client:
+        seed(client)
+        draft = {"project_name": "Native-compatible preset", "lines": [
+            {"id": "skip", "sku": "C123", "quantity_per_set": 2, "component_id": "b",
+             "excluded": True, "reference": "R1,R2", "source_rows": [native_source]},
+            {"id": "auto", "sku": "C123", "quantity_per_set": 1, "reference": "R3"},
+        ]}
+        result = client.post("/admin-api/bom/presets", headers=HEADERS, json={
+            "id": "web-preset-test", "name": "Preset test", "content": draft,
+        })
+        assert result.status_code == 200, result.text
+        presets = client.get("/admin-api/bom-presets", headers=HEADERS).json()["presets"]
+        skipped, auto = presets[0]["content"]["lines"]
+        assert (skipped["excluded"], skipped["selection"], skipped["source_rows"]) == (True, "b", [native_source])
+        assert (auto["excluded"], auto["selection"]) == (False, None)
+        assert auto["source_rows"] == [{
+            "sheet_name": "BOM", "row_number": 3, "quantity_per_set": 1,
+            "fields": {"reference": "R3"},
+        }]
