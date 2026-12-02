@@ -223,11 +223,17 @@ def _account(connection: sqlite3.Connection, settings: Settings, row: sqlite3.Ro
     )
 
 
+def _admin_account(connection: sqlite3.Connection, settings: Settings) -> Account:
+    return Account(
+        _server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
+        settings.admin_username or "admin", ALL_PERMISSIONS, "admin",
+    )
+
+
 def authenticate(settings: Settings, token: str) -> Account | None:
     if settings.api_token and secrets.compare_digest(token.encode("utf-8"), settings.api_token.encode("utf-8")):
         with _connect(settings) as connection:
-            return Account(_server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
-                           settings.admin_username or "admin", ALL_PERMISSIONS, "admin")
+            return _admin_account(connection, settings)
     if not token:
         return None
     digest = _digest(token)
@@ -238,8 +244,7 @@ def authenticate(settings: Settings, token: str) -> Account | None:
         ).fetchone()
         if admin_device is not None:
             connection.execute("UPDATE account_tokens SET last_used_at=CURRENT_TIMESTAMP WHERE token_id=?", (admin_device["token_id"],))
-            return Account(_server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
-                           settings.admin_username or "admin", ALL_PERMISSIONS, "admin")
+            return _admin_account(connection, settings)
         row = connection.execute(
             "SELECT account_id,name,username,role,permissions_json FROM accounts WHERE token_digest=? AND active=1",
             (digest,),
@@ -264,8 +269,7 @@ def authenticate_credentials(settings: Settings, username: str, password: str) -
     if (settings.admin_username and username_key == settings.admin_username.casefold()
             and verify_password(password, settings.admin_password_salt, settings.admin_password_hash)):
         with _connect(settings) as connection:
-            account = Account(_server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
-                              settings.admin_username, ALL_PERMISSIONS, "admin")
+            account = _admin_account(connection, settings)
         return account, password_session_fingerprint(settings.admin_password_salt, settings.admin_password_hash)
     with _connect(settings) as connection:
         row = connection.execute(

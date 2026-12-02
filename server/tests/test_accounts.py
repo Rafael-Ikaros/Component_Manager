@@ -6,7 +6,7 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
-from app.accounts import authenticate
+from app.accounts import ALL_PERMISSIONS, authenticate
 from app.database import init_db
 from app.main import create_app
 
@@ -252,6 +252,10 @@ def test_account_password_login_issues_revocable_device_token(tmp_path: Path, mo
         assert login.status_code == 200, login.text
         assert login.json()["identity"]["username"] == "alice"
         assert login.json()["identity"]["role"] == "operator"
+        restored = client.get("/auth/session")
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["identity"] == login.json()["identity"]
+        assert restored.json()["identity"]["permissions"] == ["inventory.read", "inventory.write"]
         assert client.get("/admin-api/accounts").status_code == 403
         issued = client.post("/auth/device-token", json={
             "username": "alice", "password": password, "device_name": "Android test",
@@ -320,6 +324,12 @@ def test_admin_password_login_and_setup_cookie_csrf(tmp_path: Path, monkeypatch)
             "username": "vaultadmin", "password": "correct-horse-battery-staple",
         })
         assert login.status_code == 200, login.text
+        identity = login.json()["identity"]
+        assert identity["permissions"] == list(ALL_PERMISSIONS)
+        restored = client.get("/auth/session")
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["identity"] == identity
+        assert client.get("/auth/me").json()["permissions"] == list(ALL_PERMISSIONS)
         csrf = login.json()["csrf_token"]
         assert client.get("/setup/config").status_code == 200
         changed = client.post("/setup/config", headers={"X-CSRF-Token": csrf}, json={

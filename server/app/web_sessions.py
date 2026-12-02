@@ -8,7 +8,7 @@ from pathlib import Path
 import secrets
 
 from .accounts import (
-    ADMIN_ID, Account, _connect, _digest, _server_id, _user_path,
+    ADMIN_ID, Account, _account, _admin_account, _connect, _digest,
     authenticate, authenticate_credentials, password_session_fingerprint,
 )
 from .config import Settings
@@ -78,14 +78,12 @@ def authenticate_session(settings: Settings, token: str | None) -> Account | Non
             candidates.update(str(item["token_digest"]) for item in token_rows)
             if saved_fingerprint not in candidates:
                 return None
-            return Account(_server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
-                          settings.admin_username or "admin", (), "admin")
+            return _admin_account(connection, settings)
         user = connection.execute(
             "SELECT * FROM accounts WHERE account_id = ? AND active = 1", (account_id,),
         ).fetchone()
         if user is None:
             return None
-        from .accounts import _account, _permissions
         current_candidates = {str(user["token_digest"])}
         if user["password_hash"] and user["password_salt"]:
             current_candidates.add(password_session_fingerprint(str(user["password_salt"]), str(user["password_hash"])))
