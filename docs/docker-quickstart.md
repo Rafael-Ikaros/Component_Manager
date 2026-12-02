@@ -147,7 +147,7 @@ COMPONENT_VAULT_DOCKER_CHANNEL=dev
    ```
 
 3. **在同一原项目配置新模板。** 普通项目用 `docker-compose.hub.yml`，需要网页更新的项目用 `docker-compose.hub-web-update.yml`。将 `COMPONENT_VAULT_IMAGE` 指向已核对的目标镜像。把原 API 的读写挂载给 `app:/data`，保留对外 Web/API 端口和生效的环境配置。命名卷要核对实际卷名，必要时在模板的顶层 `volumes.component_vault_data.name` 指定原名。使用 Updater 时，其 `/data` 也指向同一数据源并只读，同时保留原 `/state`、部署目录、项目名及 Docker socket 挂载。
-4. **启动。** 在原项目目录中运行下列命令。将 `manifest` 改为上一步选用的文件，沿用原项目名。核对服务列表和数据卷，再启动。群晖 Container Manager 的「项目」可在原目录更新 YAML 后重新构建。独立容器用户见[群晖操作步骤](docker-manual.md#4-从旧版两个容器迁移)。
+4. **启动。** 在原项目目录中运行下列命令。将 `manifest` 改为上一步选用的文件，沿用原项目名。核对服务列表和数据卷，再启动。群晖 Container Manager 的「项目」请按下方[群晖项目构建步骤](#群晖项目构建)操作。独立容器用户见[群晖操作步骤](docker-manual.md#4-从旧版两个容器迁移)。
 
    ```sh
    manifest=docker-compose.hub.yml
@@ -159,6 +159,12 @@ COMPONENT_VAULT_DOCKER_CHANNEL=dev
 
 5. **验收再恢复写入。** 用原端口打开 `/health` 和 Web 首页，核对 API 的版本与 revision。用原账号登录，抽查同一元件的总量、各库位、流水和照片。启用 Updater 的项目还应在「关于服务端」核对更新状态。若出现首次设置页、空库存或另一账号的数据，保持停写并核对 `/data` 挂载。
 6. **需要回退时**，停下新应用，把停机备份解压到一个新的空目录或空卷，用原 Compose、原版本镜像和原端口启动，把旧 API 的 `/data` 映射到恢复副本。旧程序只读取与它匹配的备份。核对原账号、数量、库位和流水后再恢复客户端写入。迁移后的数据卷保留作排查；恢复备份会回到备份时点。
+
+### 群晖项目构建
+
+1. 在原项目目录替换 YAML。若通过 File Station 等方式从项目外部写入文件，在 Container Manager 的「项目」关闭并重新打开原项目，核对新 YAML 后再点「构建」。启用网页更新的项目应只定义 `app` 和 `updater`。
+2. 如果 NAS 无法访问 Docker Hub，先核对固定标签镜像的 Registry 摘要、架构和归档校验值，再通过 Container Manager 的「映像 → 操作 → 导入 → 从文件添加 → 从本地设备」选择 TAR 归档。也可在 NAS 上执行 `docker load -i 镜像归档.tar`。让 YAML 或 `.env` 引用归档内的同一个固定标签，例如 `rafaelikaros/component_manager:0.8.0-dev.8`，再构建。后续网页在线更新仍需要 NAS 的 Docker daemon 能访问镜像仓库。
+3. 若构建返回失败，但日志显示 `app` 和 `updater` 已启动，且旧 `api` 争用 8787，先核对旧 API 的完整 `/data` 备份。确认新 `app` 在原端口健康且库存正确，或确认旧服务已停止且停机备份已验证。在 Container Manager 的「容器」中按完整名称仅删除旧 `api`、`admin-web` 容器。保留宿主机绑定目录和数据卷。回到「项目」，确认仅剩 `app` 和已启用的 `updater`，再按第 5 步验收。
 
 ## 7. 更新单容器
 
