@@ -144,7 +144,7 @@ Android 已绑定的仓库切换后，先复核再传输。PACK 合并按元件�
 
 [架构说明](docs/architecture.md) · [接口契约](docs/integration-guide.md) · [构建与发布](docs/runbook.md) · [验证记录](docs/history/verification.md)
 
-Docker 发布复用已验证的固定版本，只补发缺失的 API 或管理镜像。通过 Compose 更新验证后再推进对应渠道。[镜像发布指南](docs/dockerhub.md)
+Docker 开发镜像可独立于 Android 发布。CI 复用已验证的固定版本，通过 Compose 网页更新验证后再推进对应渠道。[镜像发布指南](docs/dockerhub.md)
 
 反馈问题请提供应用／容器版本、复现步骤和实际报错。应用内反馈可选择附加诊断摘要；
 不要提交账户密钥或完整私人数据库。开发中的功能先发布 dev，验证后再决定正式发布。

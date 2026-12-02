@@ -103,6 +103,8 @@ GitHub Secrets 的官方说明见 [Using secrets in GitHub Actions](https://docs
 
 打开 [Docker Images 工作流](https://github.com/Rafael-Ikaros/Component_Manager/actions/workflows/server-image.yml)：
 
+仅发布新的 Docker 开发版时，先选用尚未占用的开发版本号，为已验收的源码提交创建并推送专用 Git 标签，例如 `docker/v0.8.0-dev.8`。在下面的表单填 `source_ref=refs/tags/docker/v0.8.0-dev.8` 和 `release_tag=v0.8.0-dev.8`，开启 `push_image` 和 `promote_channel`。此标签只标记 Docker 源码，Android 发布工作流不会被触发。镜像标签仍为 `0.8.0-dev.8` 和 `dev`，旧 Web 兼容渠道同步更新。后续不同源码使用新的版本号。
+
 1. 左侧选择 **Docker Images**，点击 **Run workflow**。
 2. **Use workflow from** 选择 `master`。
 3. `source_ref` 留空，默认检出下方 tag；也可显式填相同提交或 tag。

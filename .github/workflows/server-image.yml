@@ -115,6 +115,7 @@ jobs:
       - name: Validate publishing configuration
         if: inputs.push_image || (github.event_name == 'push' && github.ref_type == 'tag')
         env:
+          SOURCE_REF: ${{ inputs.source_ref }}
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -129,7 +130,11 @@ jobs:
             echo '::error::release_tag must be a stable or dev release tag, for example v0.7.9 or v0.7.9-dev.5.'
             exit 1
           fi
-          git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          version_ref="refs/tags/$RELEASE_TAG"
+          if [[ "$SOURCE_REF" == "refs/tags/docker/$RELEASE_TAG" && "$RELEASE_TAG" == *-dev.* ]]; then
+            version_ref="$SOURCE_REF"
+          fi
+          git fetch --no-tags --depth=1 origin "$version_ref"
           if [ "$(git rev-parse HEAD)" != "$(git rev-parse 'FETCH_HEAD^{commit}')" ]; then
             echo '::error::source_ref must identify the same commit as release_tag.'
             exit 1

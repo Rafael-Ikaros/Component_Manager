@@ -276,7 +276,7 @@ Main build and release workflows:
   `v*` tag pushes.
 - `.github/workflows/docker-ci.yml`
   Builds the unified image and checks role startup and Compose configuration on relevant changes.
-- `.github/workflows/server-image.yml` (`Docker Images`)
+- `.github/workflows/server-image.yml` (`Docker Images`) 可以用专用的 `docker/vX.Y.Z-dev.N` Git 标签独立发布 Docker 开发版，参数见[单独发镜像](dockerhub.md#五独立补发已验证版本的镜像)。
   Publishes the unified and Web-compatible fixed tags for AMD64 and ARM64. It verifies a real isolated Compose update before moving the selected channel. Native release artifacts are reported independently.
 
 ### Android Release Secrets
