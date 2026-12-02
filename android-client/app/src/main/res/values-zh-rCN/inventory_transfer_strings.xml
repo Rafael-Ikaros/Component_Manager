@@ -15,6 +15,9 @@
     <string name="transfer_replace">覆盖目标库存</string>
     <string name="transfer_cancel_push">取消推送</string>
     <string name="transfer_cancel_pull">取消拉取</string>
+    <string name="transfer_shared_warehouse">服务端仓库：共享仓库</string>
+    <string name="transfer_private_warehouse">服务端仓库：独立仓库</string>
+    <string name="transfer_warehouse_changed">此账号使用的仓库已切换。请在“推送库存”或“拉取库存”中核对目标仓库，再确认同步。</string>
     <string name="transfer_changed">连接或库存数据已变化，请重新检查并确认传输，未执行过期覆盖。</string>
     <string name="transfer_http_error">库存传输失败（HTTP %1$d），请检查服务端版本和账户权限。</string>
     <string name="transfer_too_large">库存快照超过 128 MiB。</string>

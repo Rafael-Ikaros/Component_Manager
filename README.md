@@ -103,18 +103,20 @@ Android 客户端在「设置 → 关于与更新 → 应用更新」选择更�
 
 ### 让手机与网页共用库存
 
-可按使用环境选择 [1Panel 面板编排](docs/1panel-deployment.md)、[普通 Docker 容器](docs/docker-standalone.md)、[Docker Compose](docs/docker-quickstart.md)，或在[群晖界面创建单个应用容器](docs/docker-manual.md)。普通部署只需一个业务容器，同时运行 API 与 Web，不向该容器挂载 Docker socket，也不要求特权模式。
+可按使用环境选择 [1Panel 面板编排](docs/1panel-deployment.md)、[普通 Docker 容器](docs/docker-standalone.md)、[Docker Compose](docs/docker-quickstart.md)，或使用[群晖 Container Manager](docs/docker-manual.md)。普通应用容器无需 Docker socket 或特权模式。
 管理员账号、密码和 API Token 在 `/setup` 初始化，MQTT 在管理台设置。
-从当前单容器版本起，`rafaelikaros/component_manager:latest` 或 `:dev` 默认启动一个 `app` 容器。该容器内 API 监听 `8787`，Web 监听 `80`；宿主机默认映射 `8787:8787` 和 `8081:80`。Android 继续连接 `http://服务器IP:8787`，浏览器访问 `http://服务器IP:8081/`。历史 `web-latest`、`web-dev` 和固定版本 `web-*` 标签只作为旧拆分部署的兼容入口。
-首次访问 `http://服务器IP:8787/setup` 完成管理员初始化，再从 Web 管理台创建普通账户。含仓库互通功能的版本默认共用仓库，可在账户管理中关闭，切回各账号独立库存；切换保留原数据，详见[账号仓库互通](docs/accounts.md#账号仓库互通)。尚未发布的源码功能不会自动出现在渠道镜像中，部署当前工作区可按[源码构建步骤](docs/docker-standalone.md#从当前源码构建)操作。
+镜像的 `io.componentvault.image-layout` 标签决定部署方式。`unified` 使用同一镜像分别启动 `api` 和 `web` 两个容器，`single` 才能在一个容器中同时提供两个端口。Android 连接 API 的 8787 端口，浏览器访问 Web 的 8081 端口。[按镜像选择模板](docs/docker-quickstart.md#选择部署方式)
+首次访问 `http://服务器IP:8787/setup` 完成管理员初始化，再从 Web 管理台创建普通账户。含仓库互通功能的版本默认使用独立仓库，管理员可在账户管理中开启共享；切换保留原数据，详见[账号仓库互通](docs/accounts.md#账号仓库互通)。尚未发布的源码功能不会自动出现在渠道镜像中，部署当前工作区可按[源码构建步骤](docs/docker-standalone.md#从当前源码构建)操作。
+
+Android 已绑定的仓库切换后，先复核再传输。PACK 合并按元件身份和版本处理库位分配，分类整理保留实物位置。详情见[库存推送与拉取](docs/INVENTORY_DIRECTIONAL_SYNC.md)和[库存升级与恢复](docs/typed-inventory-upgrade.md)。
 
 > [!NOTE]
-> **网页一键更新是可选项。** 普通部署只更新一个 `app` 容器，并沿用原 `/data` 映射。需要在网页触发更新时，再按[群晖 Compose 与 Updater 图文教程](docs/server-web-update.md#群晖一次性配置)增加独立的辅助 Updater 容器；Updater 不承载 API 或 Web，并需要 Docker 管理权限。
+> **网页一键更新是可选项。** 更新时沿用原 API 的 `/data` 映射。由旧项目迁移见[升级与回退步骤](docs/docker-quickstart.md#6-从旧版-apiweb-双容器迁移到单容器)。需要在网页触发更新时，再按[群晖 Compose 与 Updater 图文教程](docs/server-web-update.md)增加独立的辅助 Updater 容器；Updater 不承载 API 或 Web，并需要 Docker 管理权限。
 
-若更新后仍显示旧版本，可直连 API 的 `/health`，再核对管理台的 API 地址和运行中容器的映像 ID。[版本核对与排障](docs/docker-manual.md#排障)
+若更新后仍显示旧版本，可直连 API 的 `/health`，再核对管理台的 API 地址和运行中容器的映像 ID。[版本核对与排障](docs/docker-manual.md#6-排障)
 
 普通部署默认不会自动安装新镜像。可选的网页 Updater 由管理员确认后执行；
-定时跟随当前渠道可选 [Watchtower](docs/docker-quickstart.md#watchtower-updates)，它同样需要 Docker 管理访问。同一服务只使用一种更新方式。
+定时跟随当前渠道可选 [Watchtower](docs/docker-quickstart.md#4-watchtower-自动拉取)，它同样需要 Docker 管理访问。同一服务只使用一种更新方式。
 
 ## 找到你需要的指南
 

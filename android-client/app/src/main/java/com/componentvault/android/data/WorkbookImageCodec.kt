@@ -75,7 +75,7 @@ internal class InventoryImageStore(context: Context) {
     private fun write(directory: File, name: String, bytes: ByteArray) {
         val target = safe(directory, name)
         if (!target.isFile || runCatching { WorkbookImageCodec.marker(target.readBytes()).substringAfter('：') != name }.getOrDefault(true)) {
-            val temp = File(directory, "$name.tmp")
+            val temp = File.createTempFile("photo-", ".tmp", directory)
             try { temp.writeBytes(bytes); check(temp.renameTo(target)) { "图片持久化失败。" } }
             finally { temp.delete() }
             revision.value += 1

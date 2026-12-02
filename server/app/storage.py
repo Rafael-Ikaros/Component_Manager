@@ -10,7 +10,7 @@ from .schemas import (
 )
 
 
-def _time(value: datetime | str) -> datetime:
+def sync_timestamp(value: datetime | str) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
 
@@ -39,7 +39,7 @@ def check_component_version(
     stored = dict(existing)
     incoming = component.model_dump(exclude={"allocations", "base_updated_at"})
     same = all(
-        (_time(stored[key]) == _time(value) if key == "updated_at"
+        (sync_timestamp(stored[key]) == sync_timestamp(value) if key == "updated_at"
          else stored[key] == value)
         for key, value in incoming.items()
     )
@@ -49,7 +49,7 @@ def check_component_version(
     ):
         return True
     if component.base_updated_at is None or (
-        _time(component.base_updated_at) != _time(existing["updated_at"])
+        sync_timestamp(component.base_updated_at) != sync_timestamp(existing["updated_at"])
     ):
         raise ValueError(
             f"Inventory conflict for {component.sku}: the server changed since your last "
@@ -57,7 +57,7 @@ def check_component_version(
         )
     # Version timestamps must identify distinct snapshots even with coarse clocks.
     if (existing["inventory_managed"] or not same) and (
-        _time(component.updated_at) == _time(existing["updated_at"])
+        sync_timestamp(component.updated_at) == sync_timestamp(existing["updated_at"])
     ):
         raise ValueError("A changed inventory snapshot must use a new updated_at value.")
     return False
@@ -72,13 +72,13 @@ def save_locations(
         existing = connection.execute(
             "SELECT updated_at FROM storage_locations WHERE id = ?", (location.id,),
         ).fetchone()
-        if existing and _time(existing["updated_at"]) > _time(location.updated_at):
+        if existing and sync_timestamp(existing["updated_at"]) > sync_timestamp(location.updated_at):
             continue
         connection.execute(
             "INSERT INTO storage_locations(id, name, updated_at, deleted) VALUES (?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
             "updated_at=excluded.updated_at, deleted=excluded.deleted",
-            (location.id, location.name, _time(location.updated_at).isoformat(), int(location.deleted)),
+            (location.id, location.name, sync_timestamp(location.updated_at).isoformat(), int(location.deleted)),
         )
 
 
@@ -183,8 +183,8 @@ def validate_inventory_push(connection: sqlite3.Connection, payload: PushRequest
             # retry may also bring back older, unkeyed history (e.g. Excel recovery),
             # but must not acquire another stock change at its own version.
             historical = (movement.source_ref is None and component.base_updated_at is not None
-                          and _time(component.base_updated_at) == _time(component.updated_at)
-                          and _time(movement.updated_at) < _time(component.updated_at))
+                          and sync_timestamp(component.base_updated_at) == sync_timestamp(component.updated_at)
+                          and sync_timestamp(movement.updated_at) < sync_timestamp(component.updated_at))
             if (payload.order_source_protocol == 1 and movement.quantity != 0 and not historical
                     and component.id not in checked_retries):
                 current = connection.execute("SELECT * FROM components WHERE id = ?", (component.id,)).fetchone()
@@ -194,7 +194,7 @@ def validate_inventory_push(connection: sqlite3.Connection, payload: PushRequest
         if existing and payload.inventory_protocol == 1:
             for key, value in movement.model_dump().items():
                 equal = (
-                    _time(existing[key]) == _time(value)
+                    sync_timestamp(existing[key]) == sync_timestamp(value)
                     if key in ("updated_at", "happened_at") else existing[key] == value
                 )
                 if not equal:

@@ -600,12 +600,17 @@ internal class InventoryWriteService(
             enqueueChanges = true,
         )
         val requestedLocation = draft.location.trim().takeIf { useImportLocation && it.isNotBlank() }
+        val changeAllocation = existingComponent == null || draft.quantity != oldTotal ||
+            (requestedLocation != null && requestedLocation != existingComponent.location)
         val locationId = requestedLocation?.also { id ->
             check(db.rawQuery("SELECT 1 FROM storage_locations WHERE id=? AND deleted=0", arrayOf(id)).use { it.moveToFirst() }) {
                 "所选导入库位已失效，请重新选择。"
             }
-        } ?: packageLocationId
-        ensureStorageLocation(db, locationId, updatedAt)
+        } ?: existingComponent?.location ?: packageLocationId
+        if (changeAllocation) {
+            require(locationId.isNotBlank()) { "库存调整需要选择物理库位。" }
+            ensureStorageLocation(db, locationId, updatedAt)
+        }
 
         val values = ContentValues().apply {
             put("id", componentId)
@@ -628,19 +633,21 @@ internal class InventoryWriteService(
             values,
             SQLiteDatabase.CONFLICT_REPLACE,
         )
-        if (existingComponent != null && existingComponent.location.trim() != locationId) {
-            db.update(
-                "component_allocations",
-                ContentValues().apply { put("quantity", 0) },
-                "component_id = ? AND location_id <> ?",
-                arrayOf(componentId, locationId),
-            )
-            setAllocationQuantity(db, componentId, locationId, draft.quantity)
-        } else {
-            val existingAtLocation = allocationQuantity(db, componentId, locationId)
-            val adjustedAtLocation = Math.addExact(existingAtLocation, draft.quantity - oldTotal)
-            check(adjustedAtLocation >= 0) { "The edited total would make the selected location negative." }
-            setAllocationQuantity(db, componentId, locationId, adjustedAtLocation)
+        if (changeAllocation) {
+            if (existingComponent != null && existingComponent.location != locationId) {
+                db.update(
+                    "component_allocations",
+                    ContentValues().apply { put("quantity", 0) },
+                    "component_id = ? AND location_id <> ?",
+                    arrayOf(componentId, locationId),
+                )
+                setAllocationQuantity(db, componentId, locationId, draft.quantity)
+            } else {
+                val existingAtLocation = allocationQuantity(db, componentId, locationId)
+                val adjustedAtLocation = Math.addExact(existingAtLocation, draft.quantity - oldTotal)
+                check(adjustedAtLocation >= 0) { "The edited total would make the selected location negative." }
+                setAllocationQuantity(db, componentId, locationId, adjustedAtLocation)
+            }
         }
         if (existingComponent == null && draft.quantity > 0 && draft.purchaseAmount != null) {
             val movementId = "mov-${randomId()}"
@@ -659,11 +666,24 @@ internal class InventoryWriteService(
                 put("id", auditId); put("component_id", componentId); put("movement_type", "adjustment")
                 put("quantity", 0); put("reason", "Current inventory valuation"); put("note", "期初当前库存估值 CNY unit cost: $valuation; previous unit cost: ${existingComponent?.inventoryUnitCost ?: "unknown"}")
                 put("cost_amount", InventoryCost.text((valuationTotal ?: java.math.BigDecimal(valuation).multiply(java.math.BigDecimal(draft.quantity))).subtract(java.math.BigDecimal(existingComponent?.inventoryUnitCost ?: "0").multiply(java.math.BigDecimal(draft.quantity))))); put("happened_at", updatedAt)
-                put("updated_at", updatedAt); put("deleted", 0); put("location_id", locationId)
+                put("updated_at", updatedAt); put("deleted", 0); put("location_id", locationId.takeIf(String::isNotBlank))
             })
             enqueueEntity(db, "stock_movement", auditId, updatedAt)
         }
-        verifyAllocationTotal(db, componentId, draft.quantity)
+        if (existingComponent != null &&
+            (existingComponent.category != draft.category.trim() || existingComponent.packageName != draft.packageName.trim())
+        ) {
+            db.insertWithOnConflict("component_group_assignments", null, ContentValues().apply {
+                put("component_id", componentId)
+                put("group_id", packageLocationId)
+                put("classification_method", "manual")
+                put("confidence", 100)
+                put("updated_at", updatedAt)
+                put("deleted", 0)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+            enqueueEntity(db, "component_group_assignment", componentId, updatedAt)
+        }
+        if (changeAllocation) verifyAllocationTotal(db, componentId, draft.quantity)
         enqueueEntity(db, "component", componentId, updatedAt)
         return componentId
     }

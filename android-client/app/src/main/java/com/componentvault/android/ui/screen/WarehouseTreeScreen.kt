@@ -262,18 +262,18 @@ internal fun WarehouseTreeScreen(
                                     )
                                     ids.forEach { enqueueEntity(db, "component", it, now) }
                                     val packageLocations = db.rawQuery(
-                                        "SELECT package.id,kind.name || ' / ' || package.name FROM inventory_groups package " +
+                                        "SELECT package.id,package.name FROM inventory_groups package " +
                                             "JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 " +
                                             "WHERE package.parent_id=? AND package.deleted=0",
                                         arrayOf(existing.id),
                                     ).use { cursor -> buildList {
                                         while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1))
                                     } }
-                                    packageLocations.forEach { (locationId, locationName) ->
-                                        db.insertWithOnConflict("storage_locations", null, ContentValues().apply {
-                                            put("id", locationId); put("name", locationName)
-                                            put("updated_at", now); put("deleted", 0)
-                                        }, SQLiteDatabase.CONFLICT_REPLACE)
+                                    packageLocations.forEach { (locationId, packageName) ->
+                                        db.execSQL(
+                                            "UPDATE storage_locations SET name=?,updated_at=? WHERE id=? AND name=? AND deleted=0",
+                                            arrayOf("$newName / $packageName", now, locationId, "${existing.name} / $packageName"),
+                                        )
                                     }
                                 }
 
@@ -295,10 +295,10 @@ internal fun WarehouseTreeScreen(
                                         arrayOf(newName, now, existing.id, parent.name, existing.name),
                                     )
                                     ids.forEach { enqueueEntity(db, "component", it, now) }
-                                    db.insertWithOnConflict("storage_locations", null, ContentValues().apply {
-                                        put("id", existing.id); put("name", "${parent.name} / $newName")
-                                        put("updated_at", now); put("deleted", 0)
-                                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                                    db.execSQL(
+                                        "UPDATE storage_locations SET name=?,updated_at=? WHERE id=? AND name=? AND deleted=0",
+                                        arrayOf("${parent.name} / $newName", now, existing.id, "${parent.name} / ${existing.name}"),
+                                    )
                                 }
 
                                 // Filament brand (level 1): a material leaf can be shared
@@ -410,7 +410,6 @@ internal fun WarehouseTreeScreen(
                         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
                         check(usage == 0) { text.get(R.string.feature_category_still_contains_children_or_inventory_reassign_them_first_429) }
                         db.execSQL("UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, node.id))
-                        db.execSQL("UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, node.id))
                         enqueueEntity(db, "inventory_group", node.id, now)
                     }
                     deleteTarget = null

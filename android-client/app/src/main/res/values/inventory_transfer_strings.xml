@@ -15,6 +15,9 @@
     <string name="transfer_replace">Overwrite destination</string>
     <string name="transfer_cancel_push">Cancel push</string>
     <string name="transfer_cancel_pull">Cancel pull</string>
+    <string name="transfer_shared_warehouse">Server warehouse: shared</string>
+    <string name="transfer_private_warehouse">Server warehouse: private</string>
+    <string name="transfer_warehouse_changed">This account now uses a different warehouse. Review the destination in Push or Pull before syncing.</string>
     <string name="transfer_changed">The connection or inventory changed. Review the transfer again. No stale overwrite was applied.</string>
     <string name="transfer_http_error">Inventory transfer failed (HTTP %1$d). Check server version and account permissions.</string>
     <string name="transfer_too_large">Inventory snapshot exceeds 128 MiB.</string>

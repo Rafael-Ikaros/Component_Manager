@@ -16,6 +16,11 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         createPreUpgradeSnapshotIfNeeded()
     }
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        InventoryPackLocalOperations.replayPendingSidecars(appContext, db)
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -170,7 +175,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             retireDefaultComponentKinds(db, now, enqueueChanges = true)
             ensureComponentPackageLeavesFromRecords(db, now, enqueueChanges = true)
             InventoryClassificationService.classifyUnassigned(db)
-            normalizeComponentPackageLocations(db, now, enqueueChanges = true)
+            retireInvalidComponentAssignments(db, now, enqueueChanges = true)
         }
         if (oldVersion < 16 && newVersion >= 16) {
             // Add gradient color stops and consumable minimum-stock columns to existing
@@ -612,24 +617,10 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             enqueueEntity(db, "inventory_group", WarehouseTreeRepository.PARTS_ROOT_ID, now)
         }
         InventoryClassificationService.classifyUnassigned(db)
-        normalizeComponentPackageLocations(db, now, enqueueChanges)
+        retireInvalidComponentAssignments(db, now, enqueueChanges)
     }
 
-    internal fun normalizeComponentPackageLocations(db: SQLiteDatabase, now: String, enqueueChanges: Boolean) {
-        val packages = mutableSetOf<String>()
-        db.rawQuery(
-            "SELECT package.id,kind.name || ' / ' || package.name " +
-                "FROM inventory_groups package JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 " +
-                "WHERE package.inventory_type='component' AND package.deleted=0 " +
-                "AND kind.inventory_type='component' AND kind.parent_id='lcsc-component-library'",
-            null,
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val id = cursor.getString(0)
-                packages += id
-                db.execSQL("INSERT OR REPLACE INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)", arrayOf(id,cursor.getString(1),now))
-            }
-        }
+    internal fun retireInvalidComponentAssignments(db: SQLiteDatabase, now: String, enqueueChanges: Boolean) {
         val invalidAssignments = mutableListOf<String>()
         db.rawQuery(
             "SELECT a.component_id FROM component_group_assignments a " +
@@ -644,106 +635,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
                 arrayOf(now, componentId),
             )
             if (enqueueChanges) enqueueEntity(db, "component_group_assignment", componentId, now)
-        }
-
-        val components = mutableListOf<Triple<String, String, String>>()
-        db.rawQuery(
-            "SELECT c.id,a.group_id,kind.name || ' / ' || package.name " +
-                "FROM components c JOIN component_group_assignments a ON a.component_id=c.id AND a.deleted=0 " +
-                "JOIN inventory_groups package ON package.id=a.group_id AND package.deleted=0 " +
-                "JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 " +
-                "WHERE c.deleted=0 AND package.inventory_type='component' AND kind.parent_id='lcsc-component-library'",
-            null,
-        ).use { cursor ->
-            while (cursor.moveToNext()) components += Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2))
-        }
-        val assignedComponentIds = components.mapTo(mutableSetOf()) { it.first }
-        components.forEach { (componentId, packageId, packageName) ->
-            packages += packageId
-            db.execSQL(
-                "INSERT OR REPLACE INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0)",
-                arrayOf(packageId, packageName, now),
-            )
-            val componentQuantity = db.rawQuery(
-                "SELECT quantity FROM components WHERE id=?",
-                arrayOf(componentId),
-            ).use { cursor -> check(cursor.moveToFirst()); cursor.getInt(0) }
-            // The new model has one package leaf per component. Consolidate any old
-            // physical-bin allocations onto that leaf while preserving the component
-            // record's authoritative stock count, including components with no legacy
-            // allocation rows at all.
-            db.delete("component_allocations", "component_id=?", arrayOf(componentId))
-            db.insertOrThrow("component_allocations", null, android.content.ContentValues().apply {
-                put("component_id", componentId)
-                put("location_id", packageId)
-                put("quantity", componentQuantity)
-            })
-            val oldLocation = db.rawQuery("SELECT location FROM components WHERE id=?", arrayOf(componentId)).use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
-            if (oldLocation != packageId) {
-                db.execSQL("UPDATE components SET location=?,updated_at=? WHERE id=?", arrayOf(packageId, now, componentId))
-                if (enqueueChanges) enqueueEntity(db, "component", componentId, now)
-            }
-            val movementIds = mutableListOf<String>()
-            db.rawQuery(
-                "SELECT id FROM stock_movements WHERE component_id=? AND (location_id IS NOT NULL OR destination_location_id IS NOT NULL) " +
-                    "AND ((location_id IS NOT NULL AND location_id IS NOT ?) OR " +
-                    "(destination_location_id IS NOT NULL AND destination_location_id IS NOT ?))",
-                arrayOf(componentId, packageId, packageId),
-            ).use { cursor -> while (cursor.moveToNext()) movementIds += cursor.getString(0) }
-            movementIds.forEach { movementId ->
-                db.execSQL(
-                    "UPDATE stock_movements SET location_id=CASE WHEN location_id IS NULL THEN NULL ELSE ? END," +
-                        "destination_location_id=CASE WHEN destination_location_id IS NULL THEN NULL ELSE ? END,updated_at=? WHERE id=?",
-                    arrayOf(packageId, packageId, now, movementId),
-                )
-                if (enqueueChanges) enqueueEntity(db, "stock_movement", movementId, now)
-            }
-        }
-        // Unclassified records retain their stock count but have no allocations or
-        // movement locations attached to an old physical/default shelf.
-        if (assignedComponentIds.isNotEmpty()) {
-            val assignedPlaceholders = assignedComponentIds.joinToString(",") { "?" }
-            db.execSQL(
-                "DELETE FROM component_allocations WHERE component_id NOT IN ($assignedPlaceholders)",
-                assignedComponentIds.toTypedArray(),
-            )
-            db.execSQL(
-                "UPDATE stock_movements SET location_id=NULL,destination_location_id=NULL,updated_at=? " +
-                    "WHERE component_id NOT IN ($assignedPlaceholders) AND (location_id IS NOT NULL OR destination_location_id IS NOT NULL)",
-                arrayOf(now, *assignedComponentIds.toTypedArray()),
-            )
-        } else {
-            db.execSQL("DELETE FROM component_allocations")
-            db.execSQL("UPDATE stock_movements SET location_id=NULL,destination_location_id=NULL,updated_at=? WHERE location_id IS NOT NULL OR destination_location_id IS NOT NULL", arrayOf(now))
-        }
-        // Clear legacy physical shelf names. Only current component package leaves
-        // remain selectable; unclassified components keep their quantity but no stale location.
-        db.execSQL(
-            "UPDATE components SET location='',updated_at=? WHERE deleted=0 AND id NOT IN " +
-                "(SELECT component_id FROM component_group_assignments a JOIN inventory_groups p ON p.id=a.group_id " +
-                "JOIN inventory_groups t ON t.id=p.parent_id WHERE a.deleted=0 AND p.deleted=0 AND t.deleted=0 " +
-                "AND p.inventory_type='component' AND t.parent_id='lcsc-component-library')",
-            arrayOf(now),
-        )
-        if (packages.isNotEmpty()) {
-            val packagePlaceholders = packages.joinToString(",") { "?" }
-            db.execSQL("DELETE FROM component_allocations WHERE location_id NOT IN ($packagePlaceholders)", packages.sorted().toTypedArray())
-            db.execSQL("UPDATE stock_movements SET location_id=NULL WHERE location_id IS NOT NULL AND location_id NOT IN ($packagePlaceholders)", packages.sorted().toTypedArray())
-            db.execSQL("UPDATE stock_movements SET destination_location_id=NULL WHERE destination_location_id IS NOT NULL AND destination_location_id NOT IN ($packagePlaceholders)", packages.sorted().toTypedArray())
-        } else {
-            db.execSQL("DELETE FROM component_allocations")
-            db.execSQL("UPDATE stock_movements SET location_id=NULL,destination_location_id=NULL WHERE location_id IS NOT NULL OR destination_location_id IS NOT NULL")
-        }
-        if (packages.isEmpty()) {
-            db.execSQL("UPDATE storage_locations SET deleted=1,updated_at=? WHERE deleted=0", arrayOf(now))
-        } else {
-            val placeholders = packages.joinToString(",") { "?" }
-            db.execSQL(
-                "UPDATE storage_locations SET deleted=1,updated_at=? WHERE deleted=0 AND id NOT IN ($placeholders)",
-                arrayOf(now, *packages.sorted().toTypedArray()),
-            )
         }
     }
 

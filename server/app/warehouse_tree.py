@@ -139,33 +139,17 @@ def _component_type_key(category: str) -> str | None:
 
 
 def _leave_component_unassigned(db: sqlite3.Connection, component_id: str, now: str) -> None:
-    """Remove stale shelf bindings without changing the component's total quantity."""
+    """Retire an invalid classification without changing the component's stock."""
     assignment = db.execute(
-        "SELECT deleted FROM component_group_assignments WHERE component_id=?", (component_id,)
+        "SELECT 1 FROM component_group_assignments WHERE component_id=? AND deleted=0",
+        (component_id,),
     ).fetchone()
-    if assignment is not None and not int(assignment["deleted"] or 0):
+    if assignment is not None:
         revision = _next_sync_revision(db)
         db.execute(
             "UPDATE component_group_assignments SET deleted=1,updated_at=?,sync_revision=? "
-            "WHERE component_id=? AND deleted=0",
+            "WHERE component_id=?",
             (now, revision, component_id),
-        )
-    component = db.execute("SELECT location FROM components WHERE id=?", (component_id,)).fetchone()
-    if component is not None and str(component["location"] or ""):
-        revision = _next_sync_revision(db)
-        db.execute("UPDATE components SET location='',updated_at=?,sync_revision=? WHERE id=?",
-                   (now, revision, component_id))
-    db.execute("DELETE FROM component_allocations WHERE component_id=?", (component_id,))
-    movement_ids = db.execute(
-        "SELECT id FROM stock_movements WHERE component_id=? "
-        "AND (location_id IS NOT NULL OR destination_location_id IS NOT NULL)",
-        (component_id,),
-    ).fetchall()
-    for movement in movement_ids:
-        revision = _next_sync_revision(db)
-        db.execute(
-            "UPDATE stock_movements SET location_id=NULL,destination_location_id=NULL,updated_at=?,sync_revision=? WHERE id=?",
-            (now, revision, movement["id"]),
         )
 
 
@@ -188,7 +172,7 @@ def _ensure_component_tree(db: sqlite3.Connection, now: str, *, sync_builtin_gro
                    (COMPONENT_ROOT, now, revision, legacy_root["id"]))
 
     rows = db.execute(
-        "SELECT c.id,c.category,c.package_name,c.location,c.quantity,c.inventory_managed,"
+        "SELECT c.id,c.category,c.package_name,"
         "a.group_id AS assigned_group_id,a.classification_method,"
         "assigned.parent_id AS assigned_parent_id,type_group.parent_id AS assigned_type_parent "
         "FROM components c "
@@ -197,7 +181,6 @@ def _ensure_component_tree(db: sqlite3.Connection, now: str, *, sync_builtin_gro
         "LEFT JOIN inventory_groups type_group ON type_group.id=assigned.parent_id AND type_group.deleted=0 "
         "WHERE c.deleted=0"
     ).fetchall()
-    package_location_ids: set[str] = set()
     for row in rows:
         assigned_group_id = str(row["assigned_group_id"] or "")
         if row["assigned_parent_id"] == COMPONENT_ROOT:
@@ -215,7 +198,6 @@ def _ensure_component_tree(db: sqlite3.Connection, now: str, *, sync_builtin_gro
         elif row["assigned_parent_id"] and row["assigned_type_parent"] == COMPONENT_ROOT:
             # An existing package leaf remains the user's explicitly selected node.
             package_id = assigned_group_id
-            type_id = str(row["assigned_parent_id"])
             classification_method = str(row["classification_method"] or "manual")
         else:
             category = str(row["category"] or "").strip()
@@ -253,66 +235,6 @@ def _ensure_component_tree(db: sqlite3.Connection, now: str, *, sync_builtin_gro
                 (row["id"], package_id, classification_method, 100 if classification_method == "manual" else 85, now, revision),
             )
 
-        package_location_ids.add(package_id)
-        package = db.execute("SELECT name FROM inventory_groups WHERE id=?", (package_id,)).fetchone()
-        type_group = db.execute("SELECT name FROM inventory_groups WHERE id=?", (type_id,)).fetchone()
-        location_name = f"{type_group['name'] if type_group else '元件'} / {package['name'] if package else ''}"
-        db.execute(
-            "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
-            "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
-            (package_id, location_name, now),
-        )
-
-        # Convert legacy physical-location allocations into one package allocation.
-        allocations = db.execute(
-            "SELECT COALESCE(SUM(quantity),0) AS total,COUNT(*) AS row_count FROM component_allocations WHERE component_id=?",
-            (row["id"],),
-        ).fetchone()
-        if int(allocations["row_count"] or 0) > 0:
-            total = int(allocations["total"] or 0)
-            current_package = db.execute(
-                "SELECT quantity FROM component_allocations WHERE component_id=? AND location_id=?",
-                (row["id"], package_id),
-            ).fetchone()
-            if current_package is None or int(current_package["quantity"]) != total or int(allocations["row_count"]) > 1:
-                db.execute("DELETE FROM component_allocations WHERE component_id=?", (row["id"],))
-                db.execute("INSERT INTO component_allocations(component_id,location_id,quantity) VALUES(?,?,?)",
-                           (row["id"], package_id, total))
-        elif int(row["inventory_managed"] or 0) and int(row["quantity"] or 0) > 0:
-            db.execute("INSERT OR IGNORE INTO component_allocations(component_id,location_id,quantity) VALUES(?,?,?)",
-                       (row["id"], package_id, int(row["quantity"])))
-
-        if row["location"] != package_id:
-            revision = _next_sync_revision(db)
-            db.execute("UPDATE components SET location=?,updated_at=?,sync_revision=? WHERE id=?",
-                       (package_id, now, revision, row["id"]))
-
-        movement_rows = db.execute(
-            "SELECT id,location_id,destination_location_id FROM stock_movements WHERE component_id=?",
-            (row["id"],),
-        ).fetchall()
-        for movement in movement_rows:
-            source = movement["location_id"]
-            destination = movement["destination_location_id"]
-            next_source = package_id if source else None
-            next_destination = package_id if destination else None
-            if source != next_source or destination != next_destination:
-                revision = _next_sync_revision(db)
-                db.execute(
-                    "UPDATE stock_movements SET location_id=?,destination_location_id=?,updated_at=?,sync_revision=? WHERE id=?",
-                    (next_source, next_destination, now, revision, movement["id"]),
-                )
-
-    # Retire the former physical-location choices. Historical references remain
-    # available through the retained rows, while active choices are package leaves.
-    if package_location_ids:
-        placeholders = ",".join("?" for _ in package_location_ids)
-        db.execute(
-            f"UPDATE storage_locations SET deleted=1,updated_at=? WHERE deleted=0 AND id NOT IN ({placeholders})",
-            (now, *sorted(package_location_ids)),
-        )
-    else:
-        db.execute("UPDATE storage_locations SET deleted=1,updated_at=? WHERE deleted=0", (now,))
 
 
 def _ensure_filament_tree(db: sqlite3.Connection, now: str, *, sync_builtin_groups: bool) -> None:

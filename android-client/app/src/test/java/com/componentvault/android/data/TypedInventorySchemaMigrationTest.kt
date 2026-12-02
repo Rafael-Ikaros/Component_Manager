@@ -74,4 +74,66 @@ class TypedInventorySchemaMigrationTest {
             upgradeHelper.close()
         }
     }
+
+    @Test
+    fun warehouseUpgradePreservesPhysicalStockForClassifiedAndUnclassifiedComponents() {
+        context.deleteDatabase("component-vault.db")
+        val original = InventoryDatabaseHelper(context)
+        try {
+            val db = original.writableDatabase
+            db.execSQL("INSERT INTO storage_locations VALUES('A','Drawer A','2026-11-29',0),('B','Drawer B','2026-11-29',0)")
+            db.execSQL(
+                """INSERT INTO components(id,sku,name,category,package_name,location,quantity,min_stock,updated_at)
+                    VALUES ('res','RES','Resistor','电阻','0603','A',17,0,'2026-11-29'),
+                           ('unknown','UN','Unknown','未匹配','','B',4,0,'2026-11-29'),
+                           ('missing','MS','Missing location','电阻','0603','',3,0,'2026-11-29')
+                """.trimIndent(),
+            )
+            db.execSQL("INSERT INTO component_allocations VALUES('res','A',10),('res','B',7),('unknown','B',4)")
+            db.execSQL(
+                """INSERT INTO stock_movements(id,component_id,movement_type,quantity,reason,happened_at,updated_at,location_id,destination_location_id)
+                    VALUES ('move-res','res','transfer',7,'audit','2026-11-29','2026-11-29','A','B'),
+                           ('move-unknown','unknown','transfer',4,'audit','2026-11-29','2026-11-29','A','B')
+                """.trimIndent(),
+            )
+            db.version = 14
+        } finally {
+            original.close()
+        }
+
+        val helper = InventoryDatabaseHelper(context)
+        try {
+            val db = helper.writableDatabase
+            fun rows(sql: String): List<List<String?>> = db.rawQuery(sql, null).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(List(cursor.columnCount) { cursor.getString(it) })
+                }
+            }
+            repeat(2) {
+                assertEquals(
+                    listOf(listOf("missing", "", "3"), listOf("res", "A", "17"), listOf("unknown", "B", "4")),
+                    rows("SELECT id,location,quantity FROM components ORDER BY id"),
+                )
+                assertEquals(
+                    listOf(listOf("res", "A", "10"), listOf("res", "B", "7"), listOf("unknown", "B", "4")),
+                    rows("SELECT component_id,location_id,quantity FROM component_allocations ORDER BY component_id,location_id"),
+                )
+                assertEquals(
+                    listOf(listOf("A", "Drawer A", "0"), listOf("B", "Drawer B", "0")),
+                    rows("SELECT id,name,deleted FROM storage_locations WHERE id IN ('A','B') ORDER BY id"),
+                )
+                assertEquals(
+                    listOf(listOf("move-res", "A", "B", "2026-11-29"), listOf("move-unknown", "A", "B", "2026-11-29")),
+                    rows("SELECT id,location_id,destination_location_id,updated_at FROM stock_movements ORDER BY id"),
+                )
+                assertEquals(
+                    listOf(listOf("missing"), listOf("res")),
+                    rows("SELECT component_id FROM component_group_assignments WHERE deleted=0 ORDER BY component_id"),
+                )
+                helper.retireInvalidComponentAssignments(db, "2026-11-30", enqueueChanges = true)
+            }
+        } finally {
+            helper.close()
+        }
+    }
 }

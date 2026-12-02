@@ -25,7 +25,14 @@ internal fun InventoryTransferConfirmDialog(
         title = { Text(stringResource(if (pushing) R.string.transfer_push_title else R.string.transfer_pull_title)) },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(if (pushing) R.string.transfer_push_target else R.string.transfer_pull_target))
+                if (review.warehouseChanged) Text(stringResource(R.string.transfer_warehouse_changed))
+                if (review.hasData) {
+                    Text(stringResource(if (pushing) R.string.transfer_push_target else R.string.transfer_pull_target))
+                }
+                if (review.warehouseChanged && review.inventoryScope.isNotEmpty()) {
+                    Text(stringResource(if (review.inventoryScope.startsWith("shared:"))
+                        R.string.transfer_shared_warehouse else R.string.transfer_private_warehouse))
+                }
                 Text(stringResource(R.string.transfer_counts,
                     review.counts["components"] ?: 0, review.counts["filament_inventory"] ?: 0,
                     review.counts["misc_inventory"] ?: 0,

@@ -47,14 +47,14 @@ internal class InventoryWorkbookService(
                             add("部分流水 ID 已存在；对应组件将按新记录合并规则跳过。")
                         }
                     }
+                    val physicalLocations = backupLocations(workbook, fresh)
+                    val existingLocations = querySet(db, "SELECT id FROM storage_locations")
                     InventoryRepository.WorkbookPreview(
                         workbook = workbook,
                         newComponentCount = fresh.size,
                         skippedComponentCount = workbook.components.size - fresh.size,
-                        // Legacy backup shelf names are intentionally excluded. The
-                        // restore step will map components to current package leaves.
-                        newLocationCount = 0,
-                        warnings = warnings + "旧备份中的实体货架名称将被忽略；导入时会根据每条元件的类别和封装自动补齐缺失的一级类别、二级封装库位，并将库存分配到对应封装。类别或封装字段为空的记录会保留为待分配。",
+                        newLocationCount = physicalLocations.count { it.id !in existingLocations },
+                        warnings = warnings,
                     )
                 } finally {
                     db.endTransaction()
@@ -106,6 +106,20 @@ internal class InventoryWorkbookService(
                             )
                         } else null
                     }
+                    val restorePhysicalStock = workbook.source == WorkbookSource.ComponentVault
+                    val restoredAllocations = if (restorePhysicalStock) {
+                        workbook.allocations.filter { it.componentId in selectedIds }.groupBy(WorkbookAllocation::componentId)
+                    } else emptyMap()
+                    if (restorePhysicalStock) {
+                        backupLocations(workbook, selected).forEach { location ->
+                            db.insertWithOnConflict("storage_locations", null, ContentValues().apply {
+                                put("id", location.id)
+                                put("name", location.name)
+                                put("updated_at", location.updatedAt)
+                                put("deleted", if (location.deleted) 1 else 0)
+                            }, SQLiteDatabase.CONFLICT_IGNORE)
+                        }
+                    }
                     selected.forEach { component ->
                         val packageId = packageLocations[component.id]
                         db.insertOrThrow("components", null, ContentValues().apply {
@@ -114,7 +128,7 @@ internal class InventoryWorkbookService(
                             put("name", component.name)
                             put("category", component.category)
                             put("package_name", component.packageName)
-                            put("location", packageId.orEmpty())
+                            put("location", if (restorePhysicalStock) component.location else packageId.orEmpty())
                             put("description", component.description)
                             put("quantity", component.quantity)
                             put("min_stock", component.minStock)
@@ -133,27 +147,28 @@ internal class InventoryWorkbookService(
                                 put("deleted", 0)
                             }, SQLiteDatabase.CONFLICT_REPLACE)
                             enqueueEntity(db, "component_group_assignment", component.id, now)
+                        }
+                        if (restorePhysicalStock) {
+                            restoredAllocations[component.id].orEmpty().forEach { allocation ->
+                                if (!component.deleted && allocation.quantity > 0) {
+                                    val active = db.rawQuery("SELECT 1 FROM storage_locations WHERE id=? AND deleted=0",
+                                        arrayOf(allocation.locationId)).use { it.moveToFirst() }
+                                    check(active) { "备份的库存库位 ${allocation.locationId} 已停用，请先恢复该库位。" }
+                                }
+                                setAllocationQuantity(db, component.id, allocation.locationId, allocation.quantity)
+                            }
+                        } else if (!component.deleted && packageId != null) {
                             setAllocationQuantity(db, component.id, packageId, component.quantity)
-                            verifyAllocationTotal(db, component.id, component.quantity)
                         }
                     }
                     if (workbook.source == WorkbookSource.ComponentVault) {
-                        restoreOriginalMovements(db, workbook, selectedIds, packageLocations)
+                        restoreOriginalMovements(db, workbook, selectedIds)
                     } else {
                         createInitialMovements(db, workbook, selected, packageLocations, now)
                     }
-                    // Apply the same category/package classifier and leaf-location
-                    // normalization used by database upgrades. No legacy bin survives.
+                    // Repair classification links without changing the restored stock.
                     InventoryClassificationService.classifyUnassigned(db, selectedIds)
-                    databaseHelper.normalizeComponentPackageLocations(db, now, enqueueChanges = true)
-                    // Location normalization may update updated_at while assigning the
-                    // current package leaf. A backup restore must retain the source
-                    // component version, and the queued sync version must match it.
                     selected.forEach { component ->
-                        db.execSQL(
-                            "UPDATE components SET updated_at=? WHERE id=?",
-                            arrayOf(component.updatedAt, component.id),
-                        )
                         enqueueEntity(db, "component", component.id, component.updatedAt)
                     }
                     selected.forEach { component ->
@@ -197,6 +212,18 @@ internal class InventoryWorkbookService(
         it.id !in ids && it.sku.uppercase() !in skus && it.id !in conflictingMovementComponents
     }
 
+    private fun backupLocations(workbook: InventoryWorkbook, components: List<WorkbookComponent>): List<WorkbookLocation> {
+        if (workbook.source != WorkbookSource.ComponentVault) return emptyList()
+        val ids = components.mapTo(mutableSetOf(), WorkbookComponent::id)
+        val locations = components.mapTo(mutableSetOf(), WorkbookComponent::location)
+        workbook.allocations.filter { it.componentId in ids }.forEach { locations += it.locationId }
+        workbook.movements.filter { it.componentId in ids }.forEach {
+            it.locationId?.let(locations::add)
+            it.destinationLocationId?.let(locations::add)
+        }
+        return workbook.locations.filter { it.id in locations }
+    }
+
     private fun attachImage(
         component: WorkbookComponent,
         workbook: InventoryWorkbook,
@@ -223,10 +250,8 @@ internal class InventoryWorkbookService(
         db: SQLiteDatabase,
         workbook: InventoryWorkbook,
         selectedIds: Set<String>,
-        packageLocations: Map<String, String?>,
     ) {
         workbook.movements.filter { it.componentId in selectedIds }.forEach { movement ->
-            val currentPackageLeaf = packageLocations[movement.componentId]
             db.insertOrThrow("stock_movements", null, ContentValues().apply {
                 put("id", movement.id)
                 put("component_id", movement.componentId)
@@ -237,11 +262,8 @@ internal class InventoryWorkbookService(
                 put("happened_at", movement.happenedAt)
                 put("updated_at", movement.updatedAt)
                 put("deleted", if (movement.deleted) 1 else 0)
-                // Old movement IDs point at retired physical bins. When the source
-                // movement had a location, remap it to the component's current package
-                // leaf. If no matching leaf exists, keep it unassigned.
-                put("location_id", movement.locationId?.let { currentPackageLeaf })
-                put("destination_location_id", movement.destinationLocationId?.let { currentPackageLeaf })
+                put("location_id", movement.locationId)
+                put("destination_location_id", movement.destinationLocationId)
                 put("purchase_amount", movement.purchaseAmount)
                 put("cost_amount", movement.costAmount)
             })

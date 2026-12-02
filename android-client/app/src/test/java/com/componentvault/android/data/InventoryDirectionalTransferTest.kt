@@ -37,6 +37,32 @@ class InventoryDirectionalTransferTest {
     private fun quantity(db: android.database.sqlite.SQLiteDatabase, id: String): Int? =
         db.rawQuery("SELECT quantity FROM components WHERE id=?", arrayOf(id)).use { if (it.moveToFirst()) it.getInt(0) else null }
 
+    @Test fun boundWarehouseChangeRequiresReviewEvenForAnEmptyDestination(): Unit = runBlocking {
+        withHelper { helper ->
+            val preferences = context.getSharedPreferences("review-empty-warehouse", Context.MODE_PRIVATE)
+            var scope = "account:0"
+            val settings = SyncConfiguration("device", "http://127.0.0.1:1", "key", false, "", "")
+            val transfer = InventoryDirectionalTransfer(context, helper, preferences, Any(), { settings },
+                { _, _, path, _, _ -> when (path) {
+                    "/auth/me" -> JSONObject().put("server_id", "server").put("account_id", "account").put("inventory_scope", scope)
+                    "/sync/inventory/state" -> JSONObject().put("counts", JSONObject()).put("revision", "0".repeat(64))
+                    else -> JSONObject()
+                } })
+            suspend fun review() = transfer.prepare(InventoryTransferDirection.Push)
+            assertFalse(review().needsConfirmation)
+            preferences.edit().putString(InventoryPreferenceKeys.BOUND_SERVER_ID, "server")
+                .putString(InventoryPreferenceKeys.BOUND_ACCOUNT_ID, "account").commit()
+            assertFalse(review().needsConfirmation)
+            scope = "shared:1"
+            assertTrue(review().needsConfirmation)
+            preferences.edit().putString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, scope).commit()
+            assertFalse(review().needsConfirmation)
+            scope = "account:2"
+            assertTrue(review().needsConfirmation)
+            assertEquals("shared:1", preferences.getString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, ""))
+        }
+    }
+
     @Test fun warehouseSwitchInvalidatesReviewedPullBeforeAnyLocalWrite(): Unit = runBlocking {
         withHelper { helper ->
             component(helper.writableDatabase, "local", 7, "2026-12-01T00:00:00Z")
@@ -73,6 +99,62 @@ class InventoryDirectionalTransferTest {
             assertEquals(8, quantity(db, "local-only"))
             assertEquals("{\"saved\":true}", quote.getString("config", null))
             db.rawQuery("SELECT entity_id FROM sync_queue WHERE entity_id='same'", null).use { assertTrue(it.moveToFirst()) }
+        }
+    }
+
+    @Test fun packMergeRejectsSkuConflictWithoutDiscardingLocalRows() {
+        for (inventoryOnly in listOf(false, true)) {
+            withHelper { helper ->
+                val db = helper.writableDatabase
+                val version = "2026-06-01T00:00:00Z"
+                component(db, "remote", 4, version)
+                db.execSQL("UPDATE components SET sku='SHARED' WHERE id='remote'")
+                val archive = File(context.cacheDir, "sku-conflict-$inventoryOnly.pack")
+                val operations = InventoryPackLocalOperations(context, helper)
+                operations.export(Uri.fromFile(archive), inventoryOnly)
+                db.delete("components", null, null)
+                component(db, "local", 7, version)
+                db.execSQL("UPDATE components SET sku='SHARED' WHERE id='local'")
+                enqueueEntity(db, "component", "local", version)
+                val before = InventoryDirectionalTransfer.localState(db).getString("revision")
+
+                assertFailsWith<android.database.sqlite.SQLiteConstraintException> {
+                    operations.restore(Uri.fromFile(archive), "merge", inventoryOnly)
+                }
+                assertEquals(before, InventoryDirectionalTransfer.localState(db).getString("revision"))
+                assertEquals(7, quantity(db, "local"))
+                assertNull(quantity(db, "remote"))
+            }
+        }
+    }
+
+    @Test fun packMergeAllowsAcceptedSkuSwapAndSoftDeleteHandoff() {
+        withHelper { helper ->
+            val db = helper.writableDatabase
+            val version = "2026-06-02T00:00:00Z"
+            component(db, "first", 4, version)
+            component(db, "second", 5, version)
+            component(db, "retired", 0, version)
+            db.execSQL("UPDATE components SET deleted=1 WHERE id='retired'")
+            component(db, "new-owner", 6, version)
+            db.execSQL("UPDATE components SET sku='RETIRED' WHERE id='new-owner'")
+            val archive = File(context.cacheDir, "sku-swap.pack")
+            val operations = InventoryPackLocalOperations(context, helper)
+            operations.export(Uri.fromFile(archive), inventoryOnly = true)
+            db.delete("components", null, null)
+            component(db, "first", 1, "2026-06-01T00:00:00Z")
+            component(db, "second", 2, "2026-06-01T00:00:00Z")
+            db.execSQL("UPDATE components SET sku='TEMP' WHERE id='first'")
+            db.execSQL("UPDATE components SET sku='FIRST' WHERE id='second'")
+            db.execSQL("UPDATE components SET sku='SECOND' WHERE id='first'")
+            component(db, "retired", 3, "2026-06-01T00:00:00Z")
+
+            operations.restore(Uri.fromFile(archive), "merge", inventoryOnly = true)
+
+            db.rawQuery("SELECT id,sku FROM components WHERE deleted=0 ORDER BY id", null).use { rows ->
+                val active = buildMap { while (rows.moveToNext()) put(rows.getString(0), rows.getString(1)) }
+                assertEquals(mapOf("first" to "FIRST", "second" to "SECOND", "new-owner" to "RETIRED"), active)
+            }
         }
     }
 

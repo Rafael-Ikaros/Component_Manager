@@ -195,3 +195,44 @@ def test_explicit_empty_permissions_are_preserved_across_restarts(client):
         for headers in (created_headers, patched_headers):
             assert restarted.get("/auth/me", headers=headers).json()["permissions"] == []
             assert restarted.get("/sync/pull", headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize("transport", ["incremental", "snapshot"])
+def test_sync_delete_permission_checks_effective_changes(client, transport):
+    _, writer = account(client, "Warehouse operator", ["inventory.read", "inventory.write"])
+    push(client, writer, "existing")
+
+    def delta(headers, value):
+        return client.post("/sync/push", headers=headers, json={"device_id": "permission-test", "components": value})
+
+    def apply(headers, value):
+        if transport == "incremental":
+            return delta(headers, value)
+        # Build an ordinary portable snapshot using a separate disposable account.
+        _, source = account(client, "Source " + value[0]["updated_at"] + headers["X-Component-Vault-Account-Id"][-4:],
+                            ["inventory.read", "inventory.write", "inventory.delete"])
+        assert delta(source, value).status_code == 200
+        snapshot = client.get("/sync/inventory/snapshot", headers=source).content
+        revision = client.get("/sync/inventory/state", headers=headers).json()["revision"]
+        return client.post("/sync/inventory/snapshot", headers=headers,
+                           params={"mode": "merge", "expected_revision": revision},
+                           files={"file": ("test.pack", snapshot)})
+
+    row = {"id": "existing", "sku": "existing", "name": "existing", "category": "Test",
+           "package_name": "SMD", "location": "", "quantity": 1, "min_stock": 0, "deleted": True,
+           "updated_at": "2026-12-03T00:00:00Z"}
+    companion = dict(row, id="companion", sku="companion", deleted=False)
+    rejected = apply(writer, [row, companion])
+    assert rejected.status_code == 403, rejected.text
+    assert ids(client, writer) == {"existing"}
+    assert apply(writer, [dict(row, updated_at="2026-11-01T00:00:00Z")]).status_code == 200
+    assert ids(client, writer) == {"existing"}
+    account_id = writer["X-Component-Vault-Account-Id"]
+    def allow(permissions):
+        assert client.patch("/admin-api/accounts/" + account_id, headers=ADMIN,
+                            json={"permissions": permissions}).status_code == 200
+    allow(["inventory.read", "inventory.write", "inventory.delete"])
+    assert apply(writer, [dict(row, updated_at="2026-12-04T00:00:00Z")]).status_code == 200
+    allow(["inventory.read", "inventory.write"])
+    assert apply(writer, [dict(row, updated_at="2026-12-05T00:00:00Z")]).status_code == 200
+    assert ids(client, writer) == set()

@@ -13,6 +13,8 @@ data class InventoryTransferReview(
     val accountId: String,
     val configurationGeneration: Int,
     val inventoryScope: String = "",
+    val warehouseChanged: Boolean = false,
 ) {
     val hasData: Boolean get() = counts.values.any { it > 0 }
+    val needsConfirmation: Boolean get() = warehouseChanged || hasData
 }

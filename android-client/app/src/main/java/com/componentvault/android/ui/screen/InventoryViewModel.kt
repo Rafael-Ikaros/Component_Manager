@@ -832,7 +832,7 @@ class InventoryViewModel(
             activeSyncJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
             try {
                 val review = repository.prepareInventoryTransfer(direction)
-                if (review.hasData) uiState = uiState.copy(inventoryTransferReview = review)
+                if (review.needsConfirmation) uiState = uiState.copy(inventoryTransferReview = review)
                 else uiState = uiState.copy(statusMessage = repository.transferInventory(review, com.componentvault.android.model.InventoryTransferMode.Merge).message)
                 reloadState(uiState.statusMessage)
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -962,7 +962,7 @@ class InventoryViewModel(
         var message: String? = null
         try {
             val review = repository.prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Push)
-            if (review.hasData) uiState = uiState.copy(inventoryTransferReview = review)
+            if (review.needsConfirmation) uiState = uiState.copy(inventoryTransferReview = review)
             else message = repository.transferInventory(review, com.componentvault.android.model.InventoryTransferMode.Merge).message
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { message = error.message ?: getApplication<Application>().getString(R.string.sync_failed) }

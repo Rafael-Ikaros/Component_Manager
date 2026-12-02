@@ -13,7 +13,7 @@ from .auth import require_sync_account
 from .config import Settings, get_settings
 from .database import get_db
 from .pack_backup import (
-    TABLES, MAX_UPLOAD_BYTES, build_pack, parse_pack, restore_pack, _restore_photos,
+    TABLES, MAX_UPLOAD_BYTES, build_pack, parse_pack, restore_pack,
 )
 
 router = APIRouter(prefix="/sync/inventory", tags=["inventory-transfer"])
@@ -78,8 +78,8 @@ async def receive_snapshot(
             registry = "warehouse_registry"
         result = restore_pack(db, tables, mode, inventory_only=True, expected_revision=expected_revision,
                               scope=account.inventory_scope, scope_registry=registry,
-                              scope_account_id=account.account_id)
-        result["restored_photos"] = _restore_photos(db, photos)
+                              scope_account_id=account.account_id, photos=photos,
+                              allow_delete=account.role == "admin" or "inventory.delete" in account.permissions)
         result["entity_versions"] = {
             table: {str(row["component_id"] if table == "component_group_assignments" else row["id"]): row["updated_at"]
                     for row in db.execute(f"SELECT * FROM {table}")}

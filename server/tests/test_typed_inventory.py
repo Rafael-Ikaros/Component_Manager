@@ -358,8 +358,7 @@ def test_bom_preview_aggregates_duplicate_component_demand(tmp_path: Path, monke
         result = preview.json()
         assert result["can_issue"] is False
         assert result["shortage_count"] == 1
-        assert result["lines"][0]["shortage"] == 1
-        assert result["lines"][1]["shortage"] == 0
+        assert [line["shortage"] for line in result["lines"]] == [0, 1]
 
 
 def test_pack_merge_keeps_items_absent_from_imported_snapshot(tmp_path: Path, monkeypatch) -> None:
@@ -719,8 +718,56 @@ def test_pack_merge_does_not_restore_allocations_from_an_older_component_snapsho
         assert merged.status_code == 200, merged.text
         after = client.get(f"/admin-api/components/{component_id}", headers=HEADERS)
         assert after.status_code == 200, after.text
-        allocations = after.json()["allocations"]
-        assert len(allocations) == 1
-        assert allocations[0]["location_id"].startswith("auto-package-lcsc-root-resistor-")
-        assert allocations[0]["quantity"] == 20
+        assert after.json()["allocations"] == [{"location_id": "pack-shelf", "quantity": 20}]
         assert after.json()["quantity"] == 20
+
+
+def test_manual_reclassification_preserves_physical_stock_and_transfer_history(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        component_id = "reclassified"
+        initial = _component(component_id, "PHYSICAL-STOCK") | {
+            "location": "A",
+            "allocations": [{"location_id": "A", "quantity": 20}],
+        }
+        initial_push = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "warehouse-device", "inventory_protocol": 1, "components": [initial],
+            "storage_locations": [
+                {"id": code, "name": name, "updated_at": initial["updated_at"], "deleted": False}
+                for code, name in (("A", "Drawer A"), ("B", "Drawer B"))
+            ],
+        })
+        assert initial_push.status_code == 200, initial_push.text
+        movement_time = "2026-06-01T00:01:00Z"
+        allocations = [{"location_id": "A", "quantity": 13}, {"location_id": "B", "quantity": 7}]
+        transfer_push = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "warehouse-device", "inventory_protocol": 1,
+            "components": [initial | {"updated_at": movement_time, "base_updated_at": initial["updated_at"], "allocations": allocations}],
+            "stock_movements": [{
+                "id": "warehouse-move", "component_id": component_id, "movement_type": "transfer",
+                "quantity": 7, "reason": "Move to Drawer B", "happened_at": movement_time, "updated_at": movement_time,
+                "location_id": "A", "destination_location_id": "B",
+            }],
+        })
+        assert transfer_push.status_code == 200, transfer_push.text
+        before = client.get("/sync/pull", headers=HEADERS).json()
+        created = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "alternate-package", "inventory_type": "component", "parent_id": "lcsc-root-resistor",
+            "name": "0805", "source": "custom",
+        })
+        assert created.status_code == 201, created.text
+        assigned = client.put(f"/admin-api/inventory/components/{component_id}/assignment",
+                              headers=HEADERS, json={"group_id": "alternate-package"})
+        assert assigned.status_code == 200, assigned.text
+
+        incremental = client.get(f"/sync/pull?cursor={before['sync_cursor']}", headers=HEADERS)
+        assert incremental.status_code == 200, incremental.text
+        component = incremental.json()["components"][0]
+        assert (component["package_name"], component["location"], component["quantity"]) == ("0805", "A", 20)
+        assert component["allocations"] == allocations
+        assert incremental.json()["stock_movements"] == []
+        full = client.get("/sync/pull", headers=HEADERS)
+        assert full.status_code == 200, full.text
+        assert full.json()["stock_movements"] == before["stock_movements"]
+        assert {row["id"]: row["name"] for row in full.json()["storage_locations"] if row["id"] in {"A", "B"}} == {
+            "A": "Drawer A", "B": "Drawer B",
+        }
