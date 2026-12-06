@@ -69,6 +69,8 @@ class TypedInventorySchemaMigrationTest {
             // Exercise the exact SQL used by the home low-stock dashboard.
             val dashboard = InventoryRepository(context).loadDashboardSnapshot()
             assertEquals(1, dashboard.lowStockCount)
+            assertEquals(0, dashboard.filamentRecordCount)
+            assertEquals(1, dashboard.partsRecordCount)
             assertTrue(dashboard.typedLowStockItems.any { it.id == "legacy-part" && it.inventoryType == "misc" })
         } finally {
             upgradeHelper.close()

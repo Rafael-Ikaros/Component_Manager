@@ -98,7 +98,9 @@ class InventoryRepository(
                 SELECT
                     COUNT(*) AS component_count,
                     COALESCE(SUM(quantity), 0) AS total_units,
-                    COALESCE(SUM(CASE WHEN quantity <= min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count
+                    COALESCE(SUM(CASE WHEN quantity <= min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count,
+                    (SELECT COUNT(*) FROM filament_inventory WHERE deleted=0) AS filament_record_count,
+                    (SELECT COUNT(*) FROM misc_inventory WHERE deleted=0) AS parts_record_count
                 FROM components
                 WHERE deleted = 0
                 """.trimIndent(),
@@ -111,6 +113,8 @@ class InventoryRepository(
                     lowStockCount = cursor.getInt(cursor.getColumnIndexOrThrow("low_stock_count")) + countTypedLowStock(db),
                     movementCount = countMovements(db),
                     typedLowStockItems = loadTypedLowStockItems(db),
+                    filamentRecordCount = cursor.getInt(cursor.getColumnIndexOrThrow("filament_record_count")),
+                    partsRecordCount = cursor.getInt(cursor.getColumnIndexOrThrow("parts_record_count")),
                 )
             }
         }

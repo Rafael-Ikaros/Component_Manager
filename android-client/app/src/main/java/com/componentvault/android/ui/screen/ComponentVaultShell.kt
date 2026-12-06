@@ -54,6 +54,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
@@ -249,6 +250,14 @@ internal fun ComponentVaultAppShellContent(
             val count = uiState.inventory.totalComponentCount
             pluralStringResource(R.plurals.shell_local_inventory_count, count, count)
         }
+        destination == InventoryDestination.FilamentInventory && uiState.inventory.isLoaded -> {
+            val count = uiState.overview.filamentRecordCount
+            pluralStringResource(R.plurals.shell_local_filament_count, count, count)
+        }
+        destination == InventoryDestination.PartsInventory && uiState.inventory.isLoaded -> {
+            val count = uiState.overview.partsRecordCount
+            pluralStringResource(R.plurals.shell_local_parts_count, count, count)
+        }
         destination == InventoryDestination.Settings ->
             stringResource(R.string.shell_settings_local_first)
         destination == InventoryDestination.Overview ->
@@ -263,12 +272,20 @@ internal fun ComponentVaultAppShellContent(
     val quotePageVisible = rememberSaveable(destination) { mutableStateOf(false) }
     BackHandler(enabled = quotePageVisible.value) { quotePageVisible.value = false }
     val inventorySelectionMode = rememberSaveable { mutableStateOf(false) }
+    val navigateTo: (InventoryDestination) -> Unit = { item ->
+        quotePageVisible.value = false
+        onDestinationChange(item)
+    }
+    val typedInventory = destination == InventoryDestination.FilamentInventory ||
+        destination == InventoryDestination.PartsInventory
+    val dockAddRequested = remember(destination, quotePageVisible.value) { mutableStateOf(false) }
 
     val topBar: @Composable () -> Unit = {
         VaultScreenHeader(
             title = if (quotePageVisible.value) androidx.compose.ui.res.stringResource(R.string.quote_calculator_title) else title,
             caption = caption.takeUnless { quotePageVisible.value },
             onBack = if (quotePageVisible.value) ({ quotePageVisible.value = false }) else onBackFromSettingsSection.takeIf { settingsDetail != null },
+            horizontalPadding = if (typedInventory || destination == InventoryDestination.Inventory) inventoryContentEdge() else null,
             actions = {
                 if (destination == InventoryDestination.FilamentInventory && !quotePageVisible.value) {
                     androidx.compose.material3.TextButton(onClick = { quotePageVisible.value = true }) { Text(androidx.compose.ui.res.stringResource(R.string.quote_calculator_action)) }
@@ -289,18 +306,10 @@ internal fun ComponentVaultAppShellContent(
     val navigationType = if (usesBottomNavigation) NavigationSuiteType.None else adaptiveNavigationType
     val dockInventoryAction = usesBottomNavigation && layoutMode.widthClass == InventoryWidthClass.Compact
     val showInventoryAction = destination == InventoryDestination.Inventory && !inventorySelectionMode.value
-    // Typed-inventory screens own the action state (manual editor / import chooser), while
-    // the shell owns the shared bottom dock so every inventory page gets the same background,
-    // navigation inset, spacing and navigation-bar layout.
-    val typedInventoryDockAction = remember { mutableStateOf<(() -> Unit)?>(null) }
-    val setTypedInventoryDockAction: ((() -> Unit)?) -> Unit = remember {
-        { action -> typedInventoryDockAction.value = action }
-    }
     val bottomDockAction = when {
         !dockInventoryAction -> null
-        destination == InventoryDestination.Inventory && showInventoryAction -> onAddComponent
-        destination == InventoryDestination.FilamentInventory || destination == InventoryDestination.PartsInventory ->
-            typedInventoryDockAction.value
+        showInventoryAction -> onAddComponent
+        typedInventory && !quotePageVisible.value -> { { dockAddRequested.value = true } }
         else -> null
     }
     val navigationItemColors = NavigationSuiteDefaults.itemColors(
@@ -317,7 +326,7 @@ internal fun ComponentVaultAppShellContent(
                 val label = strings.shell.destinationLabel(item)
                 item(
                     selected = destination == item,
-                    onClick = { quotePageVisible.value = false; onDestinationChange(item) },
+                    onClick = { navigateTo(item) },
                     icon = { Icon(item.icon, contentDescription = label) },
                     label = { Text(label) },
                     colors = navigationItemColors,
@@ -333,7 +342,7 @@ internal fun ComponentVaultAppShellContent(
                 if (showPhoneNavigation) {
                     InventoryBottomNavigationDock(
                         destination = destination,
-                        onDestinationChange = onDestinationChange,
+                        onDestinationChange = navigateTo,
                         action = bottomDockAction,
                     )
                 }
@@ -357,7 +366,9 @@ internal fun ComponentVaultAppShellContent(
                         inventorySelectionMode = inventorySelectionMode,
                         layoutMode = layoutMode,
                         dockInventoryAction = dockInventoryAction,
-                        onDockActionChange = setTypedInventoryDockAction,
+                        dockAddRequested = dockAddRequested.value,
+                        onDockAddHandled = { dockAddRequested.value = false },
+                        snackbarHostState = effectiveSnackbarHostState,
                         onQueryChange = onQueryChange,
                         onStockFilterChange = onStockFilterChange,
                         onCategoryChange = onCategoryChange,
@@ -397,6 +408,7 @@ internal fun ComponentVaultAppShellContent(
                         onSelectOverviewComponent = onSelectOverviewComponent,
                         onOpenMovements = onOpenMovements,
                         onOpenInventory = { onDestinationChange(InventoryDestination.Inventory) },
+                        onOpenTypedInventory = navigateTo,
                         onSelectMovement = onSelectMovement,
                         onOpenMovementDetail = onOpenMovementDetail,
                         onOpenSettings = onOpenSettingsHome,
@@ -415,11 +427,12 @@ internal fun VaultScreenHeader(
     title: String,
     caption: String? = null,
     onBack: (() -> Unit)? = null,
+    horizontalPadding: Dp? = null,
     actions: @Composable () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val narrow = LocalConfiguration.current.screenWidthDp <= 340
-    val edge = if (narrow) 15.dp else 21.dp
+    val edge = horizontalPadding ?: if (narrow) 15.dp else 21.dp
     Row(
         Modifier.fillMaxWidth().background(colors.background)
             .windowInsetsPadding(TopAppBarDefaults.windowInsets)
@@ -528,7 +541,9 @@ private fun ShellContent(
     inventorySelectionMode: MutableState<Boolean>,
     layoutMode: InventoryLayoutMode,
     dockInventoryAction: Boolean,
-    onDockActionChange: ((() -> Unit)?) -> Unit,
+    dockAddRequested: Boolean,
+    onDockAddHandled: () -> Unit,
+    snackbarHostState: SnackbarHostState,
     onQueryChange: (String) -> Unit,
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
@@ -573,13 +588,16 @@ private fun ShellContent(
     settingsContent: @Composable (PaddingValues) -> Unit,
     onDetailAction: ((String, InventoryDetailAction) -> Unit)?,
     onOpenInventory: () -> Unit,
+    onOpenTypedInventory: (InventoryDestination) -> Unit,
 ) {
     when (destination) {
         InventoryDestination.FilamentInventory -> TypedInventoryScreen(
             contentPadding = contentPadding,
             inventoryType = "filament",
             dockAction = dockInventoryAction,
-            onDockActionChange = onDockActionChange,
+            dockAddRequested = dockAddRequested,
+            onDockAddHandled = onDockAddHandled,
+            snackbarHostState = snackbarHostState,
             onPrintGroupLabel = onPrintInventoryGroupLabel,
             onPrintTypedItemLabel = onPrintTypedItemLabel,
             onInventoryChanged = onTypedInventoryChanged,
@@ -589,7 +607,9 @@ private fun ShellContent(
             contentPadding = contentPadding,
             inventoryType = "parts",
             dockAction = dockInventoryAction,
-            onDockActionChange = onDockActionChange,
+            dockAddRequested = dockAddRequested,
+            onDockAddHandled = onDockAddHandled,
+            snackbarHostState = snackbarHostState,
             onPrintGroupLabel = onPrintInventoryGroupLabel,
             onPrintTypedItemLabel = onPrintTypedItemLabel,
             onInventoryChanged = onTypedInventoryChanged,
@@ -662,6 +682,7 @@ private fun ShellContent(
             onOpenSettings = onOpenSettings,
             onOpenSyncSettings = onOpenSyncSettings,
             onOpenInventory = onOpenInventory,
+            onOpenTypedInventory = onOpenTypedInventory,
         )
 
         InventoryDestination.Settings -> settingsContent(contentPadding)

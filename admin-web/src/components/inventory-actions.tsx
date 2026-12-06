@@ -86,8 +86,7 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
 
   const movementLocations = useMemo(() => {
     if (!component?.inventory_managed) return [];
-    const packageId = component.location;
-    const assigned = locations.filter((item) => item.id === packageId);
+    const assigned = locations.filter((item) => item.id === component.location);
     if (assigned.length) return assigned;
     const quantities = new Map(component.allocations.map((item) => [item.location_id, item.quantity]));
     return locations.filter((item) => (quantities.get(item.id) ?? 0) > 0);
@@ -137,7 +136,7 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
     const selectedType = typeGroups.find((group) => group.id === createDraft.type_group_id);
     const selectedPackage = packageGroups.find((group) => group.id === createDraft.package_group_id);
     if (!selectedType || !selectedPackage) {
-      setNotice({ kind: "error", text: "请选择元件种类和对应封装。" });
+      setNotice({ kind: "error", text: t("请选择元件种类和对应封装。") });
       return;
     }
     const payload = {
@@ -247,8 +246,8 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={createComponent}>
             <TextField label={t("料号")} required value={createDraft.sku} onChange={(value) => setCreateDraft({ ...createDraft, sku: value })} />
             <TextField label={t("名称")} required value={createDraft.name} onChange={(value) => setCreateDraft({ ...createDraft, name: value })} />
-            <Field label="元件种类" labelFor={typeGroupFieldId}><select id={typeGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.type_group_id} onChange={(event) => setCreateDraft({ ...createDraft, type_group_id: event.target.value, package_group_id: "" })} required><option value=""></option>{typeGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
-            <Field label="封装" labelFor={packageGroupFieldId}><select id={packageGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.package_group_id} onChange={(event) => setCreateDraft({ ...createDraft, package_group_id: event.target.value })} required disabled={!createDraft.type_group_id}><option value=""></option>{packageGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
+            <Field label={t("元件种类")} labelFor={typeGroupFieldId}><select id={typeGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.type_group_id} onChange={(event) => setCreateDraft({ ...createDraft, type_group_id: event.target.value, package_group_id: "" })} required><option value=""></option>{typeGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
+            <Field label={t("封装")} labelFor={packageGroupFieldId}><select id={packageGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.package_group_id} onChange={(event) => setCreateDraft({ ...createDraft, package_group_id: event.target.value })} required disabled={!createDraft.type_group_id}><option value=""></option>{packageGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
             <TextField label={t("最低库存")} type="number" min="0" required value={String(createDraft.min_stock)} onChange={(value) => setCreateDraft({ ...createDraft, min_stock: Number(value) })} />
             <TextField label={t("说明（可选）")} value={createDraft.description} onChange={(value) => setCreateDraft({ ...createDraft, description: value })} />
             <Button className="min-h-11 sm:col-span-2" disabled={busy !== null || groupResource.loading || !packageGroups.length || !createDraft.package_group_id}>{busy === "create-component" ? t("正在保存…") : t("创建元器件")}</Button>
@@ -302,7 +301,7 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
               <p className="text-sm text-muted-foreground sm:col-span-2">{t("留空表示成本未知，明确填写0表示赠品。不含运费、PCB和加工费。")}</p>
               <p className="text-sm sm:col-span-2" aria-live="polite">{t("本次商品金额（CNY）")}: {(() => { try { return purchaseAmount(purchaseValue, movement.quantity, purchaseMode) ?? t("成本未知"); } catch { return t("请核对金额与数量"); } })()}</p>
             </> : null}
-            {component.inventory_managed ? <LocationSelect label={"封装"} required locations={movementLocations} allocations={component.allocations} value={movement.location_id || component.location} onChange={(value) => setMovement({ ...movement, location_id: value })} /> : null}
+            {component.inventory_managed ? <LocationSelect label={t("物理库位")} required locations={movementLocations} allocations={component.allocations} value={movement.location_id || component.location} onChange={(value) => setMovement({ ...movement, location_id: value })} /> : null}
             <TextField label={t("原因")} required value={movement.reason} onChange={(value) => setMovement({ ...movement, reason: value })} />
             <TextField label={t("备注（可选）")} className="sm:col-span-2" value={movement.note} onChange={(value) => setMovement({ ...movement, note: value })} />
             <p className="rounded-xl bg-white p-3 text-sm font-medium sm:col-span-2" aria-live="polite">{t("总库存预计：")}{formatCount(component.quantity, locale)} → {formatCount(projectedQuantity, locale)}</p>

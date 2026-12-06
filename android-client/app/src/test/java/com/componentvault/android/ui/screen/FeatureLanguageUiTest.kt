@@ -9,16 +9,26 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import com.componentvault.android.R
+import com.componentvault.android.data.InventoryDatabaseHelper
+import com.componentvault.android.data.WarehouseTreeRepository
+import com.componentvault.android.model.ComponentLabelSeed
+import com.componentvault.android.model.AppPreferences
+import com.componentvault.android.model.ImportLearningSummary
+import com.componentvault.android.model.SyncConfiguration
+import com.componentvault.android.ui.screen.preview.CompactPreviewLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
@@ -36,41 +46,46 @@ import kotlin.test.*
 class FeatureLanguageUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private var language by mutableStateOf("en")
-    private var registeredInventoryDockAction by mutableStateOf<(() -> Unit)?>(null)
+    private var fontScale by mutableStateOf(1f)
 
     @Composable private fun Localized(content: @Composable () -> Unit) {
         val base = LocalContext.current
         val configuration = Configuration(LocalConfiguration.current).apply { setLocale(Locale.forLanguageTag(language)) }
         val context = base.createConfigurationContext(configuration)
+        val density = Density(LocalDensity.current.density, fontScale)
         CompositionLocalProvider(
             androidx.activity.compose.LocalActivityResultRegistryOwner provides compose.activity,
-            LocalContext provides context, LocalConfiguration provides configuration) {
+            LocalContext provides context, LocalConfiguration provides configuration, LocalDensity provides density) {
             ProvideComponentVaultStrings(runtimeComponentVaultStrings()) { MaterialTheme { content() } }
         }
     }
 
-    private fun setTypedInventoryWithBottomDock(inventoryType: String) {
-        registeredInventoryDockAction = null
+    private fun setTypedInventoryWithBottomDock(
+        inventoryType: String,
+        onPrint: (ComponentLabelSeed) -> Unit = {},
+    ) {
         val destination = if (inventoryType == "filament") InventoryDestination.FilamentInventory
             else InventoryDestination.PartsInventory
         compose.setContent {
             Localized {
-                val updateDockAction: ((() -> Unit)?) -> Unit = remember {
-                    { action -> registeredInventoryDockAction = action }
-                }
+                var dockAddRequested by remember { mutableStateOf(false) }
+                val snackbarHostState = remember { SnackbarHostState() }
                 Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     Box(Modifier.weight(1f)) {
                         TypedInventoryScreen(
                             contentPadding = PaddingValues(),
                             inventoryType = inventoryType,
                             dockAction = true,
-                            onDockActionChange = updateDockAction,
+                            dockAddRequested = dockAddRequested,
+                            onDockAddHandled = { dockAddRequested = false },
+                            onPrintTypedItemLabel = onPrint,
+                            snackbarHostState = snackbarHostState,
                         )
                     }
                     InventoryBottomNavigationDock(
                         destination = destination,
                         onDestinationChange = {},
-                        action = registeredInventoryDockAction,
+                        action = { dockAddRequested = true },
                     )
                 }
             }
@@ -99,7 +114,6 @@ class FeatureLanguageUiTest {
 
     @Test fun filamentInventoryAndImportChoicesAreEnglish() {
         setTypedInventoryWithBottomDock("filament")
-        compose.waitUntil(5_000) { registeredInventoryDockAction != null }
         assertDockInventoryActionUsesFullWidthStyle()
         compose.onNodeWithText("Search filament, brand, color or SKU").assertExists()
         compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
@@ -114,7 +128,6 @@ class FeatureLanguageUiTest {
 
     @Test fun partsEditorIsEnglishAndUpdatesWhenLanguageChanges() {
         setTypedInventoryWithBottomDock("misc")
-        compose.waitUntil(5_000) { registeredInventoryDockAction != null }
         assertDockInventoryActionUsesFullWidthStyle()
         compose.onNodeWithText("Search parts, SKU or description").assertExists()
         compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
@@ -128,6 +141,100 @@ class FeatureLanguageUiTest {
         compose.runOnIdle { language = "en" }
         compose.onNodeWithText("Import parts").assertExists()
         compose.onNodeWithText("pcs").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "en-w400dp-h800dp-normal-port-mdpi")
+    fun filamentFiltersAndDetailsResolveTheAssignedPathForAnEmptySpool() {
+        val helper = InventoryDatabaseHelper(compose.activity.applicationContext)
+        val root = WarehouseTreeRepository.FILAMENT_ROOT_ID
+        try {
+            val db = helper.writableDatabase
+            val brand = WarehouseTreeRepository.createMiscGroup(db, root, root, "Audit Brand")
+            val material = WarehouseTreeRepository.createMiscGroup(db, root, brand, "Audit Material")
+            db.execSQL(
+                "INSERT INTO filament_inventory(id,material,brand,color_name,initial_weight_g,remaining_weight_g,group_id,updated_at) " +
+                    "VALUES ('audit-empty','PLA','Old Brand','Empty Spool','1000','0',?,'2026-12-07'), " +
+                    "('audit-legacy','TPU','Legacy Brand','Legacy Spool','1000','500',NULL,'2026-12-07')",
+                arrayOf(material),
+            )
+            db.execSQL(
+                "INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,destination_group_id,happened_at,updated_at) " +
+                    "VALUES('audit-inbound','filament','audit-empty','inbound','250','g','Audit receipt',?,'2026-12-07','2026-12-07')",
+                arrayOf(material),
+            )
+        } finally {
+            helper.close()
+        }
+
+        var printedLabel: ComponentLabelSeed? = null
+        setTypedInventoryWithBottomDock("filament") { printedLabel = it }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Empty Spool").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Legacy Spool").assertIsDisplayed()
+        compose.onNodeWithText("Brand: All").performClick()
+        compose.onNodeWithText("Audit Brand").performClick()
+        val grid = compose.onNodeWithTag("typed_inventory_filament_grid")
+        val spool = compose.onNodeWithText("Empty Spool")
+        spool.assertIsDisplayed()
+        fun spoolHeight() = spool.getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        val defaultHeight = spoolHeight()
+        compose.onNodeWithText("Legacy Spool").assertDoesNotExist()
+
+        compose.runOnIdle { fontScale = 2f }
+        grid.performScrollToNode(hasText("Empty Spool"))
+        for (caption in listOf("Empty Spool", "0.0%")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(caption, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            assertFalse(layouts.single().didOverflowHeight, caption)
+        }
+        assertTrue(spoolHeight() > defaultHeight, "The card must grow at 2× font scale")
+        compose.runOnIdle { fontScale = 1f }
+        compose.onNode(hasSetTextAction()).performTextInput("Audit Material")
+        spool.performClick()
+        val detailList = compose.onNodeWithTag("typed_inventory_detail_list")
+        val displayPath = compose.activity.getString(R.string.warehouse_filament) + " / Audit Brand / Audit Material"
+        detailList.performScrollToNode(hasText(displayPath))
+        compose.onNodeWithText(displayPath).assertIsDisplayed()
+        val movementPath = compose.activity.getString(R.string.feature_location_value_183, displayPath)
+        detailList.performScrollToNode(hasText("Recent stock movements"))
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(movementPath).fetchSemanticsNodes().isNotEmpty() }
+        detailList.performScrollToNode(hasText(movementPath))
+        compose.onNodeWithText(movementPath).assertIsDisplayed()
+        detailList.performScrollToNode(hasText("Print label"))
+        compose.onNodeWithText("Print label").performClick()
+        compose.runOnIdle { assertEquals("耗材仓库 / Audit Brand / Audit Material", printedLabel?.location) }
+    }
+
+    @Test fun settingsAccountBindingFollowsSelectedLanguage() {
+        compose.setContent {
+            Localized {
+                SettingsContent(
+                    contentPadding = PaddingValues(),
+                    syncConfiguration = SyncConfiguration("device", "", "", false, "", ""),
+                    appPreferences = AppPreferences(),
+                    importLearningSummary = ImportLearningSummary(),
+                    isBusy = false,
+                    statusMessage = "",
+                    layoutMode = CompactPreviewLayout,
+                    selectedSection = SettingsSection.Sync,
+                    onSelectSection = {},
+                    onSaveSyncSettings = { _, _, _, _ -> },
+                    onSaveAppPreferences = {},
+                    onTestConnection = { _, _, _, _ -> },
+                    onSyncNow = {},
+                    onClearImportLearningMappings = {},
+                )
+            }
+        }
+        val settings = compose.onNodeWithTag("settings_detail_list")
+        settings.performScrollToNode(hasText("Sign in with an account"))
+        compose.onNodeWithText("Username").assertExists()
+        compose.onNodeWithText("Sign in and link device").assertExists()
+        compose.runOnIdle { language = "zh-CN" }
+        settings.performScrollToNode(hasText("账户密码登录"))
+        compose.onNodeWithText("用户名").assertExists()
+        compose.onNodeWithText("登录并绑定设备").assertExists()
     }
 
     @Test fun quotationWorkspaceAndStoredQuoteDetailsAreEnglish() {

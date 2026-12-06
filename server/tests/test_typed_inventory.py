@@ -305,6 +305,16 @@ def test_filament_and_misc_inventory_movements(tmp_path: Path, monkeypatch) -> N
         assert listed.status_code == 200
         assert listed.json()["items"][0]["quantity"] == 24
 
+        assert client.delete(f"/admin-api/inventory/filaments/{filament_id}", headers=HEADERS).status_code == 200
+        assert client.delete(f"/admin-api/inventory/misc/{item_id}", headers=HEADERS).status_code == 200
+        history = client.get("/admin-api/inventory/movements", headers=HEADERS)
+        assert history.status_code == 200, history.text
+        by_id = {entry["id"]: entry for entry in history.json()["items"]}
+        assert by_id[movement.json()["id"]]["item_name"] == "Example Updated · PLA · Blue"
+        assert by_id[movement.json()["id"]]["unit"] == "g"
+        assert by_id[outbound.json()["id"]]["item_name"] == "M3 螺丝"
+        assert by_id[outbound.json()["id"]]["unit"] == "颗"
+
 
 def test_pack_export_merge_and_replace_tombstones(tmp_path: Path, monkeypatch) -> None:
     with _client(tmp_path, monkeypatch) as client:

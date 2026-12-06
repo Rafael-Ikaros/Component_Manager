@@ -711,6 +711,10 @@ content 的字段为 `schema_version:1,project_name,production_sets,source_name,
 价格沿用元件 description 中的五类可读行：`参考单价：`、`参考币种：`、`参考起订量：`、`价格来源：`、`价格查询时间：`，无需修改同步 schema。
 预览只存内存，服务重启后重新分析；写入成功的资料由原 `/sync/pull` 传回同账户原生客户端。详见[使用步骤](parameter-enrichment.md)。
 
+## 耗材和零件流水
+
+`GET /admin-api/inventory/movements` 返回当前账户可读的流水。每条记录保留原有的 `item_id`、数量和流水单位，并附带可选的 `item_name`。名称来自当前物料资料，软删除后仍可读取。源记录不存在时名称为 `null`。
+
 ## 仓库切换与复核
 
 已绑定的客户端在传输前比较 `/auth/me` 的 `inventory_scope`。即使目标为空，范围变化也要重新复核。Web BOM 的预览和出库支持可选的 `expected_scope` 查询参数，范围变化返回 HTTP 409，客户端重新载入仓库并预览。出库重试复用同一请求 ID 和确认内容。

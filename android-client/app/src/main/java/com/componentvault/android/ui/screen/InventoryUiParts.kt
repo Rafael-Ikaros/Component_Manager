@@ -103,6 +103,9 @@ internal fun displayLocationName(
 
 /** The compact-phone inventory action matches the full-width button in the component inventory dock. */
 @Composable
+internal fun inventoryContentEdge(): Dp = if (LocalConfiguration.current.screenWidthDp <= 340) 15.dp else 18.dp
+
+@Composable
 internal fun InventoryAddImportDockButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -110,7 +113,7 @@ internal fun InventoryAddImportDockButton(
     Button(
         onClick = onClick,
         modifier = modifier.fillMaxWidth()
-            .padding(horizontal = 17.dp, vertical = 8.dp)
+            .padding(horizontal = inventoryContentEdge(), vertical = 8.dp)
             .heightIn(min = 48.dp)
             .testTag("inventory_add_import_dock_button"),
         shape = RoundedCornerShape(15.dp),

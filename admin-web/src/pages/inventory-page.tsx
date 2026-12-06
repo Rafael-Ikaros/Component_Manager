@@ -27,6 +27,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { useAdminResource } from "@/hooks/use-admin-resource";
+import { useAuth } from "@/hooks/use-auth";
 import { formatDateTime } from "@/lib/format";
 import { displayCategory } from "@/lib/category-display";
 import { displayParameterLabel, parseComponentParameters } from "@/lib/component-parameters";
@@ -39,6 +40,7 @@ import type {
 
 export function InventoryPage() {
   const { t, locale } = useI18n();
+  const { identity } = useAuth();
   const mobile = useMobileInventoryLayout();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q") ?? "";
@@ -78,6 +80,8 @@ export function InventoryPage() {
   const settings = useAdminResource<AdminSettingsResponse>("/admin-api/settings");
   const locations = useAdminResource<AdminStorageLocation[]>("/admin-api/storage-locations");
   const inventoryEnabled = settings.data?.web_inventory_enabled === true;
+  const categoryAssignmentEnabled = inventoryEnabled
+    && (identity?.role === "admin" || identity?.permissions?.includes("inventory.write") === true);
   const locationLabel = (id: string) => {
     const location = locations.data?.find((item) => item.id === id);
     return location?.name ?? id;
@@ -170,13 +174,13 @@ export function InventoryPage() {
       </header>
 
       {settings.error ? <Alert variant="destructive"><AlertTitle>{t("无法确认库存操作开关")}</AlertTitle><AlertDescription className="flex flex-wrap items-center justify-between gap-3"><span>{settings.error}</span><Button variant="outline" size="sm" onClick={() => void settings.reload()}>{t("重试")}</Button></AlertDescription></Alert> : null}
-      {inventoryEnabled && locations.error ? <Alert variant="destructive"><AlertTitle>{t("无法读取封装")}</AlertTitle><AlertDescription className="flex flex-wrap items-center justify-between gap-3"><span>{locations.error}</span><Button variant="outline" size="sm" onClick={() => void locations.reload()}>{t("重试")}</Button></AlertDescription></Alert> : null}
+      {locations.error ? <Alert variant="destructive"><AlertTitle>{t("无法读取库位")}</AlertTitle><AlertDescription className="flex flex-wrap items-center justify-between gap-3"><span>{locations.error}</span><Button variant="outline" size="sm" onClick={() => void locations.reload()}>{t("重试")}</Button></AlertDescription></Alert> : null}
 
       <div className="lg:rounded-2xl lg:border lg:bg-white/90 lg:p-5">
         <form className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_180px_auto] lg:items-end lg:gap-3" onSubmit={submitSearch}>
           <div className="flex gap-2 lg:contents">
             <div className="relative min-w-0 flex-1 lg:col-start-1 lg:row-start-1">
-              <label htmlFor={searchInputId} className="sr-only text-sm font-medium lg:not-sr-only lg:mb-2 lg:block">{t("料号、名称、品牌、参数或封装")}</label>
+              <label htmlFor={searchInputId} className="sr-only text-sm font-medium lg:not-sr-only lg:mb-2 lg:block">{t("料号、名称、品牌、参数、封装或库位")}</label>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground lg:hidden" aria-hidden="true" />
               <Input ref={searchInput} id={searchInputId} type="search" className="pl-9 lg:pl-3" value={input} onChange={(event) => setInput(event.target.value)} placeholder={mobile ? (locale === "zh-CN" ? "料号、名称或参数" : "SKU, name, or spec") : t("例如 C30926、连接器或 A-01")} />
             </div>
@@ -274,7 +278,7 @@ export function InventoryPage() {
                   {inventoryEnabled && selecting ? <TableHead className="w-12"><span className="sr-only">{t("选择元器件")}</span></TableHead> : null}
                   <TableHead>{t("料号")}</TableHead><TableHead>{t("名称")}</TableHead>
                   <TableHead className="hidden md:table-cell">{t("分类")}</TableHead>
-                  <TableHead>{t("封装")}</TableHead><TableHead>{t("库存 / 最低")}</TableHead>
+                  <TableHead>{t("物理库位")}</TableHead><TableHead>{t("库存 / 最低")}</TableHead>
                   <TableHead className="hidden lg:table-cell">{t("更新时间")}</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>{data.items.map((item) => (
@@ -352,16 +356,16 @@ export function InventoryPage() {
                       ) : <p className="text-sm text-muted-foreground">{t("尚未获取明确参数；可在说明中核对原始资料。")}</p>}
                     </dd>
                   </div>
-                  <Detail label={t("封装")} value={locationLabel(detail.data.location)} /><Detail label={t("库存 / 最低库存")} value={`${formatCount(detail.data.quantity, locale)} / ${formatCount(detail.data.min_stock, locale)}`} />
-                  <Detail label={t("库存模式")} value={detail.data.inventory_managed ? t("按封装归属") : t("兼容库存记录")} />
+                  <Detail label={t("物理库位")} value={locationLabel(detail.data.location)} /><Detail label={t("库存 / 最低库存")} value={`${formatCount(detail.data.quantity, locale)} / ${formatCount(detail.data.min_stock, locale)}`} />
+                  <Detail label={t("库存模式")} value={detail.data.inventory_managed ? t("独立库位库存") : t("旧版标量库存")} />
                   <Detail label={t("库存平均单价（CNY）")} value={detail.data.quantity === 0 ? "—" : detail.data.inventory_unit_cost ?? t("成本未知")} />
                   <Detail label={t("说明")} value={detail.data.description || "—"} />
-                  <Detail label={t("封装库存分配")} value={detail.data.allocations.length ? detail.data.allocations.map((item) => `${locations.data?.find((location) => location.id === item.location_id)?.name ?? item.location_id}: ${formatCount(item.quantity, locale)}`).join(locale === "zh-CN" ? "；" : "; ") : t("暂无封装库存分配")} />
+                  <Detail label={t("库位分配")} value={detail.data.allocations.length ? detail.data.allocations.map((item) => `${locationLabel(item.location_id)}: ${formatCount(item.quantity, locale)}`).join(locale === "zh-CN" ? "；" : "; ") : t("未提供独立库位分配")} />
                   <Detail label={t("更新时间")} value={formatDateTime(detail.data.updated_at, locale)} />
                 </dl></>
               ) : detail.loading ? <p className="text-sm text-muted-foreground" aria-live="polite">{t("正在加载详情…")}</p> : null}
               {detail.data ? <>
-                <ComponentCategoryAssignment componentId={detail.data.id} enabled={inventoryEnabled} />
+                <ComponentCategoryAssignment componentId={detail.data.id} enabled={categoryAssignmentEnabled} />
                 <InventoryActions
                   scope="component"
                   enabled={inventoryEnabled}

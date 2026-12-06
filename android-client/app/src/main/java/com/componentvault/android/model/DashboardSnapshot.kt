@@ -6,6 +6,8 @@ data class DashboardSnapshot(
     val lowStockCount: Int,
     val movementCount: Int,
     val typedLowStockItems: List<TypedLowStockItem> = emptyList(),
+    val filamentRecordCount: Int = 0,
+    val partsRecordCount: Int = 0,
 )
 
 data class TypedLowStockItem(

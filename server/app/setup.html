@@ -32,7 +32,7 @@
     </form>
   </section>
   <form id="configuration" hidden>
-    <section class="card"><h2>管理员账户</h2><p>首次设置时请创建真正的管理员用户名和密码。管理员 API Token 作为设备、自动化及旧版本客户端凭据保留。</p><div class="field"><label for="adminUsername">管理员用户名</label><input id="adminUsername" autocomplete="username" minlength="3" maxlength="120" required></div><div class="field"><label for="adminPassword">管理员密码</label><input id="adminPassword" type="password" autocomplete="new-password" minlength="10" maxlength="256"><p class="hint" id="adminPasswordHelp">首次设置必填，至少 10 个字符。已设置时留空表示保持原密码。</p></div><h2>设备与兼容凭据</h2><p id="tokenHelp">生成令牌，或填写至少 16 个可见 ASCII 字符。</p>
+    <section class="card"><h2>管理员账户</h2><p>首次设置时请创建管理员用户名和密码。管理员 API Token 可用于设备、自动化和旧版客户端。</p><div class="field"><label for="adminUsername">管理员用户名</label><input id="adminUsername" autocomplete="username" minlength="3" maxlength="120" required></div><div class="field"><label for="adminPassword">管理员密码</label><input id="adminPassword" type="password" autocomplete="new-password" minlength="10" maxlength="256"><p class="hint" id="adminPasswordHelp">首次设置必填，至少 10 个字符。已设置时留空表示保持原密码。</p></div><h2>设备与兼容凭据</h2><p id="tokenHelp">生成令牌，或填写至少 16 个可见 ASCII 字符。</p>
       <div class="field"><label for="apiToken">管理员 API Token</label><input id="apiToken" type="password" autocomplete="new-password" aria-describedby="tokenHelp tokenLock"><p id="tokenLock" class="hint" hidden>此项为只读。要更改令牌，请更新 API_TOKEN 环境变量并重新创建容器。</p></div>
       <div class="row token-actions"><button type="button" id="generate">生成令牌</button><button type="button" data-toggle="apiToken">显示令牌</button><button type="button" id="copyToken" disabled>复制令牌</button></div>
     </section>
@@ -75,8 +75,16 @@
     '如果部署时显式设置了非空的 API_TOKEN 环境变量，请使用该值。可以在部署配置或 API 容器的环境变量中查看。其他用户请联系管理员。':'If your deployment sets a non-empty API_TOKEN environment variable, use its value. Check your deployment configuration or the API container’s environment. Other users can contact the administrator.',
     '管理员凭据':'Administrator credentials',
     '生成令牌，或填写至少 16 个可见 ASCII 字符。请把令牌保存到密码管理器，以便登录服务端配置和 Web 管理台。':'Generate a token or enter at least 16 visible ASCII characters. Keep it for legacy clients and automation; use administrator username and password for browser login.',
-    '可显示或复制当前令牌。更换令牌时，可生成新令牌，或填写至少 16 个可见 ASCII 字符。':'You can show or copy the current token. To replace it, generate a new token or enter at least 16 visible ASCII characters.',
-    '可显示或复制当前令牌。':'You can show or copy the current token.',
+    '管理员账户':'Administrator account',
+    '首次设置时请创建管理员用户名和密码。管理员 API Token 可用于设备、自动化和旧版客户端。':'Create an administrator username and password during setup. Use the administrator API token for devices, automation and legacy clients.',
+    '首次设置必填，至少 10 个字符。已设置时留空表示保持原密码。':'At least 10 characters are required for first-time setup. Leave blank to keep the existing password.',
+    '设备与兼容凭据':'Device and legacy credentials',
+    '生成令牌，或填写至少 16 个可见 ASCII 字符。':'Generate a token or enter at least 16 visible ASCII characters.',
+    '生成管理员 API Token，供旧版客户端和自动化使用。浏览器和新版 Android 使用用户名与密码登录。':'Generate an administrator API token for legacy clients and automation. Use a username and password to sign in on the web and on current Android clients.',
+    '已设置管理员密码。留空表示保持不变，填写新密码将立即更新。':'Leave the password blank to keep it, or enter a new password to change it.',
+    '首次设置必填，至少 10 个字符。':'At least 10 characters are required for first-time setup.',
+    '当前令牌由 API_TOKEN 环境变量设置，网页不会显示其原值。':'The API_TOKEN environment variable sets the current token. Its saved value is not displayed here.',
+    '网页不会回显已保存的令牌。留空保留原令牌，或生成、输入至少 16 个可见 ASCII 字符的新令牌。':'Saved tokens are not displayed. Leave this field blank to keep the token, or generate or enter a replacement of at least 16 visible ASCII characters.',
     '此项为只读。要更改令牌，请更新 API_TOKEN 环境变量并重新创建容器。':'Read-only. To change the token, update the API_TOKEN environment variable and recreate the container.',
     '生成令牌':'Generate token', '复制令牌':'Copy token',
     'Web 管理台（可选）':'Web admin console (optional)', 'Web 管理台':'Web admin console',
@@ -147,8 +155,9 @@
       ? '生成或填写管理员 API Token。通过此页保存的令牌写入服务端数据目录，容器默认路径为 /data/config.json。API_TOKEN 环境变量仅用于高级部署。'
       : '设置管理员访问凭据，管理服务端配置。');
     const tokenHelp = !configured ? '生成管理员 API Token，供旧版客户端和自动化使用。浏览器和新版 Android 使用用户名与密码登录。'
-      : el('apiToken').readOnly ? '可显示或复制当前令牌。' : '可显示或复制当前令牌。更换令牌时，可生成新令牌，或填写至少 16 个可见 ASCII 字符。';
+      : el('apiToken').readOnly ? '当前令牌由 API_TOKEN 环境变量设置，网页不会显示其原值。' : '网页不会回显已保存的令牌。留空保留原令牌，或生成、输入至少 16 个可见 ASCII 字符的新令牌。';
     el('tokenHelp').textContent = translate(tokenHelp);
+    el('adminPasswordHelp').textContent = translate(el('adminPassword').required ? '首次设置必填，至少 10 个字符。' : '已设置管理员密码。留空表示保持不变，填写新密码将立即更新。');
     el('webHeading').textContent = translate(configured ? 'Web 管理台' : 'Web 管理台（可选）');
     el('save').textContent = translate(configured ? '保存配置' : '保存并完成设置');
     el('overrides').textContent = locked.length ? translate('以下设置由非空环境变量覆盖，在此页为只读：') + locked.join(currentLanguage === 'en' ? ', ' : '、') : translate('网页修改将保存到配置文件。');
@@ -177,7 +186,6 @@
     el('adminUsername').value = data.admin_username || el('adminUsername').value || 'admin';
     el('adminPassword').value = '';
     el('adminPassword').required = !data.admin_password_configured;
-    el('adminPasswordHelp').textContent = data.admin_password_configured ? '已设置管理员密码。留空表示保持不变，填写新密码将立即更新。' : '首次设置必填，至少 10 个字符。';
     el('apiToken').type = 'password';
     el('apiToken').readOnly = locked.includes('API_TOKEN');
     el('generate').disabled = locked.includes('API_TOKEN');
@@ -278,7 +286,7 @@
   el('configuration').onsubmit = async event => {
     event.preventDefault(); el('save').disabled = true;
     const newToken = el('apiToken').value.trim();
-    if ((!configured || newToken !== token) && newToken.length < 16) { message('新的 API Token 至少需要 16 个字符。', true); el('save').disabled = false; return; }
+    if ((!configured || newToken !== '') && newToken.length < 16) { message('新的 API Token 至少需要 16 个字符。', true); el('save').disabled = false; return; }
     message('正在保存配置…');
     try {
       const firstSetup = !configured;

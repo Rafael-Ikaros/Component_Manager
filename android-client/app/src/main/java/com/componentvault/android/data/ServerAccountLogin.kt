@@ -1,14 +1,18 @@
 package com.componentvault.android.data
 
+import android.content.Context
+import com.componentvault.android.R
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
 /** Exchanges account credentials for a revocable per-device token. */
 object ServerAccountLogin {
-    fun issueDeviceToken(baseUrl: String, username: String, password: String): String {
-        require(baseUrl.isNotBlank()) { "请先填写服务器地址。" }
-        require(username.isNotBlank() && password.isNotBlank()) { "请输入账户名和密码。" }
+    fun issueDeviceToken(context: Context, baseUrl: String, username: String, password: String): String {
+        require(baseUrl.isNotBlank()) { context.getString(R.string.settings_account_server_required) }
+        require(username.isNotBlank() && password.isNotBlank()) {
+            context.getString(R.string.settings_account_credentials_required)
+        }
         val normalized = baseUrl.trim().trimEnd('/')
         val connection = (URL("$normalized/auth/device-token").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -31,10 +35,10 @@ object ServerAccountLogin {
             val json = runCatching { JSONObject(response) }.getOrNull()
             if (status !in 200..299) {
                 throw IllegalStateException(json?.optString("detail")?.takeIf { it.isNotBlank() }
-                    ?: "账户登录失败（HTTP $status）。")
+                    ?: context.getString(R.string.settings_account_login_http_failed, status))
             }
             return json?.optString("api_token")?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("服务器未返回设备凭据，请检查服务器版本。")
+                ?: throw IllegalStateException(context.getString(R.string.settings_account_device_token_missing))
         } finally {
             connection.disconnect()
         }

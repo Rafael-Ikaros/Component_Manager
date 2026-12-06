@@ -1,5 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type PropsWithChildren } from "react";
 import { loadLanguagePreferenceFrom, resolveLocale, saveLanguagePreferenceFrom, type LanguagePreference, type Locale } from "./locale.ts";
+import { managementTranslations } from "./management-translations.ts";
+import { typedInventoryTranslations } from "./typed-inventory-translations.ts";
+import { bomInventoryTranslations } from "./bom-inventory-translations.ts";
 
 export type { LanguagePreference, Locale } from "./locale.ts";
 export { LANGUAGE_KEY } from "./locale.ts";
@@ -9,6 +12,9 @@ function readPreference(): LanguagePreference {
 }
 
 export const en = {
+  ...managementTranslations,
+  ...typedInventoryTranslations,
+  ...bomInventoryTranslations,
   "零件照片": "Part photo",
   "库存平均单价（CNY）": "Inventory weighted-average unit cost (CNY)",
   "成本未知": "Cost unknown",

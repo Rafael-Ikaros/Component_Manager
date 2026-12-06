@@ -77,6 +77,8 @@ internal class InventoryStateProjector(
             .map(::listItem),
         lowStockTypedItems = snapshot.typedLowStockItems,
         recentMovements = movements.take(8),
+        filamentRecordCount = snapshot.filamentRecordCount,
+        partsRecordCount = snapshot.partsRecordCount,
     )
 
     fun inventory(

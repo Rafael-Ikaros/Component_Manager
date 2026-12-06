@@ -20,6 +20,31 @@
         <item quantity="one">Local warehouse · %d component</item>
         <item quantity="other">Local warehouse · %d components</item>
     </plurals>
+    <plurals name="shell_local_filament_count">
+        <item quantity="one">Local warehouse · %d spool</item>
+        <item quantity="other">Local warehouse · %d spools</item>
+    </plurals>
+    <plurals name="shell_local_parts_count">
+        <item quantity="one">Local warehouse · %d part record</item>
+        <item quantity="other">Local warehouse · %d part records</item>
+    </plurals>
+    <string name="settings_account_server_required">Enter the server address first.</string>
+    <string name="settings_account_verifying">Verifying account…</string>
+    <string name="settings_account_bound">Account verified. This Android device is now linked.</string>
+    <string name="settings_account_login_failed">Could not sign in with this account.</string>
+    <string name="settings_account_sign_in">Sign in with an account</string>
+    <string name="settings_account_sign_in_help">Use a server administrator or user account. The server issues a credential for this device that can be revoked separately.</string>
+    <string name="settings_account_username">Username</string>
+    <string name="settings_account_password">Password</string>
+    <string name="settings_account_hide_password">Hide password</string>
+    <string name="settings_account_show_password">Show password</string>
+    <string name="settings_account_signing_in">Signing in…</string>
+    <string name="settings_account_link_device">Sign in and link device</string>
+    <string name="settings_account_connected_help">This device has an account credential. You can view or revoke the device token in the Web account settings.</string>
+    <string name="settings_account_disconnected_help">Sign in to sync with your account. Local PACK backup and restore work offline.</string>
+    <string name="settings_account_credentials_required">Enter your username and password.</string>
+    <string name="settings_account_login_http_failed">Could not sign in (HTTP %1$d).</string>
+    <string name="settings_account_device_token_missing">The server did not return a device credential. Check the server version.</string>
 
     <string name="action_add">Add</string>
     <string name="action_back">Back</string>

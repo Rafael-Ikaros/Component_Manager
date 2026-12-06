@@ -49,6 +49,7 @@ internal fun OverviewScreen(
     onOpenSyncSettings: () -> Unit,
     storageLocations: List<StorageLocationRecord> = emptyList(),
     onOpenInventory: () -> Unit = onOpenLowStock,
+    onOpenTypedInventory: (InventoryDestination) -> Unit = {},
 ) {
     OverviewContent(
         contentPadding = contentPadding,
@@ -63,6 +64,7 @@ internal fun OverviewScreen(
         onOpenSyncSettings = onOpenSyncSettings,
         storageLocations = storageLocations,
         onOpenInventory = onOpenInventory,
+        onOpenTypedInventory = onOpenTypedInventory,
     )
 }
 
@@ -80,6 +82,7 @@ internal fun OverviewContent(
     onOpenSyncSettings: () -> Unit,
     storageLocations: List<StorageLocationRecord> = emptyList(),
     onOpenInventory: () -> Unit = onOpenLowStock,
+    onOpenTypedInventory: (InventoryDestination) -> Unit = {},
 ) {
     val strings = vaultStrings()
     val colors = MaterialTheme.colorScheme
@@ -140,18 +143,25 @@ internal fun OverviewContent(
                 HorizontalDivider(color = colors.outlineVariant)
             }
         }
-        items(uiState.lowStockTypedItems.take(3).size) { index ->
+        items(minOf(uiState.lowStockTypedItems.size, 3)) { index ->
             val item = uiState.lowStockTypedItems[index]
-            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp),
+            val destination = if (item.inventoryType == "filament") InventoryDestination.FilamentInventory
+                else InventoryDestination.PartsInventory
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    .clickable { onOpenTypedInventory(destination) }.padding(vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    Text(androidx.compose.ui.res.stringResource(if (item.inventoryType == "filament") com.componentvault.android.R.string.feature_filament_21 else com.componentvault.android.R.string.feature_parts_23),
+                    Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(if (destination == InventoryDestination.FilamentInventory) R.string.feature_filament_21 else R.string.feature_parts_23),
                         style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
                 Text("${item.quantity} ${item.unit} / ${item.minimum} ${item.unit}",
                     color = colors.error, style = MaterialTheme.typography.labelMedium)
+                Icon(painterResource(R.drawable.v2_chevron_right), contentDescription = null,
+                    modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
             }
+            HorizontalDivider(color = colors.outlineVariant)
         }
         item {
             OverviewSectionHeading(stringResource(R.string.v2_overview_recent),

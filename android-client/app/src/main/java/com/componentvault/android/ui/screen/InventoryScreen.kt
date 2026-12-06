@@ -296,13 +296,14 @@ internal fun InventoryContent(
             )
         }
     } else {
+        val listInset = if (LocalConfiguration.current.screenWidthDp <= 340) 7.dp else 10.dp
         InventoryListPane(
             modifier = Modifier
                 .fillMaxSize()
                 .consumeWindowInsets(contentPadding)
                 .imePadding(),
             contentPadding = rememberContentPadding(contentPadding,
-                horizontal = if (LocalConfiguration.current.screenWidthDp <= 340) 7.dp else 10.dp, vertical = 0.dp,
+                horizontal = listInset, vertical = 0.dp,
                 bottom = if (imeOccludesBottom) 0.dp else 12.dp),
             uiState = uiState,
             statusMessage = statusMessage,
@@ -331,7 +332,7 @@ internal fun InventoryContent(
             onBatchTransfer = onBatchTransfer,
             onQuickMovement = onQuickMovement,
             lowStockCount = lowStockCount,
-            controlsInset = if (LocalConfiguration.current.screenWidthDp <= 340) 8.dp else 9.dp,
+            controlsInset = inventoryContentEdge() - listInset,
         )
     }
 }

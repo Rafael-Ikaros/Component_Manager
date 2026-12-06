@@ -18,6 +18,29 @@
     <plurals name="shell_local_inventory_count">
         <item quantity="other">本地仓库 · %d 种元件</item>
     </plurals>
+    <plurals name="shell_local_filament_count">
+        <item quantity="other">本地仓库 · %d 卷耗材</item>
+    </plurals>
+    <plurals name="shell_local_parts_count">
+        <item quantity="other">本地仓库 · %d 条零件记录</item>
+    </plurals>
+    <string name="settings_account_server_required">请先填写服务器地址。</string>
+    <string name="settings_account_verifying">正在验证账户…</string>
+    <string name="settings_account_bound">账户验证成功，已绑定当前 Android 设备。</string>
+    <string name="settings_account_login_failed">账户登录失败。</string>
+    <string name="settings_account_sign_in">账户密码登录</string>
+    <string name="settings_account_sign_in_help">使用服务器管理员或普通用户账户登录。服务器会签发可独立撤销的当前设备凭据。</string>
+    <string name="settings_account_username">用户名</string>
+    <string name="settings_account_password">密码</string>
+    <string name="settings_account_hide_password">隐藏密码</string>
+    <string name="settings_account_show_password">显示密码</string>
+    <string name="settings_account_signing_in">正在登录…</string>
+    <string name="settings_account_link_device">登录并绑定设备</string>
+    <string name="settings_account_connected_help">当前设备已配置账户凭据。可在 Web 账户管理中查看或撤销设备令牌。</string>
+    <string name="settings_account_disconnected_help">登录后才能执行账户同步。本机 PACK 备份和恢复可离线使用。</string>
+    <string name="settings_account_credentials_required">请输入账户名和密码。</string>
+    <string name="settings_account_login_http_failed">账户登录失败（HTTP %1$d）。</string>
+    <string name="settings_account_device_token_missing">服务器未返回设备凭据，请检查服务器版本。</string>
     <string name="action_add">新增</string>
     <string name="action_back">返回</string>
     <string name="action_cancel">取消</string>

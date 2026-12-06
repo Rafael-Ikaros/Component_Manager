@@ -12,10 +12,12 @@ import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useAuth } from "@/hooks/use-auth";
 import { ApiError, importBomFile, postJson } from "@/lib/api";
 import { BOM_PRESETS_PATH, hasBomPermission } from "@/lib/bom-navigation";
+import { translateBomServerMessage } from "@/lib/bom-inventory-translations";
 import { loadPresetLine, presetSourceRows, type BomLine, type PresetLine } from "@/lib/bom-preset-draft";
 import { clearPendingRequest, loadPendingRequest, requestForPayload, savePendingRequest, shouldRetainPending } from "@/lib/pending-request";
-import { useI18n } from "@/lib/i18n";
+import { formatCount, useI18n } from "@/lib/i18n";
 import { createRequestId } from "@/lib/request-id";
+import type { AdminStorageLocation } from "@/lib/types";
 
 type PreviewLine = { line_id: string; sku: string | null; name: string | null; model: string | null; package_name: string | null; quantity_per_set: number; requested: number; excluded: boolean; matched: boolean; match_status?: string; candidates?: BomCandidate[]; available: number; shortage: number; reference: string | null; component: null | { id: string; sku: string; name: string; category: string; package_name: string; updated_at: string; inventory_managed: boolean; allocations: { location_id: string; quantity: number }[] } };
 type BomPreview = { project_name: string; production_sets: number; lines: PreviewLine[]; matched_count: number; unmatched_count: number; shortage_count: number; can_issue: boolean; total_requested: number };
@@ -24,7 +26,7 @@ type PresetResponse = { presets: Array<{ id: string; name: string; deleted: bool
 
 export function BomManagementPage() {
   const { session, identity } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const canWriteBom = hasBomPermission(identity, "bom.write");
   const canIssueBom = hasBomPermission(identity, "bom.issue");
   const presets = useAdminResource<PresetResponse>("/admin-api/bom-presets");
@@ -37,6 +39,19 @@ export function BomManagementPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [picker, setPicker] = useState<{ id: string; candidates: BomCandidate[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const canReadLocations = identity?.role === "admin" || identity?.permissions?.includes("inventory.read") === true;
+  const hasAllocations = preview?.lines.some((line) => line.component?.allocations.length);
+  const locations = useAdminResource<AdminStorageLocation[]>(
+    canReadLocations && hasAllocations ? "/admin-api/storage-locations" : null,
+  );
+  const locationNames = useMemo(
+    () => new Map(locations.data?.map((location) => [location.id, location.name])),
+    [locations.data],
+  );
+  const count = (value: number) => formatCount(value, locale);
+  const locationFallback = !canReadLocations || locations.error
+    ? t("库位名称不可用")
+    : locations.data ? t("未知库位") : t("正在加载库位…");
 
   const countsValid = Number.isInteger(Number(productionSets)) && Number(productionSets) > 0 && lines.every((line) =>
     Number.isInteger(line.quantity_per_set) && line.quantity_per_set > 0 && line.quantity_per_set * Number(productionSets) <= 2147483647,
@@ -56,7 +71,8 @@ export function BomManagementPage() {
       const imported = await importBomFile<{ source_name: string; project_name: string; production_sets: number; lines: BomLine[] }>(session, file);
       setProjectName(imported.project_name); setProductionSets(String(imported.production_sets)); setLines(imported.lines.map((line) => ({ ...line, sku: line.sku ?? "", name: line.name ?? "", model: line.model ?? "", package_name: line.package_name ?? "", reference: line.reference ?? "" })));
       setPicker(null);
-      setPreview(null); setMessage(`已识别 ${imported.lines.length} 条 BOM 需求行。`);
+      setPreview(null);
+      setMessage(t("已识别 {count} 条 BOM 需求行。").replace("{count}", count(imported.lines.length)));
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); event.target.value = ""; }
   }
@@ -66,7 +82,7 @@ export function BomManagementPage() {
     setBusy(true); setError(null); setMessage(null);
     try {
       const result = await postJson<BomPreview>(session, `/admin-api/bom/preview?expected_scope=${encodeURIComponent(scope)}`, payload);
-      setPreview(result); setMessage("库存匹配预览已更新，尚未修改库存。");
+      setPreview(result); setMessage(t("库存匹配预览已更新，尚未修改库存。"));
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   }
@@ -97,7 +113,7 @@ export function BomManagementPage() {
       const result = await postJson<BomIssueReceipt>(session, `/admin-api/bom/issue?expected_scope=${encodeURIComponent(scope)}`, {
         ...JSON.parse(request.payload), request_id: requestId,
       });
-      if (!Array.isArray(result?.issued)) throw new Error("服务端回执不完整，无法确认出库结果。");
+      if (!Array.isArray(result?.issued)) throw new Error(t("服务端回执不完整，无法确认出库结果。"));
       clearIssue();
       setIssueReceipt(result);
     } catch (reason) {
@@ -118,7 +134,7 @@ export function BomManagementPage() {
         ...payload,
         lines: payload.lines.map((line, index) => ({ ...line, source_rows: presetSourceRows(lines[index]) })),
       } });
-      setMessage("BOM 预设已保存，并可通过现有多设备 BOM 同步协议共享。"); setPresetName(""); await presets.reload();
+      setMessage(t("BOM 预设已保存，可同步到其他设备。")); setPresetName(""); await presets.reload();
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   }
@@ -128,39 +144,40 @@ export function BomManagementPage() {
     if (!preset?.content) return;
     setProjectName(preset.content.project_name); setProductionSets(String(preset.content.production_sets));
     setLines(preset.content.lines.map(loadPresetLine));
-    setPicker(null); setPreview(null); setMessage(`已载入预设：${preset.name}`);
+    setPicker(null); setPreview(null);
+    setMessage(t("已载入预设「{name}」。").replace("{name}", () => preset.name));
   }
 
   return <section className="space-y-4 lg:space-y-6">
     <header className="space-y-2">
-      <h2 className="text-2xl font-semibold tracking-tight lg:text-3xl">BOM 配料与出库</h2>
-      <p className="max-w-3xl text-sm text-slate-600">导入 BOM，匹配元件库存与物理库位，检查缺料后原子化批量出库。预览阶段不会修改库存。</p>
+      <h2 className="text-2xl font-semibold tracking-tight lg:text-3xl">{t("BOM 配料与出库")}</h2>
+      <p className="max-w-3xl text-sm text-slate-600">{t("导入 BOM，匹配库存元件，查看库位和缺料。确认后可一次性出库。")}</p>
     </header>
     {!canWriteBom ? <Alert><AlertDescription>{t("当前账户不能导入、预览或保存 BOM。")}</AlertDescription></Alert> : null}
-    {error ? <Alert variant="destructive"><AlertTitle>操作失败</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
+    {error ? <Alert variant="destructive"><AlertTitle>{t("操作失败")}</AlertTitle><AlertDescription>{translateBomServerMessage(error, t)}</AlertDescription></Alert> : null}
     {message ? <Alert><AlertDescription>{message}</AlertDescription></Alert> : null}
     {issueReceipt ? <Alert>
-      <AlertTitle>BOM 出库完成</AlertTitle>
+      <AlertTitle>{t("BOM 出库完成")}</AlertTitle>
       <AlertDescription>
-        {issueReceipt.project_name} · 已出库 {issueReceipt.issued.length} 种元件
-        {issueReceipt.movement_count === undefined ? "" : `，生成 ${issueReceipt.movement_count} 条库存流水`}。
+        {issueReceipt.project_name} · {t("已出库元件种类：{count}").replace("{count}", count(issueReceipt.issued.length))}
+        {issueReceipt.movement_count === undefined ? null : <> · {t("生成库存流水：{count}").replace("{count}", count(issueReceipt.movement_count))}</>}
       </AlertDescription>
       <Button className="mt-2" variant="outline" onClick={() => { setIssueReceipt(null); setPreview(null); setMessage(null); }}>
-        准备下一批
+        {t("准备下一批")}
       </Button>
     </Alert> : null}
     {pendingIssue ? <Alert>
-      <AlertTitle>{busy ? "正在提交 BOM 出库" : "BOM 出库结果待确认"}</AlertTitle>
-      <AlertDescription>可以重试原出库请求并获取同一批次的结果。</AlertDescription>
-      <Button className="mt-2" variant="outline" onClick={() => void issue()} disabled={busy || !canIssueBom}>重试原出库请求</Button>
+      <AlertTitle>{t(busy ? "正在提交 BOM 出库" : "BOM 出库结果待确认")}</AlertTitle>
+      <AlertDescription>{t("可以重试原出库请求并获取同一批次的结果。")}</AlertDescription>
+      <Button className="mt-2" variant="outline" onClick={() => void issue()} disabled={busy || !canIssueBom}>{t("重试原出库请求")}</Button>
     </Alert> : null}
 
     <Card>
-      <CardHeader><CardTitle>项目与 BOM 来源</CardTitle><CardDescription>支持 XLSX、XLSM 和 CSV。保留手工维护及现有 BOM 预设。</CardDescription></CardHeader>
+      <CardHeader><CardTitle>{t("项目与 BOM 来源")}</CardTitle><CardDescription>{t("支持 XLSX、XLSM 和 CSV，也可手工添加需求行或载入预设。")}</CardDescription></CardHeader>
       <CardContent className="grid gap-3 md:grid-cols-3">
-        <label className="space-y-1 text-sm"><span className="font-medium">项目名称</span><Input value={projectName} disabled={busy} onChange={(event) => { setProjectName(event.target.value); setPreview(null); }}/></label>
-        <label className="space-y-1 text-sm"><span className="font-medium">生产套数</span><Input type="number" min="1" step="1" value={productionSets} disabled={busy} onChange={(event) => { setProductionSets(event.target.value); setPreview(null); }}/></label>
-        <label className="space-y-1 text-sm"><span className="font-medium">导入 BOM 文件</span><Input type="file" accept=".xlsx,.xlsm,.csv" onChange={(event) => void importFile(event)} disabled={busy || !canWriteBom}/></label>
+        <label className="space-y-1 text-sm"><span className="font-medium">{t("项目名称")}</span><Input value={projectName} disabled={busy} onChange={(event) => { setProjectName(event.target.value); setPreview(null); }}/></label>
+        <label className="space-y-1 text-sm"><span className="font-medium">{t("生产套数")}</span><Input type="number" min="1" step="1" value={productionSets} disabled={busy} onChange={(event) => { setProductionSets(event.target.value); setPreview(null); }}/></label>
+        <label className="space-y-1 text-sm"><span className="font-medium">{t("导入 BOM 文件")}</span><Input type="file" accept=".xlsx,.xlsm,.csv" onChange={(event) => void importFile(event)} disabled={busy || !canWriteBom}/></label>
         <div className="space-y-1 md:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-x-2">
             <label htmlFor="bom-load-preset" className="text-sm font-medium">{t("载入已有预设")}</label>
@@ -179,25 +196,25 @@ export function BomManagementPage() {
     </Card>
 
     <Card>
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0"><div><CardTitle>BOM 需求行</CardTitle><CardDescription>有料号时只按料号匹配；没有料号时按型号和已填写的封装匹配。</CardDescription></div><Button variant="outline" size="sm" disabled={busy || !canWriteBom} onClick={() => { setLines((current) => [...current, newBomLine()]); setPreview(null); }}><Plus className="mr-1 h-4 w-4"/>添加行</Button></CardHeader>
+      <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0"><div><CardTitle>{t("BOM 需求行")}</CardTitle><CardDescription>{t("有料号时按料号匹配。未填料号时，按型号和已填写的封装匹配。")}</CardDescription></div><Button variant="outline" size="sm" disabled={busy || !canWriteBom} onClick={() => { setLines((current) => [...current, newBomLine()]); setPreview(null); }}><Plus className="mr-1 h-4 w-4"/>{t("添加行")}</Button></CardHeader>
       <CardContent className="space-y-3">
         <fieldset disabled={busy} className="min-w-0 space-y-3">
         {lines.map((line, index) => <div key={line.id} className="grid gap-2 rounded-lg border p-3 md:grid-cols-[1fr_1fr_1fr_1fr_110px_1fr_44px]">
-          <label className="space-y-1 text-xs"><span>立创料号 / SKU</span><Input value={line.sku} onChange={(event) => changeLine(line.id, { sku: event.target.value })} placeholder="Cxxxx"/></label>
-          <label className="space-y-1 text-xs"><span>名称 / 参数</span><Input value={line.name} onChange={(event) => changeLine(line.id, { name: event.target.value })} placeholder="电阻 10kΩ"/></label>
-          <label className="space-y-1 text-xs"><span>型号 / MPN</span><Input value={line.model} onChange={(event) => changeLine(line.id, { model: event.target.value })}/></label>
-          <label className="space-y-1 text-xs"><span>封装</span><Input value={line.package_name} onChange={(event) => changeLine(line.id, { package_name: event.target.value })}/></label>
-          <label className="space-y-1 text-xs"><span>每套数量</span><Input type="number" min="1" step="1" value={line.quantity_per_set || ""} onChange={(event) => changeLine(line.id, { quantity_per_set: Number(event.target.value) })}/></label>
+          <label className="space-y-1 text-xs"><span>{t("立创料号 / SKU")}</span><Input value={line.sku} onChange={(event) => changeLine(line.id, { sku: event.target.value })} placeholder="Cxxxx"/></label>
+          <label className="space-y-1 text-xs"><span>{t("名称 / 参数")}</span><Input value={line.name} onChange={(event) => changeLine(line.id, { name: event.target.value })} placeholder={t("电阻 10 kΩ")}/></label>
+          <label className="space-y-1 text-xs"><span>{t("型号 / MPN")}</span><Input value={line.model} onChange={(event) => changeLine(line.id, { model: event.target.value })}/></label>
+          <label className="space-y-1 text-xs"><span>{t("封装")}</span><Input value={line.package_name} onChange={(event) => changeLine(line.id, { package_name: event.target.value })}/></label>
+          <label className="space-y-1 text-xs"><span>{t("每套数量")}</span><Input type="number" min="1" step="1" value={line.quantity_per_set || ""} onChange={(event) => changeLine(line.id, { quantity_per_set: Number(event.target.value) })}/></label>
           <div className="flex flex-wrap items-end gap-1">
             <Button variant="outline" size="sm" disabled={!canWriteBom || !!line.excluded}
               onClick={() => setPicker({ id: line.id, candidates: preview?.lines.find((result) => result.line_id === line.id)?.candidates ?? [] })}>
-              {line.component_id != null ? "更换库存元件" : "手动选料"}
+              {t(line.component_id != null ? "更换库存元件" : "手动选料")}
             </Button>
             {line.component_id != null ? <Button variant="ghost" size="sm" disabled={!canWriteBom}
-              onClick={() => { changeLine(line.id, { component_id: null, component_label: undefined }); setPicker(null); }}>恢复自动匹配</Button> : null}
+              onClick={() => { changeLine(line.id, { component_id: null, component_label: undefined }); setPicker(null); }}>{t("恢复自动匹配")}</Button> : null}
           </div>
           {line.component_id != null ? <p className="break-all text-xs text-muted-foreground md:col-span-7">
-            {line.component_label || "已有手动匹配，预览可核对元件。"}
+            {line.component_label || t("已有手动匹配，预览可核对元件。")}
           </p> : null}
           {picker?.id === line.id && canWriteBom && !line.excluded ? <div className="min-w-0 md:col-span-7">
             <BomComponentPicker key={line.id} candidates={picker.candidates} onCancel={() => setPicker(null)}
@@ -206,35 +223,99 @@ export function BomManagementPage() {
                 setPicker(null);
               }} />
           </div> : null}
-          <div className="flex items-end"><Button variant="ghost" size="icon" aria-label={`删除第 ${index + 1} 行`} disabled={lines.length === 1} onClick={() => { setLines((current) => current.filter((item) => item.id !== line.id)); setPreview(null); }}><Trash2 className="h-4 w-4"/></Button></div>
-          <label className="space-y-1 text-xs md:col-span-7"><span>参考位号（可选）</span><Input value={line.reference} onChange={(event) => changeLine(line.id, { reference: event.target.value })} placeholder="R1, R2, C3"/></label>
-          <label className="flex items-center gap-2 text-xs md:col-span-7"><input type="checkbox" checked={!!line.excluded} onChange={(event) => changeLine(line.id, { excluded: event.target.checked })}/>将此 BOM 行标记为不参与出库</label>
+          <div className="flex items-end"><Button variant="ghost" size="icon" aria-label={t("删除第 {count} 行").replace("{count}", count(index + 1))} disabled={lines.length === 1} onClick={() => { setLines((current) => current.filter((item) => item.id !== line.id)); setPreview(null); }}><Trash2 className="h-4 w-4"/></Button></div>
+          <label className="space-y-1 text-xs md:col-span-7"><span>{t("参考位号（可选）")}</span><Input value={line.reference} onChange={(event) => changeLine(line.id, { reference: event.target.value })} placeholder="R1, R2, C3"/></label>
+          <label className="flex items-center gap-2 text-xs md:col-span-7"><input type="checkbox" checked={!!line.excluded} onChange={(event) => changeLine(line.id, { excluded: event.target.checked })}/>{t("将此 BOM 行标记为不参与出库")}</label>
         </div>)}
         </fieldset>
-        {!countsValid ? <p role="status" className="text-sm text-destructive">生产套数和每套数量必须是有效的正整数。</p> : null}
+        {!countsValid ? <p role="status" className="text-sm text-destructive">{t("生产套数和每套数量必须是有效的正整数。")}</p> : null}
         <div className="flex flex-wrap items-end gap-2 border-t pt-3">
-          <Button onClick={() => void runPreview()} disabled={busy || !!pendingIssue || !!issueReceipt || !canWriteBom || !countsValid || !projectName.trim() || !lines.length}><FileUp className="mr-2 h-4 w-4"/>匹配库存并预览</Button>
-          <Input className="max-w-xs" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder="保存为预设名称"/>
-          <Button variant="outline" onClick={() => void savePreset()} disabled={busy || !canWriteBom || !countsValid || !projectName.trim() || !presetName.trim()}><Save className="mr-2 h-4 w-4"/>保存预设</Button>
+          <Button onClick={() => void runPreview()} disabled={busy || !!pendingIssue || !!issueReceipt || !canWriteBom || !countsValid || !projectName.trim() || !lines.length}><FileUp className="mr-2 h-4 w-4"/>{t("匹配库存并预览")}</Button>
+          <Input className="max-w-xs" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder={t("预设名称")} aria-label={t("预设名称")}/>
+          <Button variant="outline" onClick={() => void savePreset()} disabled={busy || !canWriteBom || !countsValid || !projectName.trim() || !presetName.trim()}><Save className="mr-2 h-4 w-4"/>{t("保存预设")}</Button>
         </div>
       </CardContent>
     </Card>
 
     {preview ? <Card>
-      <CardHeader><CardTitle>库存匹配结果</CardTitle><CardDescription>{preview.project_name} · {preview.production_sets} 套 · {preview.total_requested} 件需求</CardDescription></CardHeader>
+      <CardHeader>
+        <CardTitle>{t("库存匹配结果")}</CardTitle>
+        <CardDescription>
+          {preview.project_name} · {t("生产套数")}: {count(preview.production_sets)} · {t("总需求")}: {count(preview.total_requested)}
+        </CardDescription>
+      </CardHeader>
       <CardContent className="space-y-3">
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-          <Metric label="匹配成功" value={preview.matched_count}/><Metric label="未匹配" value={preview.unmatched_count}/><Metric label="缺料行" value={preview.shortage_count}/><Metric label="总需求" value={preview.total_requested}/>
+          <Metric label={t("匹配成功")} value={count(preview.matched_count)}/>
+          <Metric label={t("未匹配")} value={count(preview.unmatched_count)}/>
+          <Metric label={t("缺料行")} value={count(preview.shortage_count)}/>
+          <Metric label={t("总需求")} value={count(preview.total_requested)}/>
         </div>
-        <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>需求</TableHead><TableHead>匹配库存元件</TableHead><TableHead>请求数量</TableHead><TableHead>可用数量</TableHead><TableHead>缺料</TableHead><TableHead>物理库位</TableHead></TableRow></TableHeader><TableBody>{preview.lines.map((line) => <TableRow key={line.line_id}><TableCell className="min-w-40"><div className="font-medium">{line.sku || line.name || line.model || line.line_id}</div><div className="text-xs text-muted-foreground">{line.reference || line.package_name || ""}</div></TableCell><TableCell className="min-w-44">{line.component ? <><div className="font-medium">{line.component.name}</div><div className="text-xs text-muted-foreground">{line.component.sku} · {line.component.package_name}</div></> : line.excluded ? "已排除" : line.match_status === "ambiguous" ? "多条精确匹配，请手动选料" : line.match_status === "stale_selection" ? "之前选择的元件不存在，请重新选料" : "未匹配"}{!line.component && !line.excluded && canWriteBom ? <Button
-          type="button" size="sm" variant="ghost" disabled={busy} className="block px-0 text-primary underline"
-          onClick={() => setPicker({ id: line.line_id, candidates: line.candidates ?? [] })}>选料</Button> : null}</TableCell><TableCell>{line.excluded ? "不出库" : line.requested}</TableCell><TableCell>{line.available}</TableCell><TableCell className={line.shortage ? "font-semibold text-destructive" : "text-muted-foreground"}>{line.shortage}</TableCell><TableCell>{line.component?.allocations.length ? line.component.allocations.map((item) => `${item.location_id}: ${item.quantity}`).join("，") : "未分配封装库位"}</TableCell></TableRow>)}</TableBody></Table></div>
-        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">出库时会再次检查库存版本和数量，所有元件及流水在同一事务中提交。</p><Button onClick={() => void issue()} disabled={busy || !!pendingIssue || !canIssueBom || !preview.can_issue}><PackageCheck className="mr-2 h-4 w-4"/>确认 BOM 批量出库</Button></div>
+        {canReadLocations && hasAllocations && locations.error ? <Alert variant="destructive">
+          <AlertTitle>{t("无法读取库位")}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>{locations.error}</span>
+            <Button variant="outline" size="sm" onClick={() => void locations.reload()}>{t("重试")}</Button>
+          </AlertDescription>
+        </Alert> : null}
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("需求")}</TableHead>
+                <TableHead>{t("匹配库存元件")}</TableHead>
+                <TableHead>{t("请求数量")}</TableHead>
+                <TableHead>{t("可用数量")}</TableHead>
+                <TableHead>{t("缺料")}</TableHead>
+                <TableHead>{t("物理库位")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {preview.lines.map((line) => <TableRow key={line.line_id}>
+                <TableCell className="min-w-40">
+                  <div className="font-medium">{line.sku || line.name || line.model || line.line_id}</div>
+                  <div className="text-xs text-muted-foreground">{line.reference || line.package_name || ""}</div>
+                </TableCell>
+                <TableCell className="min-w-44">
+                  {line.component ? <>
+                    <div className="font-medium">{line.component.name}</div>
+                    <div className="text-xs text-muted-foreground">{line.component.sku} · {line.component.package_name}</div>
+                  </> : line.excluded ? t("已排除")
+                    : line.match_status === "ambiguous" ? t("多条精确匹配，请手动选料")
+                    : line.match_status === "stale_selection" ? t("之前选择的元件不存在，请重新选料")
+                    : t("未匹配")}
+                  {!line.component && !line.excluded && canWriteBom ? <Button
+                    type="button" size="sm" variant="ghost" disabled={busy} className="block px-0 text-primary underline"
+                    onClick={() => setPicker({ id: line.line_id, candidates: line.candidates ?? [] })}
+                  >{t("选料")}</Button> : null}
+                </TableCell>
+                <TableCell>{line.excluded ? t("不出库") : count(line.requested)}</TableCell>
+                <TableCell>{count(line.available)}</TableCell>
+                <TableCell className={line.shortage ? "font-semibold text-destructive" : "text-muted-foreground"}>{count(line.shortage)}</TableCell>
+                <TableCell className="min-w-36">
+                  {line.component?.allocations.length ? <ul className="space-y-1">
+                    {line.component.allocations.map((allocation) => <li key={allocation.location_id}>
+                      {locationNames.get(allocation.location_id) ?? locationFallback}: {count(allocation.quantity)}
+                    </li>)}
+                  </ul> : <span className="text-muted-foreground">
+                    {line.component ? t("未提供独立库位分配") : "—"}
+                  </span>}
+                </TableCell>
+              </TableRow>)}
+            </TableBody>
+          </Table>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">{t("确认出库时，系统会核对库存版本和数量，并在同一事务中提交全部库存变动。")}</p>
+          <Button onClick={() => void issue()} disabled={busy || !!pendingIssue || !canIssueBom || !preview.can_issue}>
+            <PackageCheck className="mr-2 h-4 w-4"/>{t("确认 BOM 批量出库")}
+          </Button>
+        </div>
       </CardContent>
     </Card> : null}
   </section>;
 }
 
-function Metric({ label, value }: { label: string; value: number }) {
+function Metric({ label, value }: { label: string; value: string }) {
   return <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="text-xl font-semibold tabular-nums">{value}</p></div>;
 }

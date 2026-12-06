@@ -28,6 +28,8 @@ data class OverviewUiState(
     val lowStockItems: List<InventoryListItemUiState> = emptyList(),
     val lowStockTypedItems: List<TypedLowStockItem> = emptyList(),
     val recentMovements: List<StockMovementRecord> = emptyList(),
+    val filamentRecordCount: Int = 0,
+    val partsRecordCount: Int = 0,
 )
 
 data class InventoryScreenUiState(

@@ -816,10 +816,35 @@ def delete_misc(item_id:str,settings:Settings=Depends(get_settings),db:sqlite3.C
 
 
 @router.get("/movements")
-def get_typed_movements(inventory_type: Literal["filament","misc"] | None=None, item_id:str | None=None, limit:int=Query(100,ge=1,le=500), db:sqlite3.Connection=Depends(get_db)):
-    where=["deleted=0"];args=[]
-    if inventory_type:where.append("inventory_type=?");args.append(inventory_type)
-    if item_id:where.append("item_id=?");args.append(item_id)
+def get_typed_movements(
+    inventory_type: Literal["filament", "misc"] | None = None,
+    item_id: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    where = ["m.deleted=0"]
+    args = []
+    if inventory_type:
+        where.append("m.inventory_type=?")
+        args.append(inventory_type)
+    if item_id:
+        where.append("m.item_id=?")
+        args.append(item_id)
     args.append(limit)
-    rows=db.execute("SELECT * FROM typed_inventory_movements WHERE "+" AND ".join(where)+" ORDER BY happened_at DESC,id DESC LIMIT ?",args).fetchall()
-    return {"items":[_row(r) for r in rows]}
+    # Archived stock rows still supply a name for their movement history.
+    rows = db.execute(
+        "SELECT m.*, p.name AS part_name, f.brand AS spool_brand, f.material AS spool_material, "
+        "f.color_name AS spool_color FROM typed_inventory_movements m "
+        "LEFT JOIN misc_inventory p ON m.inventory_type='misc' AND p.id=m.item_id "
+        "LEFT JOIN filament_inventory f ON m.inventory_type='filament' AND f.id=m.item_id "
+        "WHERE " + " AND ".join(where) + " ORDER BY m.happened_at DESC, m.id DESC LIMIT ?",
+        args,
+    ).fetchall()
+    items = []
+    for row in rows:
+        movement = dict(row)
+        name = movement.pop("part_name")
+        spool_labels = [movement.pop(key) for key in ("spool_brand", "spool_material", "spool_color")]
+        movement["item_name"] = (name or "").strip() or " · ".join(label.strip() for label in spool_labels if label and label.strip()) or None
+        items.append(movement)
+    return {"items": items}

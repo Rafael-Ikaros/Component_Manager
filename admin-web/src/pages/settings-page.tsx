@@ -33,6 +33,9 @@ export function SettingsPage() {
     "/admin-api/settings",
   );
 
+  const canReadGroups = isAdmin || identity?.permissions?.includes("inventory.read");
+  const canManageGroups = Boolean(data?.web_inventory_enabled && (isAdmin || identity?.permissions?.includes("categories.manage")));
+
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1024px)");
     const update = () => setDesktop(media.matches);
@@ -58,13 +61,13 @@ export function SettingsPage() {
         <ServerAboutCard />
       </SettingsSection>
 
-      <SettingsSection title={locale === "zh-CN" ? "账户安全" : "Account security"} icon={Users} desktop={desktop}>
+      <SettingsSection title={t("账户安全")} icon={Users} desktop={desktop}>
         <AccountPasswordCard />
       </SettingsSection>
 
-      <SettingsSection title={locale === "zh-CN" ? "管理仓库树" : "Manage warehouse tree"} icon={FolderTree} desktop={desktop}>
-        <WarehouseTreeManager />
-      </SettingsSection>
+      {canReadGroups && <SettingsSection title={t("管理仓库树")} icon={FolderTree} desktop={desktop}>
+        <WarehouseTreeManager writable={canManageGroups} />
+      </SettingsSection>}
 
       {isAdmin ? <>
         <SettingsSection title={t("账户管理")} icon={Users} desktop={desktop}>
@@ -73,7 +76,7 @@ export function SettingsPage() {
         <SettingsSection title={t("服务端配置")} icon={SlidersHorizontal} desktop={desktop}>
           <DeploymentSettingsCard />
         </SettingsSection>
-        <SettingsSection title={locale === "zh-CN" ? "MQTT 设置" : "MQTT settings"} icon={Radio} desktop={desktop}>
+        <SettingsSection title={t("MQTT 设置")} icon={Radio} desktop={desktop}>
           <MqttSettingsCard />
         </SettingsSection>
       </> : null}

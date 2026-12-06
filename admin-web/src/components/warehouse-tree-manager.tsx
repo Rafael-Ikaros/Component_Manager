@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useAuth } from "@/hooks/use-auth";
+import { useI18n } from "@/lib/i18n";
 import { deleteJson, postJson, putJson } from "@/lib/api";
 
 type WarehouseGroup = {
@@ -27,7 +28,8 @@ const ROOTS = [
   { id: "misc-warehouse-root", label: "零件仓库" },
 ] as const;
 
-export function WarehouseTreeManager() {
+export function WarehouseTreeManager({ writable }: { writable: boolean }) {
+  const { t, locale } = useI18n();
   const { session } = useAuth();
   const componentGroups = useAdminResource<{ items: WarehouseGroup[] }>("/admin-api/inventory/groups?inventory_type=component");
   const miscGroups = useAdminResource<{ items: WarehouseGroup[] }>("/admin-api/inventory/groups?inventory_type=misc");
@@ -61,6 +63,11 @@ export function WarehouseTreeManager() {
     return null;
   }
 
+  function groupName(group: WarehouseGroup) {
+    const root = ROOTS.find((item) => item.id === group.id);
+    return root ? t(root.label) : group.name;
+  }
+
   const parents = groups.filter((group) => rootOf(group) !== null && depthOf(group) < 2);
 
   async function reload() {
@@ -68,7 +75,7 @@ export function WarehouseTreeManager() {
   }
 
   async function run(action: () => Promise<unknown>, success: string) {
-    if (!session) return;
+    if (!session || !writable || busy) return false;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -76,8 +83,10 @@ export function WarehouseTreeManager() {
       await action();
       await reload();
       setMessage(success);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -88,56 +97,57 @@ export function WarehouseTreeManager() {
     const parent = groups.find((group) => group.id === parentId);
     const value = name.trim();
     if (!parent || !value || !session) return;
-    await run(() => postJson(session, "/admin-api/inventory/groups", {
+    const created = await run(() => postJson(session, "/admin-api/inventory/groups", {
       id: `warehouse-${crypto.randomUUID()}`,
       inventory_type: parent.inventory_type,
       parent_id: parent.id,
       name: value,
       source: "custom",
       sort_order: 0,
-    }), "仓库分类已创建。");
-    setName("");
+    }), t("仓库分类已创建。"));
+    if (created) setName("");
   }
 
   async function renameGroup(group: WarehouseGroup) {
-    const nextName = window.prompt("输入新的分类名称", group.name)?.trim();
+    if (!writable || busy) return;
+    const nextName = window.prompt(t("输入新的分类名称"), group.name)?.trim();
     if (!nextName || nextName === group.name || !session) return;
     await run(() => putJson(session, `/admin-api/inventory/groups/${group.id}`, {
       parent_id: group.parent_id,
       name: nextName,
       sort_order: group.sort_order,
       expected_updated_at: group.updated_at,
-    }), "仓库分类名称已更新。");
+    }), t("仓库分类名称已更新。"));
   }
 
   async function removeGroup(group: WarehouseGroup) {
-    if (!session || !window.confirm(`确定删除“${group.name}”吗？含有子分类或库存记录的分类无法删除。`)) return;
-    await run(() => deleteJson(session, `/admin-api/inventory/groups/${group.id}`), "仓库分类已删除。");
+    if (!session || !writable || busy || !window.confirm(t("删除“{name}”？含有子分类或库存记录的分类无法删除。").replace("{name}", () => group.name))) return;
+    await run(() => deleteJson(session, `/admin-api/inventory/groups/${group.id}`), t("仓库分类已删除。"));
   }
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">总仓库包含三个固定分支。元件按“种类 → 封装”管理，耗材按“品牌 → 种类”管理，其他零件按“一级分类 → 二级分类”管理。</p>
-      {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
+      <p className="text-sm text-muted-foreground">{t("总仓库包含三个固定分支。元件按“种类 → 封装”管理，耗材按“品牌 → 种类”管理，其他零件按“一级分类 → 二级分类”管理。")}</p>
+      {(error || componentGroups.error || miscGroups.error) ? <Alert variant="destructive"><AlertDescription>{error || componentGroups.error || miscGroups.error}</AlertDescription></Alert> : null}
       {message ? <Alert><AlertDescription>{message}</AlertDescription></Alert> : null}
-      <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={addGroup}>
-        <label className="space-y-1 text-sm"><span>分类名称</span><Input value={name} onChange={(event) => setName(event.target.value)} required /></label>
-        <label className="space-y-1 text-sm"><span>上级分类</span><select className="min-h-10 w-full rounded-md border bg-background px-3 text-sm" value={parentId} onChange={(event) => setParentId(event.target.value)}>
-          {parents.map((group) => <option key={group.id} value={group.id}>{"　".repeat(depthOf(group))}{group.name}</option>)}
+      {writable ? <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={addGroup}>
+        <label className="space-y-1 text-sm"><span>{t("分类名称")}</span><Input disabled={busy} value={name} onChange={(event) => setName(event.target.value)} required /></label>
+        <label className="space-y-1 text-sm"><span>{t("上级分类")}</span><select className="min-h-10 w-full rounded-md border bg-background px-3 text-sm" disabled={busy} value={parentId} onChange={(event) => setParentId(event.target.value)}>
+          {parents.map((group) => <option key={group.id} value={group.id}>{"　".repeat(depthOf(group))}{groupName(group)}</option>)}
         </select></label>
-        <Button className="self-end" type="submit" disabled={busy || !session || !name.trim() || !parents.length}><FolderPlus className="mr-2 h-4 w-4"/>添加分类</Button>
-      </form>
+        <Button className="self-end" type="submit" disabled={busy || !session || !name.trim() || !parents.length}><FolderPlus className="mr-2 h-4 w-4"/>{t("添加分类")}</Button>
+      </form> : <p className="text-sm text-muted-foreground">{t("当前只能查看分类。")}</p>}
       <div className="space-y-3">
-        <div className="rounded-lg border bg-muted/30 px-3 py-2 font-semibold">总仓库</div>
+        <div className="rounded-lg border bg-muted/30 px-3 py-2 font-semibold">{t("总仓库")}</div>
         {ROOTS.map((root) => {
           const rootGroup = groups.find((group) => group.id === root.id);
           return <div key={root.id} className="space-y-1">
             <div className="flex min-h-11 items-center gap-2 rounded-md border bg-card px-3">
               <Folder className="h-4 w-4 text-muted-foreground" />
-              <span className="flex-1 text-sm font-semibold">{rootGroup?.name ?? root.label}</span>
-              <span className="text-xs text-muted-foreground">仓库</span>
+              <span className="flex-1 text-sm font-semibold">{t(root.label)}</span>
+              <span className="text-xs text-muted-foreground">{t("仓库")}</span>
             </div>
-            {rootGroup ? groups.filter((group) => group.parent_id === rootGroup.id).sort((a, b) => a.name.localeCompare(b.name, "zh-CN")).map((group) => <WarehouseTreeBranch key={group.id} group={group} groups={groups} depth={1} onRename={renameGroup} onDelete={removeGroup}/>) : null}
+            {rootGroup ? groups.filter((group) => group.parent_id === rootGroup.id).sort((a, b) => a.name.localeCompare(b.name, locale)).map((group) => <WarehouseTreeBranch key={group.id} group={group} groups={groups} depth={1} writable={writable} busy={busy} onRename={renameGroup} onDelete={removeGroup}/>) : null}
           </div>;
         })}
       </div>
@@ -145,14 +155,17 @@ export function WarehouseTreeManager() {
   );
 }
 
-function WarehouseTreeBranch({ group, groups, depth, onRename, onDelete }: {
+function WarehouseTreeBranch({ group, groups, depth, writable, busy, onRename, onDelete }: {
   group: WarehouseGroup;
   groups: WarehouseGroup[];
   depth: number;
+  writable: boolean;
+  busy: boolean;
   onRename: (group: WarehouseGroup) => void;
   onDelete: (group: WarehouseGroup) => void;
 }) {
-  const children = groups.filter((item) => item.parent_id === group.id).sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+  const { t, locale } = useI18n();
+  const children = groups.filter((item) => item.parent_id === group.id).sort((a, b) => a.name.localeCompare(b.name, locale));
   const rootId = (() => {
     let current: WarehouseGroup | undefined = group;
     const seen = new Set<string>();
@@ -173,10 +186,10 @@ function WarehouseTreeBranch({ group, groups, depth, onRename, onDelete }: {
     <div className="flex min-h-10 items-center gap-2 rounded-md border bg-card px-3" style={{ marginLeft: `${depth * 20}px` }}>
       <Folder className="h-4 w-4 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate text-sm">{group.name}</span>
-      <span className="hidden text-xs text-muted-foreground sm:inline">{levelLabel}</span>
-      <Button size="sm" variant="ghost" onClick={() => onRename(group)}>重命名</Button>
-      <Button size="icon" variant="ghost" aria-label="删除分类" onClick={() => onDelete(group)}><Trash2 className="h-4 w-4"/></Button>
+      <span className="hidden text-xs text-muted-foreground sm:inline">{t(levelLabel)}</span>
+      {writable && <><Button disabled={busy} size="sm" variant="ghost" onClick={() => onRename(group)}>{t("重命名")}</Button>
+      <Button disabled={busy} size="icon" variant="ghost" aria-label={t("删除分类")} onClick={() => onDelete(group)}><Trash2 className="h-4 w-4"/></Button></>}
     </div>
-    {children.map((child) => <WarehouseTreeBranch key={child.id} group={child} groups={groups} depth={depth + 1} onRename={onRename} onDelete={onDelete}/>) }
+    {children.map((child) => <WarehouseTreeBranch key={child.id} group={child} groups={groups} depth={depth + 1} writable={writable} busy={busy} onRename={onRename} onDelete={onDelete}/>) }
   </div>;
 }

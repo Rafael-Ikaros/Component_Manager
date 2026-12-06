@@ -105,6 +105,7 @@ import com.componentvault.android.ui.theme.vaultAccentColors
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.componentvault.android.data.ServerAccountLogin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -259,25 +260,36 @@ internal fun SettingsContent(
     var autoSyncEnabled by rememberSaveable(syncConfiguration.autoSyncEnabled) {
         mutableStateOf(syncConfiguration.autoSyncEnabled)
     }
-    var accountLoginMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var accountLoginStatus by rememberSaveable { mutableStateOf<Int?>(null) }
+    var accountLoginError by rememberSaveable { mutableStateOf<String?>(null) }
+    val accountLoginMessage = accountLoginError ?: accountLoginStatus?.let { stringResource(it) }
+    val accountLoginIsError = accountLoginError != null ||
+        accountLoginStatus == R.string.settings_account_login_failed ||
+        accountLoginStatus == R.string.settings_account_server_required
     var accountLoginBusy by remember { mutableStateOf(false) }
     val accountLoginScope = rememberCoroutineScope()
     val loginWithAccount: (String, String) -> Unit = { username, password ->
         if (accountLoginBusy) Unit else if (serverUrl.isBlank()) {
-            accountLoginMessage = "请先填写服务器地址。"
+            accountLoginError = null
+            accountLoginStatus = R.string.settings_account_server_required
         } else {
             accountLoginBusy = true
-            accountLoginMessage = "正在验证账户…"
+            accountLoginError = null
+            accountLoginStatus = R.string.settings_account_verifying
             accountLoginScope.launch {
                 try {
                     val issuedToken = withContext(Dispatchers.IO) {
-                        ServerAccountLogin.issueDeviceToken(serverUrl, username, password)
+                        ServerAccountLogin.issueDeviceToken(context, serverUrl, username, password)
                     }
                     apiToken = issuedToken
                     onSaveSyncSettings(serverUrl, issuedToken, autoSyncEnabled, externalServerUrl)
-                    accountLoginMessage = "账户验证成功，已绑定当前 Android 设备。"
+                    accountLoginStatus = R.string.settings_account_bound
+                } catch (cancellation: CancellationException) {
+                    accountLoginStatus = null
+                    throw cancellation
                 } catch (error: Exception) {
-                    accountLoginMessage = error.message ?: "账户登录失败。"
+                    accountLoginError = error.message
+                    accountLoginStatus = R.string.settings_account_login_failed
                 } finally {
                     accountLoginBusy = false
                 }
@@ -413,6 +425,7 @@ internal fun SettingsContent(
                         apiToken = apiToken,
                         onApiTokenChange = { apiToken = it },
                         accountLoginMessage = accountLoginMessage,
+                        accountLoginIsError = accountLoginIsError,
                         accountLoginBusy = accountLoginBusy,
                         onLoginWithAccount = loginWithAccount,
                         autoSyncEnabled = autoSyncEnabled,
@@ -1150,6 +1163,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
     apiToken: String,
     onApiTokenChange: (String) -> Unit,
     accountLoginMessage: String?,
+    accountLoginIsError: Boolean,
     accountLoginBusy: Boolean,
     onLoginWithAccount: (String, String) -> Unit,
     autoSyncEnabled: Boolean,
@@ -1220,14 +1234,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                 var accountPassword by rememberSaveable { mutableStateOf("") }
                 var showPassword by rememberSaveable { mutableStateOf(false) }
                 SettingsFormSection(
-                    title = "账户密码登录",
-                    supporting = "使用服务器管理员或普通用户账户登录。服务器会签发可独立撤销的当前设备凭据。",
+                    title = stringResource(R.string.settings_account_sign_in),
+                    supporting = stringResource(R.string.settings_account_sign_in_help),
                 ) {
                     SettingsTextField(
                         value = accountUsername,
                         onValueChange = { accountUsername = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("用户名") },
+                        label = { Text(stringResource(R.string.settings_account_username)) },
                         singleLine = true,
                         enabled = !accountLoginBusy,
                     )
@@ -1235,23 +1249,29 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
                         value = accountPassword,
                         onValueChange = { accountPassword = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("密码") },
+                        label = { Text(stringResource(R.string.settings_account_password)) },
                         singleLine = true,
                         enabled = !accountLoginBusy,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { showPassword = !showPassword }) {
-                            Text(if (showPassword) "隐藏密码" else "显示密码")
+                            Text(stringResource(if (showPassword) R.string.settings_account_hide_password else R.string.settings_account_show_password))
                         }
                         Button(
                             enabled = !accountLoginBusy && serverUrl.isNotBlank() && accountUsername.isNotBlank() && accountPassword.isNotBlank(),
                             onClick = { onLoginWithAccount(accountUsername, accountPassword); accountPassword = "" },
-                        ) { Text(if (accountLoginBusy) "正在登录…" else "登录并绑定设备") }
+                        ) { Text(stringResource(if (accountLoginBusy) R.string.settings_account_signing_in else R.string.settings_account_link_device)) }
                     }
-                    accountLoginMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    accountLoginMessage?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (accountLoginIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Text(
-                        text = if (apiToken.isNotBlank()) "当前设备已配置账户凭据。可在 Web 账户管理中查看或撤销设备令牌。" else "尚未登录。登录后才能执行账户同步；本机 PACK 备份和恢复可离线使用。",
+                        text = stringResource(if (apiToken.isNotBlank()) R.string.settings_account_connected_help else R.string.settings_account_disconnected_help),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

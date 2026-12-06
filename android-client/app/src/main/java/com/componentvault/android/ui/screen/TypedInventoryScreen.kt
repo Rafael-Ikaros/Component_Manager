@@ -3,6 +3,7 @@ package com.componentvault.android.ui.screen
 import com.componentvault.android.R
 
 import android.content.ContentValues
+import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -19,8 +20,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,11 +64,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -86,8 +90,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -99,6 +106,7 @@ import com.componentvault.android.data.enqueueEntity
 import com.componentvault.android.data.randomId
 import com.componentvault.android.data.utcNow
 import com.componentvault.android.model.ComponentLabelSeed
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -139,6 +147,21 @@ private data class TypedInventorySnapshot(
     val partParents: List<Pair<String, String>>,
     val filamentParents: List<Pair<String, String>>,
 )
+
+// A canceled Compose effect can still be finishing synchronous SQLite work on IO.
+// Keep the helper alive for the whole operation, including its last cursor or transaction.
+private suspend fun <T> withTypedInventoryDatabase(
+    context: Context,
+    writable: Boolean = false,
+    operation: (SQLiteDatabase) -> T,
+): T = withContext(Dispatchers.IO) {
+    val helper = InventoryDatabaseHelper(context.applicationContext)
+    try {
+        operation(if (writable) helper.writableDatabase else helper.readableDatabase)
+    } finally {
+        helper.close()
+    }
+}
 
 /**
  * Filament materials are shared values across brands, while parts storage slots
@@ -249,11 +272,12 @@ internal fun TypedInventoryScreen(
     onPrintGroupLabel: (String, String) -> Unit = { _, _ -> },
     onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
     onInventoryChanged: () -> Unit = {},
-    onDockActionChange: ((() -> Unit)?) -> Unit = {},
+    dockAddRequested: Boolean = false,
+    onDockAddHandled: () -> Unit = {},
+    snackbarHostState: SnackbarHostState,
 ) {
     val text = rememberFeatureText()
     val context = LocalContext.current
-    val helper = remember { InventoryDatabaseHelper(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val showFilament = inventoryType == "filament"
     var refresh by remember { mutableIntStateOf(0) }
@@ -279,7 +303,6 @@ internal fun TypedInventoryScreen(
     var detailFilament by remember { mutableStateOf<LocalFilament?>(null) }
     var detailPart by remember { mutableStateOf<LocalMiscItem?>(null) }
     var recentTypedMovements by remember { mutableStateOf(emptyList<LocalTypedMovement>()) }
-    var message by remember { mutableStateOf<String?>(null) }
 
     val onAddOrImport = remember(showFilament) {
         {
@@ -287,9 +310,11 @@ internal fun TypedInventoryScreen(
             else { editingFilament = null; editingPart = null; editorVisible = true }
         }
     }
-    DisposableEffect(dockAction, onDockActionChange, onAddOrImport) {
-        onDockActionChange(onAddOrImport.takeIf { dockAction })
-        onDispose { onDockActionChange(null) }
+    LaunchedEffect(dockAddRequested) {
+        if (dockAddRequested) {
+            onDockAddHandled()
+            onAddOrImport()
+        }
     }
 
     LaunchedEffect(inventoryType) {
@@ -299,11 +324,8 @@ internal fun TypedInventoryScreen(
         childFilterMenu = false
     }
 
-    DisposableEffect(helper) { onDispose { helper.close() } }
-
     LaunchedEffect(refresh) {
-        val snapshot = withContext(Dispatchers.IO) {
-            val db = helper.readableDatabase
+        val snapshot = withTypedInventoryDatabase(context) { db ->
             val loadedFilaments = mutableListOf<LocalFilament>()
             db.rawQuery(
                 "SELECT id,material,brand,color_name,color_hex,color_stops_json,remaining_weight_g,initial_weight_g,min_stock_g,diameter_mm,sku,spool_weight_g,note,group_id FROM filament_inventory WHERE deleted=0 ORDER BY brand,material,color_name",
@@ -327,16 +349,6 @@ internal fun TypedInventoryScreen(
                     c.getString(5), c.getString(6), c.getInt(7), c.getString(8),
                 )
             }
-            val loadedPaths = linkedMapOf<String, String>()
-            db.rawQuery(
-                "SELECT leaf.id,root.name,first_level.name,leaf.name FROM inventory_groups leaf " +
-                    "JOIN inventory_groups first_level ON first_level.id=leaf.parent_id AND first_level.deleted=0 " +
-                    "JOIN inventory_groups root ON root.id=first_level.parent_id AND root.deleted=0 " +
-                    "WHERE leaf.deleted=0 AND leaf.inventory_type='misc' AND first_level.inventory_type='misc'",
-                null,
-            ).use { c ->
-                while (c.moveToNext()) loadedPaths[c.getString(0)] = "${c.getString(1)} / ${c.getString(2)} / ${c.getString(3)}"
-            }
             val loadedPartOptions = WarehouseTreeRepository.options(db, WarehouseTreeRepository.PARTS_ROOT_ID)
             val loadedFilamentOptions = WarehouseTreeRepository.options(db, WarehouseTreeRepository.FILAMENT_ROOT_ID)
             val loadedPartParents = WarehouseTreeRepository.parentOptions(db, WarehouseTreeRepository.PARTS_ROOT_ID)
@@ -344,7 +356,7 @@ internal fun TypedInventoryScreen(
             TypedInventorySnapshot(
                 filaments = loadedFilaments,
                 parts = loadedParts,
-                groupPaths = loadedPaths,
+                groupPaths = (loadedPartOptions + loadedFilamentOptions).associate { it.id to it.path },
                 partGroups = loadedPartOptions,
                 filamentGroups = loadedFilamentOptions,
                 partParents = loadedPartParents,
@@ -369,8 +381,8 @@ internal fun TypedInventoryScreen(
     LaunchedEffect(detailFilament?.id, detailPart?.id, refresh) {
         val selectedId = detailFilament?.id ?: detailPart?.id
         val selectedType = if (detailFilament != null) "filament" else "misc"
-        recentTypedMovements = if (selectedId.isNullOrBlank()) emptyList() else withContext(Dispatchers.IO) {
-            helper.readableDatabase.rawQuery(
+        recentTypedMovements = if (selectedId.isNullOrBlank()) emptyList() else withTypedInventoryDatabase(context) { db ->
+            db.rawQuery(
                 "SELECT id,movement_type,quantity,unit,reason,COALESCE(note,''),happened_at," +
                     "source_group_id,destination_group_id " +
                     "FROM typed_inventory_movements WHERE inventory_type=? AND item_id=? AND deleted=0 " +
@@ -392,32 +404,36 @@ internal fun TypedInventoryScreen(
         action: (SQLiteDatabase) -> Unit,
         onDone: (() -> Unit)? = null,
         onError: ((String) -> Unit)? = null,
+        successMessage: String = text.get(R.string.feature_saved_locally_changes_have_been_queued_for_sync_0),
     ) {
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    helper.writableDatabase.use { db ->
-                        db.beginTransaction()
-                        try {
-                            action(db)
-                            db.setTransactionSuccessful()
-                        } finally {
-                            db.endTransaction()
-                        }
+                withTypedInventoryDatabase(context, writable = true) { db ->
+                    db.beginTransaction()
+                    try {
+                        action(db)
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
                     }
                 }
-                message = text.get(R.string.feature_saved_locally_changes_have_been_queued_for_sync_0)
-                refresh++
-                onInventoryChanged()
-                onDone?.invoke()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (error: Exception) {
                 val details = error.message ?: text.get(R.string.feature_inventory_operation_failed_1)
-                message = details
-                onError?.invoke(details)
+                if (onError != null) onError(details)
+                else snackbarHostState.showSnackbar(details, withDismissAction = true)
+                return@launch
             }
+            refresh++
+            onInventoryChanged()
+            onDone?.invoke()
+            snackbarHostState.showSnackbar(successMessage, withDismissAction = true)
         }
     }
 
+    // The query includes every non-deleted spool, including those with 0 g remaining.
+    // Unassigned legacy spools stay in the unfiltered list and supply no category option.
     val currentFilamentGroupIds = remember(filaments) {
         filaments.mapNotNull { it.groupId }.toSet()
     }
@@ -470,17 +486,11 @@ internal fun TypedInventoryScreen(
         }.map { it.uppercase(Locale.ROOT) }.toSet()
     }
 
-    Box(Modifier.fillMaxSize().padding(contentPadding)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            message?.let {
-                Text(
-                    it,
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-            }
-
+    Box(Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding).imePadding()) {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = inventoryContentEdge(), vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -498,6 +508,7 @@ internal fun TypedInventoryScreen(
                         Text(
                             "${if (showFilament) text.get(R.string.feature_brand_4) else text.get(R.string.feature_shelf_5)}: ${selectedParentName ?: text.get(R.string.feature_all_6)}",
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     DropdownMenu(expanded = parentFilterMenu, onDismissRequest = { parentFilterMenu = false }) {
@@ -520,6 +531,7 @@ internal fun TypedInventoryScreen(
                         Text(
                             "${if (showFilament) text.get(R.string.feature_material_9) else text.get(R.string.feature_storage_slot_10)}: ${selectedChildName ?: text.get(R.string.feature_all_6)}",
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     DropdownMenu(expanded = childFilterMenu, onDismissRequest = { childFilterMenu = false }) {
@@ -540,8 +552,8 @@ internal fun TypedInventoryScreen(
                     item.brand.takeIf(String::isNotBlank) ?: text.get(R.string.feature_unassigned_brand_13)
                 }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 126.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    columns = GridCells.Adaptive(minSize = 126.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
+                    modifier = Modifier.fillMaxSize().testTag("typed_inventory_filament_grid"),
                     contentPadding = PaddingValues(bottom = if (dockAction) 16.dp else 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -799,20 +811,24 @@ internal fun TypedInventoryScreen(
                         }
                     }
                 }, onDone = {
-                    message = text.get(R.string.feature_imported_value_spools_as_separate_inventory_records_41, scannedDrafts.size)
                     complete(null)
-                }, onError = { error -> complete(error) })
+                }, onError = { error -> complete(error) },
+                    successMessage = text.get(R.string.feature_imported_value_spools_as_separate_inventory_records_41, scannedDrafts.size),
+                )
             },
         )
     }
 
     if (editorVisible) {
+        var saveError by remember { mutableStateOf<String?>(null) }
         TypedInventoryEditorDialog(
             type = inventoryType,
             filament = editingFilament,
             part = editingPart,
+            saveError = saveError,
             onDismiss = { editorVisible = false; editingFilament = null; editingPart = null },
             onSubmit = { rows ->
+                saveError = null
                 val now = utcNow()
                 mutate({ db ->
                     rows.forEach { row ->
@@ -825,8 +841,8 @@ internal fun TypedInventoryScreen(
                             val brand = path.firstLevelName
                             val material = path.leafName
                             val previous = row.editId?.let { id ->
-                                db.rawQuery("SELECT remaining_weight_g FROM filament_inventory WHERE id=? AND deleted=0", arrayOf(id))
-                                    .use { c -> check(c.moveToFirst()); c.getString(0).toBigDecimal() }
+                                db.rawQuery("SELECT remaining_weight_g,group_id FROM filament_inventory WHERE id=? AND deleted=0", arrayOf(id))
+                                    .use { c -> check(c.moveToFirst()); c.getString(0).toBigDecimal() to c.getString(1) }
                             }
                             val id = row.editId ?: "filament-${randomId()}"
                             db.insertWithOnConflict("filament_inventory", null, ContentValues().apply {
@@ -841,13 +857,14 @@ internal fun TypedInventoryScreen(
                             }, SQLiteDatabase.CONFLICT_REPLACE)
                             enqueueEntity(db, "filament", id, now)
                             val next = row.remainingWeight.toBigDecimal()
-                            if (previous == null || previous != next) {
+                            if (previous == null || previous.first.compareTo(next) != 0) {
                                 val movementId = "move-${randomId()}"
                                 db.insertOrThrow("typed_inventory_movements", null, ContentValues().apply {
                                     put("id", movementId); put("inventory_type", "filament"); put("item_id", id)
                                     put("movement_type", if (previous == null) "inbound" else "adjustment")
-                                    put("quantity", if (previous == null) next.stripTrailingZeros().toPlainString() else (next - previous).stripTrailingZeros().toPlainString())
+                                    put("quantity", (next - (previous?.first ?: BigDecimal.ZERO)).stripTrailingZeros().toPlainString())
                                     put("unit", "g"); put("reason", if (previous == null) text.get(R.string.feature_initial_filament_stock_44) else text.get(R.string.feature_remaining_weight_adjusted_when_editing_filament_45))
+                                    put("source_group_id", previous?.second); put("destination_group_id", groupId)
                                     put("happened_at", now); put("updated_at", now); put("deleted", 0)
                                 })
                                 enqueueEntity(db, "typed_inventory_movement", movementId, now)
@@ -881,23 +898,28 @@ internal fun TypedInventoryScreen(
                             }
                         }
                     }
-                }, onDone = { editorVisible = false; editingFilament = null; editingPart = null })
+                }, onDone = { editorVisible = false; editingFilament = null; editingPart = null },
+                    onError = { saveError = it },
+                )
             },
         )
     }
 
     movementFilament?.let { item ->
+        var movementError by remember(item.id) { mutableStateOf<String?>(null) }
         FilamentMovementDialog(
             item = item,
+            error = movementError,
             onDismiss = { movementFilament = null },
             onMovement = { amount, movementType, reason, note ->
+                movementError = null
                 val entered = amount.toBigDecimalOrNull()
                 val valid = when (movementType) {
                     "adjustment" -> entered != null && entered.compareTo(BigDecimal.ZERO) != 0
                     else -> entered != null && entered > BigDecimal.ZERO
                 }
                 if (!valid || entered == null) {
-                    message = text.get(R.string.feature_enter_a_valid_weight_change_g_adjustments_may_be_positive_or_negat_52)
+                    movementError = text.get(R.string.feature_enter_a_valid_weight_change_g_adjustments_may_be_positive_or_negat_52)
                 } else {
                     val delta = if (movementType == "outbound") entered.abs().negate() else entered
                     val now = utcNow()
@@ -928,24 +950,27 @@ internal fun TypedInventoryScreen(
                             put("happened_at", now); put("updated_at", now); put("deleted", 0)
                         })
                         enqueueEntity(db, "typed_inventory_movement", movementId, now)
-                    }, onDone = { movementFilament = null })
+                    }, onDone = { movementFilament = null }, onError = { movementError = it })
                 }
             },
         )
     }
 
     movementPart?.let { item ->
+        var movementError by remember(item.id) { mutableStateOf<String?>(null) }
         MiscMovementDialog(
             item = item,
+            error = movementError,
             onDismiss = { movementPart = null },
             onMovement = { amount, movementType, reason, note ->
+                movementError = null
                 val entered = amount.toIntOrNull()
                 val valid = when (movementType) {
                     "adjustment" -> entered != null && entered != 0
                     else -> entered != null && entered > 0
                 }
                 if (!valid || entered == null) {
-                    message = text.get(R.string.feature_enter_a_valid_integer_change_adjustments_may_be_positive_or_negati_56)
+                    movementError = text.get(R.string.feature_enter_a_valid_integer_change_adjustments_may_be_positive_or_negati_56)
                 } else {
                     val delta = when (movementType) {
                         "inbound" -> entered
@@ -972,7 +997,7 @@ internal fun TypedInventoryScreen(
                             put("happened_at", now); put("updated_at", now); put("deleted", 0)
                         })
                         enqueueEntity(db, "typed_inventory_movement", movementId, now)
-                    }, onDone = { movementPart = null })
+                    }, onDone = { movementPart = null }, onError = { movementError = it })
                 }
             },
         )
@@ -1002,12 +1027,12 @@ private fun TypedInventoryEditorDialog(
     type: String,
     filament: LocalFilament?,
     part: LocalMiscItem?,
+    saveError: String?,
     onDismiss: () -> Unit,
     onSubmit: (List<TypedInventoryImportRow>) -> Unit,
 ) {
     val text = rememberFeatureText()
     val context = LocalContext.current
-    val helper = remember(context) { InventoryDatabaseHelper(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val isFilament = type == "filament"
     val rootId = if (isFilament) WarehouseTreeRepository.FILAMENT_ROOT_ID else WarehouseTreeRepository.PARTS_ROOT_ID
@@ -1039,13 +1064,9 @@ private fun TypedInventoryEditorDialog(
     var error by remember { mutableStateOf<String?>(null) }
     var showColorPicker by remember { mutableStateOf(false) }
 
-    DisposableEffect(helper) { onDispose { helper.close() } }
-
     suspend fun reloadOptions(selectGroupId: String? = null, selectParent: String? = null): List<WarehouseTreeRepository.GroupOption> {
-        val loaded = withContext(Dispatchers.IO) {
-            helper.readableDatabase.use { db ->
-                WarehouseTreeRepository.parentOptions(db, rootId) to WarehouseTreeRepository.options(db, rootId)
-            }
+        val loaded = withTypedInventoryDatabase(context) { db ->
+            WarehouseTreeRepository.parentOptions(db, rootId) to WarehouseTreeRepository.options(db, rootId)
         }
         parentOptions = loaded.first
         groupOptions = loaded.second
@@ -1055,7 +1076,7 @@ private fun TypedInventoryEditorDialog(
     }
 
     LaunchedEffect(type, filament?.groupId, part?.groupId) {
-        var loadedOptions = reloadOptions()
+        val loadedOptions = reloadOptions()
         val savedGroupId = filament?.groupId ?: part?.groupId
         if (!savedGroupId.isNullOrBlank()) {
             val current = loadedOptions.firstOrNull { it.id == savedGroupId }
@@ -1078,15 +1099,13 @@ private fun TypedInventoryEditorDialog(
         }
         scope.launch {
             try {
-                val createdId = withContext(Dispatchers.IO) {
-                    helper.writableDatabase.use { db ->
-                        db.beginTransaction()
-                        try {
-                            val id = WarehouseTreeRepository.createMiscGroup(db, rootId, parentId, label)
-                            db.setTransactionSuccessful()
-                            id
-                        } finally { db.endTransaction() }
-                    }
+                val createdId = withTypedInventoryDatabase(context, writable = true) { db ->
+                    db.beginTransaction()
+                    try {
+                        val id = WarehouseTreeRepository.createMiscGroup(db, rootId, parentId, label)
+                        db.setTransactionSuccessful()
+                        id
+                    } finally { db.endTransaction() }
                 }
                 val level = creatingLevel
                 newGroupName = ""
@@ -1097,6 +1116,8 @@ private fun TypedInventoryEditorDialog(
                 } else {
                     reloadOptions(selectGroupId = createdId)
                 }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (failure: Exception) {
                 error = failure.message ?: text.get(R.string.feature_could_not_create_category_61)
             }
@@ -1104,8 +1125,8 @@ private fun TypedInventoryEditorDialog(
     }
 
     AlertDialog(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 18.dp),
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 18.dp),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         shape = RoundedCornerShape(18.dp),
         onDismissRequest = { photoSession.finish(imageUrl, false); onDismiss() },
         title = { Text(when {
@@ -1116,7 +1137,7 @@ private fun TypedInventoryEditorDialog(
         }) },
         text = {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(if (isFilament) text.get(R.string.feature_select_the_brand_and_material_separately_you_can_create_missing_en_66) else text.get(R.string.feature_select_first_and_second_level_parts_categories_you_can_create_miss_67), style = MaterialTheme.typography.bodySmall)
@@ -1229,7 +1250,7 @@ private fun TypedInventoryEditorDialog(
                         label = { Text(if (isFilament) text.get(R.string.feature_color_thex_tinitial_weight_tremaining_tdiameter_tid_tempty_spool_w_105) else text.get(R.string.feature_name_tid_tquantity_tunit_tlegacy_image_column_ignored_tdescription_106)) },
                     )
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
@@ -1237,6 +1258,7 @@ private fun TypedInventoryEditorDialog(
                 enabled = chosen != null && (bulkText.isNotBlank() || name.isNotBlank()) &&
                     (!isFilament || bulkText.isNotBlank() || colorHex.matches(Regex("^#[0-9A-Fa-f]{6}$"))),
                 onClick = {
+                    error = null
                     try {
                         val rows = if (filament != null || part != null || bulkText.isBlank()) {
                             listOf(TypedInventoryImportRow(
@@ -1362,7 +1384,7 @@ private fun FilamentTile(
             item.minimum.toBigDecimal() > BigDecimal.ZERO && item.remaining.toBigDecimal() <= item.minimum.toBigDecimal()
         }.getOrDefault(false)
         Card(
-            modifier = Modifier.fillMaxWidth().height(76.dp).combinedClickable(
+            modifier = Modifier.fillMaxWidth().combinedClickable(
                 onClick = onOpenDetail,
                 onLongClick = { menu = true },
             ),
@@ -1371,7 +1393,8 @@ private fun FilamentTile(
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(
-                Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(8.dp)),
+                Modifier.fillMaxWidth().heightIn(min = 76.dp).height(IntrinsicSize.Min)
+                    .padding(3.dp).clip(RoundedCornerShape(8.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Keep the filament's true color as a dedicated swatch instead of
@@ -1388,11 +1411,15 @@ private fun FilamentTile(
                     horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(item.material, color = infoText, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                    Text(item.color, color = infoText, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text(item.material, color = infoText, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item.color, color = infoText, style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(remainingPercent, color = infoText, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        if (low) Text(text.get(R.string.feature_low_stock_125), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                        Text(remainingPercent, color = infoText, style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (low) Text(text.get(R.string.feature_low_stock_125), color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 FilamentRemainingIndicator(
@@ -1463,6 +1490,7 @@ private fun FilamentRemainingIndicator(
 @Composable
 private fun FilamentMovementDialog(
     item: LocalFilament,
+    error: String?,
     onDismiss: () -> Unit,
     onMovement: (String, String, String, String) -> Unit,
 ) {
@@ -1476,7 +1504,8 @@ private fun FilamentMovementDialog(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(
-            Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(text.get(R.string.feature_filament_stock_change_55), style = MaterialTheme.typography.titleLarge)
@@ -1511,6 +1540,7 @@ private fun FilamentMovementDialog(
             )
             OutlinedTextField(text.displayStockReason(reason), { reason = it }, label = { Text(text.get(R.string.feature_reason_138)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(note, { note = it }, label = { Text(text.get(R.string.feature_note_optional_95)) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Button(onClick = { onMovement(amount, movementType, reason, note) }, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_save_stock_change_139)) }
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text(text.get(R.string.feature_cancel_119)) }
         }
@@ -1662,8 +1692,10 @@ private fun PartInventoryCard(
             ) {
                 PartImagePreview(item.imageMarker, Modifier.size(54.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    Text(locationName?.let(text::displayGroupPath) ?: text.get(R.string.feature_unassigned_category_15), style = MaterialTheme.typography.bodySmall, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(locationName?.let(text::displayGroupPath) ?: text.get(R.string.feature_unassigned_category_15),
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     item.sku?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1728,6 +1760,7 @@ private fun PartImagePreview(marker: String?, modifier: Modifier = Modifier.size
 @Composable
 private fun MiscMovementDialog(
     item: LocalMiscItem,
+    error: String?,
     onDismiss: () -> Unit,
     onMovement: (String, String, String, String) -> Unit,
 ) {
@@ -1741,7 +1774,8 @@ private fun MiscMovementDialog(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(
-            Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(text.get(R.string.feature_parts_stock_change_58), style = MaterialTheme.typography.titleLarge)
@@ -1771,6 +1805,7 @@ private fun MiscMovementDialog(
             )
             OutlinedTextField(text.displayStockReason(reason), { reason = it }, label = { Text(text.get(R.string.feature_reason_138)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(note, { note = it }, label = { Text(text.get(R.string.feature_note_optional_95)) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Button(onClick = { onMovement(amount, movementType, reason, note) }, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_save_stock_change_139)) }
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text(text.get(R.string.feature_cancel_119)) }
         }
@@ -1812,11 +1847,11 @@ private fun TypedInventoryDetailDialog(
         ) {
             Column(Modifier.fillMaxSize()) {
                 TopAppBar(
-                    title = { Text(title, maxLines = 1) },
+                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { TextButton(onClick = onDismiss) { Text(text.get(R.string.feature_back_155)) } },
                 )
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("typed_inventory_detail_list"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
