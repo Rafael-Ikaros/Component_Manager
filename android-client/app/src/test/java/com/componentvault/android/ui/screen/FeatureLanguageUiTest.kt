@@ -36,6 +36,7 @@ import kotlin.test.*
 class FeatureLanguageUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private var language by mutableStateOf("en")
+    private var registeredInventoryDockAction by mutableStateOf<(() -> Unit)?>(null)
 
     @Composable private fun Localized(content: @Composable () -> Unit) {
         val base = LocalContext.current
@@ -48,6 +49,48 @@ class FeatureLanguageUiTest {
         }
     }
 
+    private fun setTypedInventoryWithBottomDock(inventoryType: String) {
+        registeredInventoryDockAction = null
+        val destination = if (inventoryType == "filament") InventoryDestination.FilamentInventory
+            else InventoryDestination.PartsInventory
+        compose.setContent {
+            Localized {
+                val updateDockAction: ((() -> Unit)?) -> Unit = remember {
+                    { action -> registeredInventoryDockAction = action }
+                }
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    Box(Modifier.weight(1f)) {
+                        TypedInventoryScreen(
+                            contentPadding = PaddingValues(),
+                            inventoryType = inventoryType,
+                            dockAction = true,
+                            onDockActionChange = updateDockAction,
+                        )
+                    }
+                    InventoryBottomNavigationDock(
+                        destination = destination,
+                        onDestinationChange = {},
+                        action = registeredInventoryDockAction,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun assertDockInventoryActionUsesFullWidthStyle() {
+        val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val dockBounds = compose.onNodeWithTag("inventory_bottom_navigation_dock")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val buttonBounds = compose.onNodeWithTag("inventory_add_import_dock_button")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(buttonBounds.width > rootBounds.width * 0.8f,
+            "Typed-inventory action should span the same near-full width as the component-inventory dock")
+        assertTrue(buttonBounds.height >= 48f * compose.activity.resources.displayMetrics.density * 0.9f,
+            "Typed-inventory dock action should retain the component-inventory button height")
+        assertTrue(dockBounds.width >= rootBounds.width * 0.95f && dockBounds.height > buttonBounds.height,
+            "Typed-inventory action should sit in the shared full-width background area with bottom navigation")
+    }
+
     private fun assertNoChineseChrome() {
         compose.onAllNodes(hasText(""), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }
@@ -55,9 +98,11 @@ class FeatureLanguageUiTest {
     }
 
     @Test fun filamentInventoryAndImportChoicesAreEnglish() {
-        compose.setContent { Localized { TypedInventoryScreen(PaddingValues(), "filament") } }
+        setTypedInventoryWithBottomDock("filament")
+        compose.waitUntil(5_000) { registeredInventoryDockAction != null }
+        assertDockInventoryActionUsesFullWidthStyle()
         compose.onNodeWithText("Search filament, brand, color or SKU").assertExists()
-        compose.onNodeWithText("Import", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Choose import method").assertExists()
         compose.onNodeWithText("Batch RFID import").assertExists()
         compose.onNodeWithText("Manual import").performClick()
@@ -68,9 +113,11 @@ class FeatureLanguageUiTest {
     }
 
     @Test fun partsEditorIsEnglishAndUpdatesWhenLanguageChanges() {
-        compose.setContent { Localized { TypedInventoryScreen(PaddingValues(), "misc") } }
+        setTypedInventoryWithBottomDock("misc")
+        compose.waitUntil(5_000) { registeredInventoryDockAction != null }
+        assertDockInventoryActionUsesFullWidthStyle()
         compose.onNodeWithText("Search parts, SKU or description").assertExists()
-        compose.onNodeWithText("Import", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Import parts").assertExists()
         compose.onNodeWithText("pcs").assertExists()
         assertNoChineseChrome()

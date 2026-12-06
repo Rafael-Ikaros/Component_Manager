@@ -23,10 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -290,6 +289,20 @@ internal fun ComponentVaultAppShellContent(
     val navigationType = if (usesBottomNavigation) NavigationSuiteType.None else adaptiveNavigationType
     val dockInventoryAction = usesBottomNavigation && layoutMode.widthClass == InventoryWidthClass.Compact
     val showInventoryAction = destination == InventoryDestination.Inventory && !inventorySelectionMode.value
+    // Typed-inventory screens own the action state (manual editor / import chooser), while
+    // the shell owns the shared bottom dock so every inventory page gets the same background,
+    // navigation inset, spacing and navigation-bar layout.
+    val typedInventoryDockAction = remember { mutableStateOf<(() -> Unit)?>(null) }
+    val setTypedInventoryDockAction: ((() -> Unit)?) -> Unit = remember {
+        { action -> typedInventoryDockAction.value = action }
+    }
+    val bottomDockAction = when {
+        !dockInventoryAction -> null
+        destination == InventoryDestination.Inventory && showInventoryAction -> onAddComponent
+        destination == InventoryDestination.FilamentInventory || destination == InventoryDestination.PartsInventory ->
+            typedInventoryDockAction.value
+        else -> null
+    }
     val navigationItemColors = NavigationSuiteDefaults.itemColors(
         navigationRailItemColors = NavigationRailItemDefaults.colors(
             indicatorColor = colors.primaryContainer,
@@ -318,32 +331,16 @@ internal fun ComponentVaultAppShellContent(
             topBar = topBar,
             bottomBar = {
                 if (showPhoneNavigation) {
-                    Column(Modifier.fillMaxWidth().background(colors.background)
-                        .windowInsetsPadding(WindowInsets.navigationBars)) {
-                        if (dockInventoryAction && showInventoryAction) {
-                            Button(
-                                onClick = onAddComponent,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 8.dp)
-                                    .heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(15.dp),
-                            ) {
-                                Icon(painterResource(R.drawable.v2_plus), contentDescription = null, modifier = Modifier.size(17.dp))
-                                Text(stringResource(R.string.shell_add_import), Modifier.padding(start = 6.dp))
-                            }
-                        }
-                        VaultBottomNavigation(destination, onDestinationChange)
-                    }
+                    InventoryBottomNavigationDock(
+                        destination = destination,
+                        onDestinationChange = onDestinationChange,
+                        action = bottomDockAction,
+                    )
                 }
             },
             floatingActionButton = {
                 if (!dockInventoryAction && showInventoryAction) {
-                    ExtendedFloatingActionButton(
-                        onClick = onAddComponent,
-                        text = { Text(stringResource(R.string.shell_add_import)) },
-                        icon = { Icon(painterResource(R.drawable.v2_plus), contentDescription = null) },
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    )
+                    InventoryAddImportFloatingActionButton(onClick = onAddComponent)
                 }
             },
             snackbarHost = { SnackbarHost(effectiveSnackbarHostState) },
@@ -359,6 +356,8 @@ internal fun ComponentVaultAppShellContent(
                         destination = destination,
                         inventorySelectionMode = inventorySelectionMode,
                         layoutMode = layoutMode,
+                        dockInventoryAction = dockInventoryAction,
+                        onDockActionChange = setTypedInventoryDockAction,
                         onQueryChange = onQueryChange,
                         onStockFilterChange = onStockFilterChange,
                         onCategoryChange = onCategoryChange,
@@ -447,6 +446,29 @@ internal fun VaultScreenHeader(
     }
 }
 
+/**
+ * The shared phone bottom dock used by component, filament and parts inventory pages.
+ * Its background extends behind both the action button and system navigation inset, matching
+ * the component-inventory layout rather than overlaying an action on top of page content.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun InventoryBottomNavigationDock(
+    destination: InventoryDestination,
+    onDestinationChange: (InventoryDestination) -> Unit,
+    action: (() -> Unit)?,
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .testTag("inventory_bottom_navigation_dock"),
+    ) {
+        action?.let { InventoryAddImportDockButton(onClick = it) }
+        VaultBottomNavigation(destination, onDestinationChange)
+    }
+}
+
 @Composable
 internal fun VaultBottomNavigation(
     destination: InventoryDestination,
@@ -505,6 +527,8 @@ private fun ShellContent(
     destination: InventoryDestination,
     inventorySelectionMode: MutableState<Boolean>,
     layoutMode: InventoryLayoutMode,
+    dockInventoryAction: Boolean,
+    onDockActionChange: ((() -> Unit)?) -> Unit,
     onQueryChange: (String) -> Unit,
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
@@ -554,6 +578,8 @@ private fun ShellContent(
         InventoryDestination.FilamentInventory -> TypedInventoryScreen(
             contentPadding = contentPadding,
             inventoryType = "filament",
+            dockAction = dockInventoryAction,
+            onDockActionChange = onDockActionChange,
             onPrintGroupLabel = onPrintInventoryGroupLabel,
             onPrintTypedItemLabel = onPrintTypedItemLabel,
             onInventoryChanged = onTypedInventoryChanged,
@@ -562,6 +588,8 @@ private fun ShellContent(
         InventoryDestination.PartsInventory -> TypedInventoryScreen(
             contentPadding = contentPadding,
             inventoryType = "parts",
+            dockAction = dockInventoryAction,
+            onDockActionChange = onDockActionChange,
             onPrintGroupLabel = onPrintInventoryGroupLabel,
             onPrintTypedItemLabel = onPrintTypedItemLabel,
             onInventoryChanged = onTypedInventoryChanged,

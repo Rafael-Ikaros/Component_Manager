@@ -51,7 +51,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -155,6 +154,34 @@ internal fun typedInventoryChildFilterOptions(
     groups
 }
 
+/**
+ * Keep typed-inventory filter choices aligned with records that actually exist.
+ * The warehouse tree can intentionally contain empty categories for future stock;
+ * those nodes should not appear as selectable filters until an item uses them.
+ */
+internal fun typedInventoryExistingParentFilterOptions(
+    parentOptions: List<Pair<String, String>>,
+    groups: List<WarehouseTreeRepository.GroupOption>,
+    existingGroupIds: Set<String>,
+): List<Pair<String, String>> {
+    val existingParentIds = groups.asSequence()
+        .filter { it.id in existingGroupIds }
+        .map { it.parentId }
+        .toSet()
+    return parentOptions.filter { (id, _) -> id in existingParentIds }
+}
+
+/** Returns only in-use material nodes for filament filters; parts keep their full tree. */
+internal fun typedInventoryExistingChildFilterGroups(
+    isFilament: Boolean,
+    groups: List<WarehouseTreeRepository.GroupOption>,
+    existingGroupIds: Set<String>,
+): List<WarehouseTreeRepository.GroupOption> = if (isFilament) {
+    groups.filter { it.id in existingGroupIds }
+} else {
+    groups
+}
+
 internal fun typedInventoryChildFilterKey(
     isFilament: Boolean,
     group: WarehouseTreeRepository.GroupOption,
@@ -218,9 +245,11 @@ internal fun filamentRemainingFraction(remainingWeight: String, initialWeight: S
 internal fun TypedInventoryScreen(
     contentPadding: PaddingValues,
     inventoryType: String,
+    dockAction: Boolean = false,
     onPrintGroupLabel: (String, String) -> Unit = { _, _ -> },
     onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
     onInventoryChanged: () -> Unit = {},
+    onDockActionChange: ((() -> Unit)?) -> Unit = {},
 ) {
     val text = rememberFeatureText()
     val context = LocalContext.current
@@ -252,6 +281,16 @@ internal fun TypedInventoryScreen(
     var recentTypedMovements by remember { mutableStateOf(emptyList<LocalTypedMovement>()) }
     var message by remember { mutableStateOf<String?>(null) }
 
+    val onAddOrImport = remember(showFilament) {
+        {
+            if (showFilament) importChooserVisible = true
+            else { editingFilament = null; editingPart = null; editorVisible = true }
+        }
+    }
+    DisposableEffect(dockAction, onDockActionChange, onAddOrImport) {
+        onDockActionChange(onAddOrImport.takeIf { dockAction })
+        onDispose { onDockActionChange(null) }
+    }
 
     LaunchedEffect(inventoryType) {
         selectedParentFilter = ""
@@ -379,12 +418,32 @@ internal fun TypedInventoryScreen(
         }
     }
 
-    val activeGroupOptions = if (showFilament) filamentGroupOptions else partGroupOptions
-    val activeParentOptions = if (showFilament) filamentParentOptions else partParentOptions
+    val currentFilamentGroupIds = remember(filaments) {
+        filaments.mapNotNull { it.groupId }.toSet()
+    }
+    val activeGroupOptions = if (showFilament) {
+        typedInventoryExistingChildFilterGroups(true, filamentGroupOptions, currentFilamentGroupIds)
+    } else {
+        partGroupOptions
+    }
+    val activeParentOptions = if (showFilament) {
+        typedInventoryExistingParentFilterOptions(filamentParentOptions, filamentGroupOptions, currentFilamentGroupIds)
+    } else {
+        partParentOptions
+    }
     // Keep the child selector independent from the parent selector. For filament,
     // the child value is a material name shared by every brand; for parts it is
     // the unique storage-slot group ID.
     val activeChildOptions = typedInventoryChildFilterOptions(showFilament, activeGroupOptions)
+    LaunchedEffect(showFilament, activeParentOptions, activeChildOptions) {
+        if (selectedParentFilter.isNotBlank() && activeParentOptions.none { it.first == selectedParentFilter }) {
+            selectedParentFilter = ""
+        }
+        val availableChildKeys = activeChildOptions.map { typedInventoryChildFilterKey(showFilament, it) }.toSet()
+        if (selectedChildFilter.isNotBlank() && selectedChildFilter !in availableChildKeys) {
+            selectedChildFilter = ""
+        }
+    }
     val selectedParentName = activeParentOptions.firstOrNull { it.first == selectedParentFilter }?.second
     val selectedChildName = activeChildOptions.firstOrNull {
         typedInventoryChildFilterKey(showFilament, it).equals(selectedChildFilter, ignoreCase = true)
@@ -483,7 +542,7 @@ internal fun TypedInventoryScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 126.dp),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 104.dp),
+                    contentPadding = PaddingValues(bottom = if (dockAction) 16.dp else 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -511,7 +570,7 @@ internal fun TypedInventoryScreen(
                 }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 104.dp),
+                    contentPadding = PaddingValues(bottom = if (dockAction) 16.dp else 104.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (filteredParts.isEmpty()) item {
@@ -554,15 +613,12 @@ internal fun TypedInventoryScreen(
             }
         }
 
-        ExtendedFloatingActionButton(
-            onClick = {
-                if (showFilament) importChooserVisible = true
-                else { editingFilament = null; editingPart = null; editorVisible = true }
-            },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            icon = { Icon(Icons.Outlined.Inventory2, contentDescription = null) },
-            text = { Text(text.get(R.string.feature_import_19)) },
-        )
+        if (!dockAction) {
+            InventoryAddImportFloatingActionButton(
+                onClick = onAddOrImport,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            )
+        }
     }
 
     detailFilament?.let { item ->
