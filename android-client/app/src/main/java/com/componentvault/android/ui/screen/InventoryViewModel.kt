@@ -105,6 +105,9 @@ class InventoryViewModel(
     internal var conflictReviewUiState by mutableStateOf(InventoryConflictReviewUiState())
         private set
 
+    private var pendingLegacyLocation = savedStateHandle.get<String>("inventory_location")
+        .takeUnless { savedStateHandle.contains("inventory_location_id") || savedStateHandle.contains("inventory_package") }
+
     var uiState by mutableStateOf(
         InventoryUiState(
             inventory = InventoryScreenUiState(
@@ -114,7 +117,8 @@ class InventoryViewModel(
                         it.name == savedStateHandle.get<String>("inventory_stock_filter")
                     } ?: InventoryStockFilter.All,
                     category = savedStateHandle["inventory_category"],
-                    location = savedStateHandle["inventory_location"],
+                    locationId = savedStateHandle["inventory_location_id"],
+                    packageName = savedStateHandle["inventory_package"],
                     sort = InventorySortOption.entries.firstOrNull {
                         it.name == savedStateHandle.get<String>("inventory_sort")
                     } ?: InventorySortOption.UpdatedNewest,
@@ -195,20 +199,34 @@ class InventoryViewModel(
     }
 
     fun updateCategoryFilter(category: String?) {
-        // Category and package are independent filters. Keep the selected package
-        // when the category changes so the two conditions can be combined freely.
-        updateInventoryFilters(uiState.inventory.filters.copy(category = category))
+        val current = uiState.inventory.filters
+        val next = if (uiState.inventory.isLoaded) inventoryProjector().changeCategory(current, category)
+                   else current.copy(category = category)
+        updateInventoryFilters(next, packageClearedForCategory = current.packageName != null && next.packageName == null)
     }
 
-    fun updateLocationFilter(location: String?) {
-        updateInventoryFilters(uiState.inventory.filters.copy(location = location))
+    fun updateLocationFilter(locationId: String?) {
+        pendingLegacyLocation = null
+        updateInventoryFilters(uiState.inventory.filters.copy(locationId = locationId))
+    }
+
+    fun updatePackageFilter(packageName: String?) {
+        pendingLegacyLocation = null
+        updateInventoryFilters(uiState.inventory.filters.copy(packageName = packageName))
+    }
+
+    fun clearInventoryFilters() {
+        pendingLegacyLocation = null
+        updateInventoryFilters(InventoryFiltersUiState(sort = uiState.inventory.filters.sort))
     }
 
     fun focusScannedLocation(locationId: String) {
-        updateInventoryFilters(InventoryFiltersUiState(location = locationId))
+        pendingLegacyLocation = null
+        updateInventoryFilters(InventoryFiltersUiState(locationId = locationId))
     }
 
     fun focusScannedComponent(sku: String) {
+        pendingLegacyLocation = null
         updateInventoryFilters(InventoryFiltersUiState(query = sku))
     }
 
@@ -814,7 +832,7 @@ class InventoryViewModel(
             activeSyncJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
             try {
                 val review = repository.prepareInventoryTransfer(direction)
-                if (review.hasData) uiState = uiState.copy(inventoryTransferReview = review)
+                if (review.needsConfirmation) uiState = uiState.copy(inventoryTransferReview = review)
                 else uiState = uiState.copy(statusMessage = repository.transferInventory(review, com.componentvault.android.model.InventoryTransferMode.Merge).message)
                 reloadState(uiState.statusMessage)
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -944,7 +962,7 @@ class InventoryViewModel(
         var message: String? = null
         try {
             val review = repository.prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Push)
-            if (review.hasData) uiState = uiState.copy(inventoryTransferReview = review)
+            if (review.needsConfirmation) uiState = uiState.copy(inventoryTransferReview = review)
             else message = repository.transferInventory(review, com.componentvault.android.model.InventoryTransferMode.Merge).message
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { message = error.message ?: getApplication<Application>().getString(R.string.sync_failed) }
@@ -979,10 +997,16 @@ class InventoryViewModel(
         storageLocationsCache = locations
         allocationsCache = allocations
         componentWarehouseFilterCache = warehouseFilter
+        val currentFilters = uiState.inventory.filters
+        val restoredFilters = pendingLegacyLocation?.let {
+            inventoryProjector().restoreLegacyLocation(currentFilters, it)
+        } ?: currentFilters
+        pendingLegacyLocation = null
         uiState = uiState.copy(
             overview = inventoryProjector().overview(dashboardSnapshot),
             availableComponents = allComponentsCache,
             inventory = buildInventoryScreenUiState(
+                filters = restoredFilters,
                 preferredSelectedComponentId = preferredSelectedComponentId,
             ),
             movements = buildMovementsUiState(
@@ -995,7 +1019,7 @@ class InventoryViewModel(
             statusMessage = statusMessage ?: syncConfiguration.lastSyncMessage,
             isBusy = false,
         )
-        savedStateHandle["inventory_selection"] = uiState.inventory.list.selectedComponentId
+        saveInventoryState(uiState.inventory)
         val diagnostic = inventoryDiagnosticFields(uiState.inventory) + listOf(
             "available" to uiState.availableComponents.size,
             "cache" to allComponentsCache.size,
@@ -1020,20 +1044,30 @@ class InventoryViewModel(
         }
     }
 
-    private fun updateInventoryFilters(filters: InventoryFiltersUiState) {
+    private fun updateInventoryFilters(
+        filters: InventoryFiltersUiState,
+        packageClearedForCategory: Boolean = false,
+    ) {
         val inventory = uiState.inventory
-        publishInventory(
-            if (inventory.isLoaded) buildInventoryScreenUiState(filters = filters)
-            else inventory.copy(filters = filters),
-        )
+        val updated = if (inventory.isLoaded) buildInventoryScreenUiState(filters = filters)
+                      else inventory.copy(filters = filters)
+        publishInventory(updated.copy(packageClearedForCategory = packageClearedForCategory))
     }
 
     private fun publishInventory(inventory: InventoryScreenUiState) {
         uiState = uiState.copy(inventory = inventory)
+        saveInventoryState(inventory)
+    }
+
+    private fun saveInventoryState(inventory: InventoryScreenUiState) {
         savedStateHandle["inventory_query"] = inventory.filters.query
         savedStateHandle["inventory_stock_filter"] = inventory.filters.stockFilter.name
         savedStateHandle["inventory_category"] = inventory.filters.category
-        savedStateHandle["inventory_location"] = inventory.filters.location
+        if (pendingLegacyLocation == null) {
+            savedStateHandle["inventory_location_id"] = inventory.filters.locationId
+            savedStateHandle["inventory_package"] = inventory.filters.packageName
+            savedStateHandle.remove<String>("inventory_location")
+        }
         savedStateHandle["inventory_sort"] = inventory.filters.sort.name
         savedStateHandle["inventory_selection"] = inventory.list.selectedComponentId
     }

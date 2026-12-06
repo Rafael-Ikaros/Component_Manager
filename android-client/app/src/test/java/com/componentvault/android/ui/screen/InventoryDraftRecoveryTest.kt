@@ -239,7 +239,8 @@ class InventoryDraftRecoveryTest {
             original.updateComponentQuery("Restore part")
             original.setLowStockOnly(true)
             original.updateCategoryFilter(original.uiState.inventory.availableCategories.first { it != "待分配分类" })
-            original.updateLocationFilter("SOT-23")
+            original.updateLocationFilter(original.uiState.inventory.list.items.first().location)
+            original.updatePackageFilter("SOT-23")
             original.updateSort(com.componentvault.android.model.InventorySortOption.Name)
             original.selectComponent(ids[1])
         }
@@ -252,6 +253,32 @@ class InventoryDraftRecoveryTest {
         compose.runOnIdle { restored.deleteComponent(ids[0]) }
         awaitModel(restored) { restored.uiState.inventory.list.items.map { it.id } == listOf(ids[1]) }
         assertEquals(ids[1], restored.uiState.inventory.detail.component?.id)
+    }
+
+    @Test
+    fun legacyLocationRestoresAndNewScanClearsAllOtherFilterConditions() {
+        val repository = InventoryRepository(context)
+        runBlocking {
+            assertTrue(repository.saveStorageLocation("SCAN-A", "Scanner test drawer", StorageLocationSaveIntent.Create).isSuccess)
+            assertTrue(repository.saveStorageLocation("0603", "Scanned drawer", StorageLocationSaveIntent.Create).isSuccess)
+        }
+        val handle = SavedStateHandle(mapOf("inventory_location" to "SCAN-A", "inventory_query" to "retained"))
+        val model = InventoryViewModel(context, handle)
+        compose.setContent { MaterialTheme { androidx.compose.material3.Text("host") } }
+        awaitModel(model) { model.uiState.inventory.isLoaded }
+        assertEquals("SCAN-A", model.uiState.inventory.filters.locationId)
+        assertEquals("retained", model.uiState.inventory.filters.query)
+        assertNull(handle.get<String>("inventory_location"))
+        assertEquals("SCAN-A", handle.get<String>("inventory_location_id"))
+
+        compose.runOnIdle {
+            model.updatePackageFilter("0603")
+            model.setLowStockOnly(true)
+            model.focusScannedLocation("0603")
+        }
+        assertEquals(com.componentvault.android.model.InventoryFiltersUiState(locationId = "0603"), model.uiState.inventory.filters)
+        assertEquals("0603", handle.get<String>("inventory_location_id"))
+        assertNull(handle.get<String>("inventory_package"))
     }
 
     @Test

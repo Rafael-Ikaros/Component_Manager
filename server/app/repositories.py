@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import sqlite3
 
@@ -7,6 +8,7 @@ from .schemas import (
     AllocationPayload, ComponentPayload, PushRequest,
     StockMovementPayload, StorageLocationPayload,
 )
+from .sync_deletions import INVENTORY_KEYS, preserve_active_rows
 from .storage import (
     check_component_version, load_allocations, save_allocations,
     save_locations, validate_inventory_push,
@@ -59,17 +61,21 @@ def save_sync_payload(
     payload: PushRequest,
     *,
     mqtt_topic_prefix: str | None = None,
+    allow_delete: bool = True,
 ) -> tuple[int, int, int]:
     """Save an entire push in one transaction so retries see no partial state."""
     try:
         with connection:
             # Serialize the LWW read/check/write as well as revision allocation.
             connection.execute("BEGIN IMMEDIATE")
-            result = save_sync_payload_in_transaction(
-                connection,
-                payload,
-                mqtt_topic_prefix=mqtt_topic_prefix,
-            )
+            guard = nullcontext() if allow_delete else preserve_active_rows(connection, {
+                table: (row.model_dump() for row in getattr(payload, table) if row.deleted)
+                for table in INVENTORY_KEYS
+            })
+            with guard:
+                result = save_sync_payload_in_transaction(
+                    connection, payload, mqtt_topic_prefix=mqtt_topic_prefix,
+                )
     except sqlite3.IntegrityError as error:
         raise ValueError(_integrity_error_message(error)) from error
     return result
@@ -114,6 +120,13 @@ def save_sync_payload_in_transaction(
     return accepted_components, accepted_stock_movements, accepted_typed_inventory
 
 
+class InvalidHistoricalTransfers(ValueError):
+    def __init__(self, record_ids: list[str]) -> None:
+        super().__init__("Historical stock transfers have invalid endpoints or quantities.")
+        self.count = len(record_ids)
+        self.sample_ids = sorted(record_ids)[:5]
+
+
 def pull_sync_snapshot(
     connection: sqlite3.Connection,
     *,
@@ -148,6 +161,20 @@ def pull_sync_snapshot(
             movement_rows = connection.execute(
                 "SELECT * FROM stock_movements"
             ).fetchall()
+        if cursor is None and since is not None:
+            since_utc = _as_utc(since)
+            movement_rows = [row for row in movement_rows if _parse_storage_time(row["updated_at"]) > since_utc]
+        invalid_transfer_ids = [
+            row["id"] for row in movement_rows
+            if row["movement_type"] == "transfer" and (
+                row["quantity"] <= 0
+                or not (row["location_id"] or "").strip()
+                or not (row["destination_location_id"] or "").strip()
+                or row["location_id"] == row["destination_location_id"]
+            )
+        ]
+        if invalid_transfer_ids:
+            raise InvalidHistoricalTransfers(invalid_transfer_ids)
         components = [
             _row_to_component(
                 row, (load_allocations(connection, row["id"]) or None)
@@ -170,9 +197,6 @@ def pull_sync_snapshot(
         since_utc = _as_utc(since)
         components = [
             item for item in components if _as_utc(item.updated_at) > since_utc
-        ]
-        movements = [
-            item for item in movements if _as_utc(item.updated_at) > since_utc
         ]
     return sync_cursor, components, movements
 

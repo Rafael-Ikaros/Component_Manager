@@ -19,6 +19,14 @@ class TypedInventoryFilterSemanticsTest {
         id = "bambu-pla", parentId = "brand-bambu", firstLevelName = "Bambu Lab",
         leafName = "PLA Basic", path = "耗材仓库 / Bambu Lab / PLA Basic",
     )
+    private val unusedEsunAbs = GroupOption(
+        id = "esun-abs", parentId = "brand-esun", firstLevelName = "eSUN",
+        leafName = "ABS", path = "耗材仓库 / eSUN / ABS",
+    )
+    private val unusedPolymakerPla = GroupOption(
+        id = "polymaker-pla", parentId = "brand-polymaker", firstLevelName = "Polymaker",
+        leafName = "PLA", path = "耗材仓库 / Polymaker / PLA",
+    )
 
     @Test
     fun filamentMaterialOptionsMergeSameMaterialAcrossBrands() {
@@ -42,6 +50,48 @@ class TypedInventoryFilterSemanticsTest {
         assertTrue(typedInventoryGroupMatchesFilters(true, bambuPetg, "brand-bambu", "PETG Basic"))
         assertFalse(typedInventoryGroupMatchesFilters(true, esunPetg, "brand-bambu", "PETG Basic"))
         assertTrue(typedInventoryGroupMatchesFilters(true, esunPetg, "brand-esun", "PETG Basic"))
+    }
+
+    @Test
+    fun filamentFilterOptionsOnlyIncludeBrandsAndMaterialsUsedByCurrentStock() {
+        val groups = listOf(bambuPetg, esunPetg, bambuPla, unusedEsunAbs, unusedPolymakerPla)
+        val parents = listOf(
+            "brand-bambu" to "Bambu Lab",
+            "brand-esun" to "eSUN",
+            "brand-polymaker" to "Polymaker",
+        )
+        val currentStockGroupIds = setOf("bambu-petg", "esun-petg")
+
+        val visibleBrands = typedInventoryExistingParentFilterOptions(parents, groups, currentStockGroupIds)
+        val visibleMaterialGroups = typedInventoryExistingChildFilterGroups(true, groups, currentStockGroupIds)
+        val visibleMaterials = typedInventoryChildFilterOptions(true, visibleMaterialGroups)
+
+        assertEquals(listOf("Bambu Lab", "eSUN"), visibleBrands.map { it.second })
+        assertEquals(listOf("PETG Basic"), visibleMaterials.map { it.leafName })
+        assertTrue(visibleBrands.none { it.second == "Polymaker" })
+        assertTrue(visibleMaterials.none { it.leafName == "ABS" || it.leafName == "PLA" })
+    }
+
+    @Test
+    fun typedFilterOptionsAreRefreshedFromStockWithoutChangingPartsTreeBehavior() {
+        val groups = listOf(bambuPetg, esunPetg, unusedEsunAbs)
+        val parents = listOf("brand-bambu" to "Bambu Lab", "brand-esun" to "eSUN")
+
+        val remainingStockIds = setOf("bambu-petg")
+        assertEquals(
+            listOf("Bambu Lab"),
+            typedInventoryExistingParentFilterOptions(parents, groups, remainingStockIds).map { it.second },
+        )
+        assertEquals(
+            listOf("PETG Basic"),
+            typedInventoryChildFilterOptions(
+                true,
+                typedInventoryExistingChildFilterGroups(true, groups, remainingStockIds),
+            ).map { it.leafName },
+        )
+
+        // Part shelf/slot choices continue to follow the configured warehouse tree.
+        assertEquals(groups, typedInventoryExistingChildFilterGroups(false, groups, remainingStockIds))
     }
 
     @Test

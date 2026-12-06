@@ -360,18 +360,18 @@ def put_group(group_id: str, draft: GroupUpdate, settings: Settings = Depends(ge
                     (draft.name.strip(), now, rev, group_id, current["name"]),
                 )
                 package_locations = db.execute(
-                    "SELECT package.id,kind.name || ' / ' || package.name FROM inventory_groups package "
+                    "SELECT package.id,package.name FROM inventory_groups package "
                     "JOIN inventory_groups kind ON kind.id=package.parent_id AND kind.deleted=0 "
                     "WHERE package.parent_id=? AND package.deleted=0", (group_id,),
                 ).fetchall()
                 for package in package_locations:
                     db.execute(
-                        "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
-                        "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
-                        (package["id"], package[1], now),
+                        "UPDATE storage_locations SET name=?,updated_at=? WHERE id=? AND name=? AND deleted=0",
+                        (f"{draft.name.strip()} / {package['name']}", now, package["id"], f"{current['name']} / {package['name']}"),
                     )
             elif depth == 2:
                 parent_name = db.execute("SELECT name FROM inventory_groups WHERE id=?", (draft.parent_id,)).fetchone()[0]
+                old_parent = db.execute("SELECT name FROM inventory_groups WHERE id=?", (current["parent_id"],)).fetchone()
                 db.execute(
                     "UPDATE components SET package_name=?,updated_at=?,sync_revision=? WHERE deleted=0 AND "
                     "(id IN (SELECT component_id FROM component_group_assignments WHERE group_id=? AND deleted=0) "
@@ -380,12 +380,10 @@ def put_group(group_id: str, draft: GroupUpdate, settings: Settings = Depends(ge
                     (draft.name.strip(), now, rev, group_id, parent_name, current["name"]),
                 )
                 db.execute(
-                    "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
-                    "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
-                    (group_id, f"{parent_name} / {draft.name.strip()}", now),
+                    "UPDATE storage_locations SET name=?,updated_at=? WHERE id=? AND name=? AND deleted=0",
+                    (f"{parent_name} / {draft.name.strip()}", now, group_id,
+                     f"{old_parent[0]} / {current['name']}" if old_parent else None),
                 )
-            else:
-                db.execute("UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=?", (now, group_id))
         else:
             root_id, depth = _warehouse_root(db, group_id)
             if root_id == FILAMENT_WAREHOUSE_ROOT_ID and depth == 1:
@@ -418,7 +416,6 @@ def delete_group(group_id: str, settings: Settings = Depends(get_settings), db: 
         if children or assigned or items: raise HTTPException(409, "Move child groups and inventory items before deleting this group.")
         now = _now(); rev = _revision(db)
         db.execute("UPDATE inventory_groups SET deleted=1,updated_at=?,sync_revision=? WHERE id=?", (now,rev,group_id))
-        db.execute("UPDATE storage_locations SET deleted=1,updated_at=? WHERE id=?", (now, group_id))
     return {"id": group_id, "deleted": True, "updated_at": now}
 
 
@@ -622,32 +619,16 @@ def assign_component(component_id: str, draft: AssignmentDraft, settings: Settin
         raise HTTPException(422, "封装必须位于元件种类下的二级分类。")
     now = _now()
     with db:
-        component = db.execute("SELECT quantity,inventory_managed,location FROM components WHERE id=? AND deleted=0", (component_id,)).fetchone()
         parent = db.execute("SELECT parent_id,name FROM inventory_groups WHERE id=?", (draft.group_id,)).fetchone()
         type_name = db.execute("SELECT name FROM inventory_groups WHERE id=?", (parent["parent_id"],)).fetchone()[0]
-        db.execute(
-            "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
-            "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0",
-            (draft.group_id, f"{type_name} / {parent['name']}", now),
-        )
         rev = _revision(db)
         db.execute("INSERT INTO component_group_assignments(component_id,group_id,classification_method,confidence,updated_at,deleted,sync_revision) VALUES(?,?,'manual',100,?,0,?) ON CONFLICT(component_id) DO UPDATE SET group_id=excluded.group_id,classification_method='manual',confidence=100,updated_at=excluded.updated_at,deleted=0,sync_revision=excluded.sync_revision",
             (component_id, draft.group_id, now, rev))
-        if component is not None:
-            old_allocations = db.execute("SELECT COALESCE(SUM(quantity),0) FROM component_allocations WHERE component_id=?", (component_id,)).fetchone()[0]
-            if component["inventory_managed"]:
-                db.execute("DELETE FROM component_allocations WHERE component_id=?", (component_id,))
-                db.execute("INSERT INTO component_allocations(component_id,location_id,quantity) VALUES(?,?,?)", (component_id, draft.group_id, old_allocations))
-            component_rev = _revision(db)
-            db.execute("UPDATE components SET location=?,category=?,package_name=?,updated_at=?,sync_revision=? WHERE id=?",
-                       (draft.group_id, type_name, parent["name"], now, component_rev, component_id))
-            for movement in db.execute("SELECT id,location_id,destination_location_id FROM stock_movements WHERE component_id=?", (component_id,)).fetchall():
-                source = draft.group_id if movement["location_id"] else None
-                destination = draft.group_id if movement["destination_location_id"] else None
-                if movement["location_id"] != source or movement["destination_location_id"] != destination:
-                    movement_rev = _revision(db)
-                    db.execute("UPDATE stock_movements SET location_id=?,destination_location_id=?,updated_at=?,sync_revision=? WHERE id=?",
-                               (source, destination, now, movement_rev, movement["id"]))
+        db.execute(
+            "UPDATE components SET category=?,package_name=?,updated_at=?,sync_revision=? "
+            "WHERE id=? AND (category<>? OR package_name<>?)",
+            (type_name, parent["name"], now, rev, component_id, type_name, parent["name"]),
+        )
     return {"component_id": component_id, "group_id": draft.group_id, "classification_method": "manual", "confidence": 100, "updated_at": now}
 
 

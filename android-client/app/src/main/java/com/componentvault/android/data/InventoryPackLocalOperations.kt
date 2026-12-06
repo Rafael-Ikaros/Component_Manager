@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import com.componentvault.android.data.bom.BomPresetStore
 import com.componentvault.android.data.bom.BomPresetCodec
+import com.componentvault.android.data.bom.LocalImportLimits
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -26,6 +27,7 @@ internal class InventoryPackLocalOperations(
 ) {
     fun export(uri: Uri, inventoryOnly: Boolean = false) {
         val db = database.readableDatabase
+        if (!inventoryOnly) check(replayPendingSidecars(context, db)) { PENDING_SIDECARS_MESSAGE }
         val tables = linkedMapOf<String, ByteArray>()
         val bomSnapshot = if (inventoryOnly) emptyList<JSONObject>() else BomPresetStore(java.io.File(context.filesDir, "bom-presets.json")).backupSnapshot()
         val bomAndroidChoices = JSONArray().apply {
@@ -131,33 +133,55 @@ internal class InventoryPackLocalOperations(
             out.toByteArray()
         } ?: error("无法读取所选 PACK 文件。")
         val parsed = parseArchive(archiveBytes)
-
+        val hasAllocations = "component_allocations" in parsed.tables
+        require(mode != "replace" || hasAllocations) {
+            "Replacing inventory requires a PACK with an allocation snapshot. Merge this legacy PACK instead."
+        }
+        val components = parsed.tables.getValue("components")
+        require(components.map { it["id"] }.toSet().size == components.size) { "PACK contains duplicate component IDs." }
         val db = database.writableDatabase
+        if (!inventoryOnly) check(replayPendingSidecars(context, db)) { PENDING_SIDECARS_MESSAGE }
+        val bomStore = if (inventoryOnly) null else BomPresetStore(java.io.File(context.filesDir, "bom-presets.json"))
+        val bomSnapshot = bomStore?.let { store ->
+            val incoming = parsed.tables.getValue("bom_presets").map(::JSONObject)
+            val merged = if (mode == "replace") incoming else {
+                val current = store.backupSnapshot().associateBy { it.getString("id") }.toMutableMap()
+                incoming.forEach { current[it.getString("id")] = it }
+                current.values.toList()
+            }
+            validateBomSnapshot(merged)
+            merged
+        }
+
         var restoredRows = 0
         db.setForeignKeyConstraintsEnabled(false)
         try {
             db.beginTransaction()
             try {
                 if (expectedLocalRevision != null) check(InventoryDirectionalTransfer.localState(db).getString("revision") == expectedLocalRevision) { context.getString(com.componentvault.android.R.string.transfer_changed) }
+                val existingBrokenAllocations = brokenAllocationReferences(db)
                 if (mode == "replace") {
                     DELETE_ORDER.forEach { table -> db.delete(table, null, null) }
                     db.delete("sync_queue", null, null)
                 }
-                val eligibleComponents = parsed.tables.getValue("components").filter { row ->
-                    !inventoryOnly || mode == "replace" || shouldApplyRow(db, "components", row)
+                val eligibleComponents = components.filter { row ->
+                    mode == "replace" || shouldApplyRow(db, "components", row)
                 }.map { it["id"].toString() }.toSet()
-                if (inventoryOnly) {
+                // Remove only the accepted primary keys before inserting any
+                // component, so SKU swaps and soft-delete handoffs use the final set.
+                // Foreign keys are disabled for the snapshot replacement as a whole.
+                if (mode == "merge") {
                     eligibleComponents.forEach { id ->
-                        db.execSQL("UPDATE components SET deleted=1 WHERE id=?", arrayOf(id))
-                        db.delete("component_allocations", "component_id=?", arrayOf(id))
+                        db.delete("components", "id=?", arrayOf(id))
+                        if (hasAllocations) db.delete("component_allocations", "component_id=?", arrayOf(id))
                     }
                 }
                 INSERT_ORDER.forEach { table ->
-                    val rows = parsed.tables.getValue(table).filter { row ->
-                        !inventoryOnly || when (table) {
+                    val rows = parsed.tables[table].orEmpty().filter { row ->
+                        when (table) {
                             "components" -> row["id"].toString() in eligibleComponents
                             "component_allocations" -> row["component_id"].toString() in eligibleComponents
-                            else -> mode == "replace" || shouldApplyRow(db, table, row)
+                            else -> !inventoryOnly || mode == "replace" || shouldApplyRow(db, table, row)
                         }
                     }
                     rows.forEach { row ->
@@ -170,6 +194,19 @@ internal class InventoryPackLocalOperations(
                 // Older PACK files may predate the current RFID brand/material presets.
                 // Re-normalize both trees before commit; custom user nodes remain intact.
                 database.normalizeAfterPackRestore(db)
+                require((brokenAllocationReferences(db) - existingBrokenAllocations).isEmpty()) {
+                    "PACK references a missing component or allocation location."
+                }
+                validateAllocationTotals(db, eligibleComponents)
+                if (bomSnapshot != null) {
+                    enqueueSidecars(db, bomSnapshot, mode == "replace" || parsed.quoteConfig != null, parsed.quoteConfig)
+                }
+                // Keep existing originals and publish immutable new files before
+                // the database commits references to them.
+                if (parsed.photos.isNotEmpty()) {
+                    val imageStore = InventoryImageStore(context)
+                    parsed.photos.values.forEach { imageStore.persist(it) }
+                }
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
@@ -177,30 +214,45 @@ internal class InventoryPackLocalOperations(
         } finally {
             db.setForeignKeyConstraintsEnabled(true)
         }
-        // BOM presets are stored in their own atomic JSON file rather than SQLite.
-        if (!inventoryOnly && mode == "replace") {
-            BomPresetStore(java.io.File(context.filesDir, "bom-presets.json"))
-                .restoreBackupSnapshot(parsed.tables.getValue("bom_presets").map { JSONObject(it) })
-        } else if (!inventoryOnly) {
-            val store = BomPresetStore(java.io.File(context.filesDir, "bom-presets.json"))
-            val current = store.backupSnapshot().associateBy { it.optString("id") }.toMutableMap()
-            parsed.tables.getValue("bom_presets").map(::JSONObject).forEach { current[it.optString("id")] = it }
-            store.restoreBackupSnapshot(current.values.toList())
-        }
-        val imageStore = InventoryImageStore(context)
-        if (!inventoryOnly && mode == "replace") imageStore.clearLocalImages()
-        parsed.photos.forEach { (key, bytes) ->
-            require(imageStore.persist(bytes).substringAfter('：') == key) { "照片资源标识不匹配：$key" }
-        }
-        if (!inventoryOnly) {
-        val quotePreferences = context.getSharedPreferences("filament_quote_calculator", Context.MODE_PRIVATE).edit()
-        if (parsed.quoteConfig != null) quotePreferences.putString("config", parsed.quoteConfig)
-        else if (mode == "replace") quotePreferences.remove("config")
-        quotePreferences.apply()
-        }
-        return RestoreResult(restoredRows + parsed.tables.getValue("bom_presets").size, parsed.photos.size, mode)
+        val sidecarsPending = bomSnapshot != null && !replayPendingSidecars(context, db)
+        return RestoreResult(restoredRows + parsed.tables.getValue("bom_presets").size, parsed.photos.size, mode, sidecarsPending)
     }
 
+    private fun brokenAllocationReferences(db: SQLiteDatabase): Set<Pair<String, String>> =
+        db.rawQuery(
+            """
+            SELECT a.component_id,a.location_id FROM component_allocations a
+            LEFT JOIN components c ON c.id=a.component_id
+            LEFT JOIN storage_locations l ON l.id=a.location_id
+            WHERE c.id IS NULL OR l.id IS NULL
+            """.trimIndent(), null,
+        ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1)) } }
+
+    private fun validateAllocationTotals(db: SQLiteDatabase, componentIds: Set<String>) {
+        componentIds.forEach { id ->
+            db.rawQuery(
+                """
+                SELECT c.sku FROM components c JOIN component_allocations a ON a.component_id=c.id
+                WHERE c.id=? AND c.deleted=0 GROUP BY c.id HAVING c.quantity<>SUM(a.quantity)
+                """.trimIndent(), arrayOf(id),
+            ).use { cursor ->
+                require(!cursor.moveToFirst()) { "PACK allocations do not match the quantity for SKU ${cursor.getString(0)}." }
+            }
+        }
+    }
+
+    private fun enqueueSidecars(db: SQLiteDatabase, bom: List<JSONObject>, applyQuote: Boolean, quoteConfig: String?) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS pending_pack_sidecars (
+                id INTEGER PRIMARY KEY CHECK(id=1), bom_json TEXT, apply_quote INTEGER NOT NULL, quote_config TEXT
+            )
+        """.trimIndent())
+        val bomJson = JSONArray().apply { bom.forEach { put(it) } }.toString()
+        db.execSQL(
+            "INSERT INTO pending_pack_sidecars(id,bom_json,apply_quote,quote_config) VALUES(1,?,?,?)",
+            arrayOf(bomJson, if (applyQuote) 1 else 0, quoteConfig),
+        )
+    }
 
     private fun shouldApplyRow(db: SQLiteDatabase, table: String, row: Map<String, Any?>): Boolean {
         val incoming = row["updated_at"]?.toString() ?: return true
@@ -265,6 +317,7 @@ internal class InventoryPackLocalOperations(
         val tables = linkedMapOf<String, List<Map<String, Any?>>>()
         TABLES.forEach { table ->
             val path = "data/$table.json"
+            if (table == "component_allocations" && path !in entries && !tableManifest.has(table)) return@forEach
             val payload = entries[path] ?: error("PACK 缺少数据表：$table")
             val details = tableManifest.optJSONObject(table) ?: error("PACK 缺少 $table 的完整性信息。")
             require(sha256(payload) == details.optString("sha256")) { "PACK 数据完整性校验失败：$table" }
@@ -274,7 +327,7 @@ internal class InventoryPackLocalOperations(
         }
         // Validate BOM records before any database mutation, so a malformed preset
         // cannot leave a partially restored local inventory snapshot.
-        tables.getValue("bom_presets").forEach { row -> BomPresetCodec.validateRecord(JSONObject(row)) }
+        validateBomSnapshot(tables.getValue("bom_presets").map(::JSONObject))
         val photos = linkedMapOf<String, ByteArray>()
         val photoList = manifest.optJSONArray("photos") ?: JSONArray()
         require(photoList.length() <= MAX_PHOTOS) { "PACK 图片清单过大。" }
@@ -288,7 +341,9 @@ internal class InventoryPackLocalOperations(
                 sha256(payload) == item.optString("sha256") && sha256(payload) == key.substringBefore('.')) {
                 "PACK 图片完整性校验失败：$key"
             }
-            WorkbookImageCodec.validateImage(payload)
+            require(WorkbookImageCodec.validateImage(payload) == key.substringAfter('.')) {
+                "PACK photo format does not match its resource key."
+            }
             photos[key] = payload
         }
         entries["metadata/android-bom-choices.json"]?.let { metadataBytes ->
@@ -316,6 +371,12 @@ internal class InventoryPackLocalOperations(
             raw
         }
         return ParsedPack(tables, photos, quoteConfig)
+    }
+
+    private fun validateBomSnapshot(records: List<JSONObject>) {
+        require(records.size <= LocalImportLimits.MAX_DATA_ROWS) { "BOM preset limit exceeded." }
+        records.forEach(BomPresetCodec::validateRecord)
+        require(records.map { it.getString("id") }.toSet().size == records.size) { "PACK contains duplicate BOM preset IDs." }
     }
 
     private fun readRows(db: android.database.sqlite.SQLiteDatabase, table: String): List<Map<String, Any?>> {
@@ -355,7 +416,8 @@ internal class InventoryPackLocalOperations(
                 else -> values.put(key, value.toString())
             }
         }
-        val inserted = db.insertWithOnConflict(table, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        val conflict = if (table == "components") SQLiteDatabase.CONFLICT_ABORT else SQLiteDatabase.CONFLICT_REPLACE
+        val inserted = db.insertWithOnConflict(table, null, values, conflict)
         check(inserted >= 0) { "写入 PACK 数据表 $table 失败。" }
     }
 
@@ -384,7 +446,7 @@ internal class InventoryPackLocalOperations(
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-    internal data class RestoreResult(val rows: Int, val photos: Int, val mode: String)
+    internal data class RestoreResult(val rows: Int, val photos: Int, val mode: String, val sidecarsPending: Boolean = false)
     private data class ParsedPack(
         val tables: Map<String, List<Map<String, Any?>>>,
         val photos: Map<String, ByteArray>,
@@ -393,7 +455,49 @@ internal class InventoryPackLocalOperations(
         fun result(rowCount: Int, mode: String) = RestoreResult(rowCount, photos.size, mode)
     }
 
-    private companion object {
+    companion object {
+        private const val PENDING_SIDECARS_MESSAGE = "库存已恢复，BOM 或报价设置仍待写入。请检查设备存储后重新打开应用。"
+
+        internal fun replayPendingSidecars(context: Context, db: SQLiteDatabase): Boolean {
+            val queueExists = db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_pack_sidecars'", null,
+            ).use { it.moveToFirst() }
+            if (!queueExists || !db.rawQuery("SELECT 1 FROM pending_pack_sidecars WHERE id=1", null).use { it.moveToFirst() }) {
+                return true
+            }
+            if (db.isReadOnly) return false
+            return runCatching {
+                // Acknowledge each store separately. Repeating a write after a crash
+                // is safe because both operations replace with the same value.
+                db.beginTransaction()
+                try {
+                    val bomJson = db.rawQuery("SELECT bom_json FROM pending_pack_sidecars WHERE id=1", null)
+                        .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                    if (bomJson != null) {
+                        val records = JSONArray(bomJson)
+                        BomPresetStore(java.io.File(context.filesDir, "bom-presets.json"))
+                            .restoreBackupSnapshot(List(records.length()) { records.getJSONObject(it) })
+                        db.execSQL("UPDATE pending_pack_sidecars SET bom_json=NULL WHERE id=1")
+                    }
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+
+                db.beginTransaction()
+                try {
+                    db.rawQuery("SELECT apply_quote,quote_config FROM pending_pack_sidecars WHERE id=1", null).use { cursor ->
+                        if (cursor.moveToFirst() && cursor.getInt(0) == 1) {
+                            val editor = context.getSharedPreferences("filament_quote_calculator", Context.MODE_PRIVATE).edit()
+                            val config = cursor.getString(1)
+                            if (config == null) editor.remove("config") else editor.putString("config", config)
+                            check(editor.commit()) { "Could not save restored quote settings." }
+                        }
+                    }
+                    db.delete("pending_pack_sidecars", "id=1", null)
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+            }.onFailure { android.util.Log.w("InventoryPack", "PACK settings restore is pending", it) }.isSuccess
+        }
+
         const val FORMAT_ID = "component-vault-pack"
         const val FORMAT_VERSION = 1
         const val MAX_PACK_BYTES = 128L * 1024 * 1024

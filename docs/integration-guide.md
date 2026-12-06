@@ -710,3 +710,9 @@ content 的字段为 `schema_version:1,project_name,production_sets,source_name,
 
 价格沿用元件 description 中的五类可读行：`参考单价：`、`参考币种：`、`参考起订量：`、`价格来源：`、`价格查询时间：`，无需修改同步 schema。
 预览只存内存，服务重启后重新分析；写入成功的资料由原 `/sync/pull` 传回同账户原生客户端。详见[使用步骤](parameter-enrichment.md)。
+
+## 仓库切换与复核
+
+已绑定的客户端在传输前比较 `/auth/me` 的 `inventory_scope`。即使目标为空，范围变化也要重新复核。Web BOM 的预览和出库支持可选的 `expected_scope` 查询参数，范围变化返回 HTTP 409，客户端重新载入仓库并预览。出库重试复用同一请求 ID 和确认内容。
+
+增量推送及库存快照合并若实际删除现有记录，要求 `inventory.delete` 权限。已生效的删除可以重传。拉取遇到旧版已损坏的调拨时返回 HTTP 409，并提供需核查的流水 ID；客户端保留原有游标。详见[定向传输](INVENTORY_DIRECTIONAL_SYNC.md)和[旧库存诊断](typed-inventory-upgrade.md)。

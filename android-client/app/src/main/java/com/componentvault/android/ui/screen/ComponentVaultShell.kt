@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
@@ -78,6 +77,8 @@ internal fun ComponentVaultAppShell(
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
+    onPackageChange: (String?) -> Unit = {},
+    onClearFilters: () -> Unit = {},
     onScanInventory: () -> Unit = {},
     onSortChange: (InventorySortOption) -> Unit,
     onSelectComponent: (String) -> Unit,
@@ -131,6 +132,8 @@ internal fun ComponentVaultAppShell(
         onStockFilterChange = onStockFilterChange,
         onCategoryChange = onCategoryChange,
         onLocationChange = onLocationChange,
+        onPackageChange = onPackageChange,
+        onClearFilters = onClearFilters,
         onScanInventory = onScanInventory,
         onSortChange = onSortChange,
         onSelectComponent = onSelectComponent,
@@ -188,6 +191,8 @@ internal fun ComponentVaultAppShellContent(
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
+    onPackageChange: (String?) -> Unit = {},
+    onClearFilters: () -> Unit = {},
     onScanInventory: () -> Unit = {},
     onSortChange: (InventorySortOption) -> Unit,
     onSelectComponent: (String) -> Unit,
@@ -331,13 +336,7 @@ internal fun ComponentVaultAppShellContent(
             },
             floatingActionButton = {
                 if (!dockInventoryAction && showInventoryAction) {
-                    ExtendedFloatingActionButton(
-                        onClick = onAddComponent,
-                        text = { Text(stringResource(R.string.shell_add_import)) },
-                        icon = { Icon(painterResource(R.drawable.v2_plus), contentDescription = null) },
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    )
+                    InventoryAddImportFloatingActionButton(onClick = onAddComponent)
                 }
             },
             snackbarHost = { SnackbarHost(effectiveSnackbarHostState) },
@@ -357,6 +356,8 @@ internal fun ComponentVaultAppShellContent(
                         onStockFilterChange = onStockFilterChange,
                         onCategoryChange = onCategoryChange,
                         onLocationChange = onLocationChange,
+                        onPackageChange = onPackageChange,
+                        onClearFilters = onClearFilters,
                         onScanInventory = onScanInventory,
                         onSortChange = onSortChange,
                         onSelectComponent = onSelectComponent,
@@ -501,6 +502,8 @@ private fun ShellContent(
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onLocationChange: (String?) -> Unit,
+    onPackageChange: (String?) -> Unit = {},
+    onClearFilters: () -> Unit = {},
     onScanInventory: () -> Unit,
     onSortChange: (InventorySortOption) -> Unit,
     onSelectComponent: (String) -> Unit,
@@ -566,6 +569,8 @@ private fun ShellContent(
             onStockFilterChange = onStockFilterChange,
             onCategoryChange = onCategoryChange,
             onLocationChange = onLocationChange,
+            onPackageChange = onPackageChange,
+            onClearFilters = onClearFilters,
             onScanInventory = onScanInventory,
             onSortChange = onSortChange,
             onSelectComponent = onSelectComponent,

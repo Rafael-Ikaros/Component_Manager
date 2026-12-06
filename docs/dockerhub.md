@@ -4,7 +4,7 @@
 
 - [1Panel 面板部署](1panel-deployment.md)：编排创建、首次初始化、HTTPS、备份和更新。
 - [普通 Docker 容器部署](docker-standalone.md)：`docker run`、源码构建、数据持久化和更新回退。
-- **[群晖界面单容器部署图文教程](docker-manual.md)**。跟随 DSM 实机截图创建一个同时运行 API 与 Web 的应用容器，包含旧双容器迁移、备份和排障步骤。
+- [群晖 Container Manager 部署](docker-manual.md)。按实际镜像选择对应教程，包含升级、数据备份和排障步骤。
 - [可选的 Compose 部署](docker-quickstart.md)。包含端口、挂载、首次配置和账户密钥说明。
 - [切换正式版与开发版](docker-channels.md) · [可选的网页一键更新](server-web-update.md)。
 
@@ -12,7 +12,7 @@
 
 `0.7.8` 和 `0.7.9-dev.29` 等旧固定版本使用配套的 API、Web 标签。从 `0.7.9-dev.8` 起，旧开发版的 Web 与 Updater 共用 `web-*` 管理镜像。
 
-当前正式版与开发版的新部署均使用单容器布局：`rafaelikaros/component_manager:latest`、`:dev` 或固定版本标签默认启动 `app`，同一容器内同时运行 API 和 Web。只有可选 Updater 继续使用单独辅助容器。`web-*` 标签及 `web` 命令仅为旧版 API/Web 拆分部署保留兼容入口。
+镜像的 `io.componentvault.image-layout` 标签决定部署方式。`unified` 使用同一镜像分别启动 `api` 和 `web` 两个容器，`single` 才能在一个容器中同时提供两个端口。 [检查已拉取的镜像](docker-quickstart.md#选择部署方式)
 
 ## 先分清账号、仓库和两种 Token
 
@@ -103,6 +103,8 @@ GitHub Secrets 的官方说明见 [Using secrets in GitHub Actions](https://docs
 
 打开 [Docker Images 工作流](https://github.com/Rafael-Ikaros/Component_Manager/actions/workflows/server-image.yml)：
 
+仅发布新的 Docker 开发版时，先选用尚未占用的开发版本号，为已验收的源码提交创建并推送专用 Git 标签，例如 `docker/v0.8.0-dev.8`。在下面的表单填 `source_ref=refs/tags/docker/v0.8.0-dev.8` 和 `release_tag=v0.8.0-dev.8`，开启 `push_image` 和 `promote_channel`。此标签只标记 Docker 源码，Android 发布工作流不会被触发。镜像标签仍为 `0.8.0-dev.8` 和 `dev`，旧 Web 兼容渠道同步更新。后续不同源码使用新的版本号。
+
 1. 左侧选择 **Docker Images**，点击 **Run workflow**。
 2. **Use workflow from** 选择 `master`。
 3. `source_ref` 留空，默认检出下方 tag；也可显式填相同提交或 tag。
@@ -114,7 +116,7 @@ GitHub Secrets 的官方说明见 [Using secrets in GitHub Actions](https://docs
 独立重跑只处理 Docker 镜像，沿用已有 Git tag。普通部署者可按[群晖单容器教程](docker-manual.md#5-更新单容器)或 [Compose 更新步骤](docker-quickstart.md#7-更新单容器)更新应用容器。
 手动触发方式见 [GitHub 官方说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)。
 
-旧版保留原有镜像布局。例如 dev.14 的固定标签是 `0.7.9-dev.14` 和 `web-0.7.9-dev.14`。当前应用固定标签 `<version>` 与渠道标签 `dev` / `latest` 启动单一 `app`；仍保留 `web-<version>`、`web-dev` 和 `web-latest` 作为旧 Web-only 容器兼容入口。历史 `updater-*` 标签保留，迁移方式见[网页更新指南](server-web-update.md#从独立-updater-镜像迁移)。
+旧版保留原有镜像布局。例如 dev.14 的固定标签是 `0.7.9-dev.14` 和 `web-0.7.9-dev.14`。开发渠道 `dev` 指向 `0.8.0-dev.8`，默认在单一 `app` 容器中运行 API 与 Web。正式渠道 `latest` 指向 `0.7.9`，使用 `unified` 双容器部署。`web-<version>`、`web-dev` 和 `web-latest` 为旧 Web-only 容器保留兼容入口。历史 `updater-*` 标签保留，迁移方式见[网页更新指南](server-web-update.md#从独立-updater-镜像迁移)。
 
 补发时，CI 先核对已有固定标签的版本、提交和两种架构，复用符合预期的摘要，只推送缺失的镜像。标签存在但身份不匹配，或 Docker Hub 查询失败时，任务会停止。需要发布修订后的镜像时使用新的版本号。
 

@@ -1,19 +1,21 @@
 # Docker 正式版与开发版切换
 
-当前 `latest` 与 `dev` 镜像都以单容器方式部署：一个 `app` 服务同时运行 API 和 Web。`web-latest`、`web-dev` 及固定版本的 `web-*` 标签只为旧版双容器项目提供兼容，不用于新部署。
+镜像的 `io.componentvault.image-layout` 标签决定部署方式。`unified` 使用同一镜像分别启动 `api` 和 `web` 两个容器，`single` 才能在一个容器中同时提供两个端口。拉取目标渠道后，先[检查镜像布局](docker-quickstart.md#选择部署方式)。以下 `app` 命令适用于 `single`。
 
 ## 选择渠道
 
-`.env` 中设置：
+开发渠道 `dev` 当前为 `0.8.0-dev.8`（`single`）。正式渠道 `latest` 当前为 `0.7.9`（`unified`），使用[对应双容器模板](docker-quickstart.md#选择部署方式)。
+
+使用单容器模板时，在 `.env` 中设置：
 
 ```dotenv
-COMPONENT_VAULT_DOCKER_CHANNEL=latest
+COMPONENT_VAULT_DOCKER_CHANNEL=dev
 ```
 
-开发版设置为 `dev`。固定到指定版本时使用：
+固定到该开发版本时使用：
 
 ```dotenv
-COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:0.7.11
+COMPONENT_VAULT_IMAGE=rafaelikaros/component_manager:0.8.0-dev.8
 ```
 
 固定镜像优先于渠道。新部署与更新都只需拉取、重建 `app`：
@@ -32,11 +34,11 @@ sh tools/deployment/switch-channel.sh --project-name component-vault --channel d
 sh tools/deployment/switch-channel.sh --project-name component-vault --channel dev
 ```
 
-助手也保留旧项目 `api` + `admin-web` 的迁移兼容，但新建项目请使用单容器模板。渠道切换前备份整个 `/data`。切换镜像不会自动回退数据库格式。
+使用 `unified` 的项目继续使用对应的 `api` 和 `admin-web` 服务。渠道切换前备份整个 `/data`。切换镜像不会自动回退数据库格式。
 
 ## 从旧版拆分部署迁移
 
-备份数据，保留原 Compose 项目名及数据卷。先以不删除卷的方式停止旧项目：
+先确认目标镜像为 `single ["all"]`，再备份数据，保留原 Compose 项目名及数据卷。先以不删除卷的方式停止旧项目：
 
 ```sh
 docker compose -f 原模板.yml down

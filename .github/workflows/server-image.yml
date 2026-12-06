@@ -44,7 +44,7 @@ on:
         default: false
         type: boolean
       rehearse_v078_upgrade:
-        description: Rehearse an isolated Compose upgrade from Docker Hub v0.7.8. Requires source_ref and release_tag, with publishing disabled.
+        description: Run historical Docker migration checks against a single-container source build, with publishing disabled.
         required: false
         default: false
         type: boolean
@@ -71,12 +71,11 @@ jobs:
       - name: Validate upgrade rehearsal inputs
         if: inputs.rehearse_v078_upgrade
         env:
-          SOURCE_REF: ${{ inputs.source_ref }}
           PUSH_IMAGE: ${{ inputs.push_image }}
           PROMOTE_INPUT: ${{ inputs.promote_channel }}
         run: |
-          if [[ -z "$SOURCE_REF" || ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$PUSH_IMAGE" == true || "$PROMOTE_INPUT" == true ]]; then
-            echo '::error::Set source_ref and a stable release_tag, and disable push_image and promote_channel for the upgrade rehearsal.'
+          if [[ "$PUSH_IMAGE" == true || "$PROMOTE_INPUT" == true ]]; then
+            echo '::error::Disable push_image and promote_channel for the upgrade rehearsal.'
             exit 1
           fi
 
@@ -94,7 +93,13 @@ jobs:
             echo 'unified=true' >> "$GITHUB_OUTPUT"
             echo 'api_context=.' >> "$GITHUB_OUTPUT"
             echo 'api_file=Dockerfile' >> "$GITHUB_OUTPUT"
-            echo 'api_target=app' >> "$GITHUB_OUTPUT"
+            if grep -Eiq '^FROM[[:space:]].*[[:space:]]AS[[:space:]]app[[:space:]]*$' Dockerfile; then
+              echo 'single=true' >> "$GITHUB_OUTPUT"
+              echo 'api_target=app' >> "$GITHUB_OUTPUT"
+            else
+              # Previous unified releases have api/web roles and default to api.
+              echo 'api_target=api' >> "$GITHUB_OUTPUT"
+            fi
             echo 'web_file=Dockerfile' >> "$GITHUB_OUTPUT"
             echo 'web_target=legacy-web' >> "$GITHUB_OUTPUT"
           else
@@ -110,6 +115,7 @@ jobs:
       - name: Validate publishing configuration
         if: inputs.push_image || (github.event_name == 'push' && github.ref_type == 'tag')
         env:
+          SOURCE_REF: ${{ inputs.source_ref }}
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -124,7 +130,11 @@ jobs:
             echo '::error::release_tag must be a stable or dev release tag, for example v0.7.9 or v0.7.9-dev.5.'
             exit 1
           fi
-          git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          version_ref="refs/tags/$RELEASE_TAG"
+          if [[ "$SOURCE_REF" == "refs/tags/docker/$RELEASE_TAG" && "$RELEASE_TAG" == *-dev.* ]]; then
+            version_ref="$SOURCE_REF"
+          fi
+          git fetch --no-tags --depth=1 origin "$version_ref"
           if [ "$(git rev-parse HEAD)" != "$(git rev-parse 'FETCH_HEAD^{commit}')" ]; then
             echo '::error::source_ref must identify the same commit as release_tag.'
             exit 1
@@ -185,7 +195,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=web-image
 
       - name: Verify container supervisor and role dispatch
-        if: steps.build_identity.outputs.unified == 'true'
+        if: steps.build_identity.outputs.single == 'true'
         run: |
           python -m unittest discover -s tools/deployment -p test_container_supervisor.py -v
           python -m unittest discover -s tools/deployment -p test_container_entrypoint.py -v
@@ -193,25 +203,44 @@ jobs:
       - name: Verify Compose first-run configuration schema
         run: python tools/deployment/verify-compose-config.py
 
-      - name: Checkout v0.7.8 deployment template
-        if: inputs.rehearse_v078_upgrade
-        uses: actions/checkout@v6
-        with:
-          ref: refs/tags/v0.7.8
-          path: .upgrade-baseline
-          persist-credentials: false
+      - name: Check migration target
+        if: inputs.rehearse_v078_upgrade && steps.build_identity.outputs.single != 'true'
+        run: |
+          echo '::error::Choose a source_ref containing the new single-container image for this upgrade rehearsal.'
+          exit 1
 
-      - name: Rehearse isolated v0.7.8 Compose upgrade
-        if: inputs.rehearse_v078_upgrade
-        timeout-minutes: 10
+      - name: Fetch released deployment templates
+        if: steps.build_identity.outputs.single == 'true' && !inputs.push_image && github.ref_type != 'tag'
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/v0.7.8:refs/tags/v0.7.8 refs/tags/v0.7.9:refs/tags/v0.7.9
+          for tag in v0.7.8 v0.7.9; do
+            mkdir -p "$RUNNER_TEMP/$tag"
+            git show "$tag:docker-compose.hub.yml" > "$RUNNER_TEMP/$tag/docker-compose.hub.yml"
+          done
+          git show 'v0.7.9:docker-compose.hub-web-update.yml' > "$RUNNER_TEMP/v0.7.9/docker-compose.hub-web-update.yml"
+
+      - name: Rehearse historical Compose migrations and backup rollback
+        if: steps.build_identity.outputs.single == 'true' && !inputs.push_image && github.ref_type != 'tag'
+        timeout-minutes: 12
         env:
           EXPECTED_REVISION: ${{ steps.build_identity.outputs.revision }}
-        run: python tools/deployment/verify-v078-upgrade.py .upgrade-baseline/docker-compose.hub.yml
+        run: |
+          python tools/deployment/verify-v078-upgrade.py "$RUNNER_TEMP/v0.7.8" 0.7.8
+          python tools/deployment/verify-v078-upgrade.py "$RUNNER_TEMP/v0.7.9" 0.7.9
 
-      - name: Verify single-container API and Web startup with optional updater
-        if: steps.build_identity.outputs.unified == 'true'
+      - name: Verify standalone bind-mount migration and rollback
+        if: steps.build_identity.outputs.single == 'true' && !inputs.push_image && github.ref_type != 'tag'
+        timeout-minutes: 7
+        run: bash tools/deployment/verify-standalone-migration.sh
+
+      - name: Verify single-container Web update on an isolated registry
+        if: steps.build_identity.outputs.single == 'true'
+        timeout-minutes: 12
         env:
-          SMOKE_STARTUP_ONLY: 'true'
+          SMOKE_STARTUP_ONLY: ${{ inputs.push_image || github.ref_type == 'tag' }}
+          SMOKE_LOCAL_REGISTRY: ${{ !inputs.push_image && github.ref_type != 'tag' }}
+          EXPECTED_VERSION: ${{ steps.build_identity.outputs.version }}
+          EXPECTED_REVISION: ${{ steps.build_identity.outputs.revision }}
         run: bash tools/deployment/verify-web-update.sh
 
       - name: Verify updater startup, authentication and persisted failed jobs

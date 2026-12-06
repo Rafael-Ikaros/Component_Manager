@@ -1,10 +1,28 @@
 # 普通 Docker 容器部署
 
-适用于已安装 Docker Engine 的 Linux 服务器，不要求安装 1Panel 或使用 Compose。一个应用容器同时提供 API 与 Web 管理台。使用面板的管理员可参阅 [1Panel 部署](1panel-deployment.md)，使用 Compose 的管理员可参阅 [Compose 部署](docker-quickstart.md)。
+适用于已安装 Docker Engine 的 Linux 服务器，不要求安装 1Panel 或使用 Compose。先根据镜像布局选择容器数量。使用面板的管理员可参阅 [1Panel 部署](1panel-deployment.md)，使用 Compose 的管理员可参阅 [Compose 部署](docker-quickstart.md)。
 
 本文命令在服务器的 Linux shell 中执行，需要当前用户有 Docker 操作权限；按本机配置使用 `sudo`。Docker 安装方法见 [Docker 官方文档](https://docs.docker.com/engine/install/)。
 
-## 1. 确定镜像和访问地址
+## 已发布双容器镜像
+
+先[核对镜像布局](docker-quickstart.md#选择部署方式)。正式渠道 `latest` 当前为 `0.7.9`（`unified`），可在 Linux 主机执行以下双容器安装命令。开发渠道 `dev` 当前为 `0.8.0-dev.8`（`single`），请按第 2 节启动。
+
+```sh
+image=rafaelikaros/component_manager:latest
+docker pull "$image"
+sudo mkdir -p /opt/component-vault/data /opt/component-vault/backups
+docker run -d --name component-vault-api --restart unless-stopped \
+  -p 8787:8787 --mount type=bind,source=/opt/component-vault/data,target=/data "$image" api
+docker run -d --name component-vault-web --restart unless-stopped \
+  -p 8081:80 "$image" web
+curl -fsS http://127.0.0.1:8787/health
+curl -I http://127.0.0.1:8081/
+```
+
+按第 4 节配置账号和 Web 登录。升级这种部署时使用同一目标版本分别重建两个容器，保留 API 的数据挂载。以下单容器示例适用于检查结果为 `single` 的镜像。
+
+## 1. 单容器镜像和访问地址
 
 | 项目 | 本文示例 | 用途 |
 | --- | --- | --- |
@@ -13,9 +31,9 @@
 | API 端口 | `8787:8787` | 首次配置、账号登录、Android 同步 |
 | Web 端口 | `8081:80` | 浏览器管理台 |
 
-镜像 `rafaelikaros/component_manager:latest` 为上游正式渠道，`:dev` 为上游开发渠道；也可使用已经发布的固定版本标签。镜像提供 `linux/amd64` 和 `linux/arm64`，由 Docker 按宿主架构选择。旧 `web-*` 标签用于历史拆分部署，新安装只使用一个应用镜像。
+单容器部署可使用开发渠道 `rafaelikaros/component_manager:dev` 或固定标签 `rafaelikaros/component_manager:0.8.0-dev.8`。镜像提供 `linux/amd64` 和 `linux/arm64`，由 Docker 按宿主架构选择。旧 `web-*` 标签为历史拆分部署保留。
 
-**尚未发布的修复不会自动出现在渠道镜像中。** 如需验证当前源码中的仓库互通、照片等改动，请先按下方“从当前源码构建”生成镜像，或使用包含这些改动的已发布镜像；不要仅凭 `latest` 名称判断是否包含功能。
+需要验证尚未发布的改动时，请按下方“从当前源码构建”生成镜像。
 
 准备服务器 IP，例如 `192.168.1.10`。以下文档中的“服务器IP”均需替换为手机与电脑能够访问的地址。远程手机不能用 `127.0.0.1` 连接服务器。
 
@@ -27,17 +45,17 @@
 sudo mkdir -p /opt/component-vault/data /opt/component-vault/backups
 ```
 
-拉取并启动正式渠道：
+拉取并启动单容器开发版：
 
 ```sh
-docker pull rafaelikaros/component_manager:latest
+docker pull rafaelikaros/component_manager:dev
 docker run -d \
   --name component-vault \
   --restart unless-stopped \
   -p 8787:8787 \
   -p 8081:80 \
   --mount type=bind,source=/opt/component-vault/data,target=/data \
-  rafaelikaros/component_manager:latest
+  rafaelikaros/component_manager:dev
 ```
 
 命令保留默认 Entrypoint 和默认 `all` 启动模式，不需要添加 `api` 或 `web` 参数。此部署不需要特权模式、host 网络或 Docker socket 挂载。
@@ -96,7 +114,7 @@ curl -I http://127.0.0.1:8081/
 
 Android 服务器地址为 `http://服务器IP:8787`，**不能填网页端口 `8081`**。填到 Web 端口可能出现 `405 Not Allowed` 或 HTML 响应。
 
-包含仓库互通功能的版本默认开启“账号仓库互通”：所有账号访问管理员的同一仓库，权限仍分别生效；关闭后每个普通账号使用自己的独立仓库。模式切换保留原数据，不自动合并，详见[账号仓库互通](accounts.md#账号仓库互通)。
+包含仓库互通功能的版本默认关闭“账号仓库互通”，旧版首次升级也保持独立。管理员主动开启后，所有账号访问管理员的同一仓库，权限仍分别生效。模式切换保留原数据，不自动合并，详见[账号仓库互通](accounts.md#账号仓库互通)。
 
 新服务端只有分类预设，三类库存和流水均为空。新 Android 的“推送库存”将本机库存发送到当前服务器仓库，“拉取库存”读取服务器库存；目标已有数据时选择合并、覆盖或取消。共享模式下覆盖会影响所有账号看到的库存，操作前核对目标。详见[库存推送与拉取](INVENTORY_DIRECTIONAL_SYNC.md)。
 
@@ -104,24 +122,24 @@ Android 服务器地址为 `http://服务器IP:8787`，**不能填网页端口 `
 
 PACK 适合导出当前可访问的库存及被引用照片，不包含所有账号凭据和部署设置。迁移服务器或更新前应额外备份整个 `/data`，其中包含主数据库、`users/`、照片目录、`config.json` 和日志。
 
-以下命令适用于本文 bind mount 目录。先暂停客户端写入并停容器，避免直接复制运行中的 SQLite 数据库造成不一致：
+以下命令使用本文的目录。先暂停客户端写入，再停下拥有 `/data` 的容器。双容器部署使用 `component-vault-api`，单容器部署把下面变量改为 `component-vault`。
 
 ```sh
-docker stop component-vault
-sudo tar -C /opt/component-vault \
+data_container=component-vault-api
+docker stop "$data_container" && sudo tar -C /opt/component-vault \
   -czf "/opt/component-vault/backups/data-$(date +%Y%m%d-%H%M%S).tar.gz" data
-docker start component-vault
+docker start "$data_container"
 ```
 
 备份失败时先检查错误，再决定是否继续更新。妥善保存归档，里面包含账号和服务凭据；同时记录当前镜像 ID、挂载和端口：
 
 ```sh
-docker inspect --format '{{.Image}}' component-vault
-docker inspect --format '{{json .Mounts}}' component-vault
-docker port component-vault
+docker inspect --format '{{.Image}}' "$data_container"
+docker inspect --format '{{json .Mounts}}' "$data_container"
+docker port "$data_container"
 ```
 
-恢复归档时，先停止应用容器，将归档解压到一个新的空目录，检查内容后，将容器的 `/data` 指向恢复出的 `data`，按第 2 节原端口重新创建容器。例如：
+恢复归档时，先停止应用容器，将归档解压到一个新的空目录，检查内容后，将容器的 `/data` 指向恢复出的 `data`，按原来的双容器或单容器步骤重新创建容器。例如：
 
 ```sh
 sudo mkdir -p /opt/component-vault/restore-check
@@ -133,10 +151,14 @@ sudo tar -xzf /opt/component-vault/backups/替换为实际备份文件.tar.gz \
 
 ## 7. 更新与回退
 
-先完成第 6 节的停机备份，记录更新前镜像 ID及原配置，再拉取目标镜像。下面沿用正式渠道，固定版本部署需替换为目标标签：
+先完成第 6 节的停机备份，记录更新前镜像 ID及原配置，再拉取目标镜像。双容器部署先拉取目标镜像并[核对布局](docker-quickstart.md#选择部署方式)。目标仍为 `unified` 时，按原配置停掉并移除 API、Web 两个容器，再用本页开头的两条 `docker run` 命令重建；原 API 的数据路径、端口和自定义设置要沿用。
+
+下面的命令适用于已有的单容器部署，固定版本部署需替换为目标标签。
 
 ```sh
-docker pull rafaelikaros/component_manager:latest
+docker pull rafaelikaros/component_manager:dev
+# 确认目标镜像支持双服务，再停止原容器
+test "$(docker image inspect --format '{{index .Config.Labels "io.componentvault.image-layout"}}' rafaelikaros/component_manager:dev)" = single || exit 1
 docker stop component-vault
 docker rm component-vault
 docker run -d \
@@ -145,7 +167,7 @@ docker run -d \
   -p 8787:8787 \
   -p 8081:80 \
   --mount type=bind,source=/opt/component-vault/data,target=/data \
-  rafaelikaros/component_manager:latest
+  rafaelikaros/component_manager:dev
 ```
 
 `docker rm` 此处只移除已停止的应用容器，宿主机数据目录保留。已有端口、网络和环境变量与示例不同时，须按原配置重建。仅拉取镜像或重启旧容器不会切换到新镜像。

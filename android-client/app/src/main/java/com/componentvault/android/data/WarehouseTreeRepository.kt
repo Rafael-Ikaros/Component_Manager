@@ -207,7 +207,7 @@ internal object WarehouseTreeRepository {
             put("name", "$categoryName / $packageLabel")
             put("updated_at", now)
             put("deleted", 0)
-        }, SQLiteDatabase.CONFLICT_REPLACE)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
         if (enqueueChanges) {
             enqueueEntity(db, "inventory_group", kindId, now)
             enqueueEntity(db, "inventory_group", leafId, now)

@@ -97,6 +97,7 @@ export type AccountRole = "admin" | "user" | "manager" | "operator" | "viewer";
 
 export interface AccountIdentity {
   server_id: string;
+  inventory_scope?: string;
   account_id: string;
   name: string;
   username?: string;

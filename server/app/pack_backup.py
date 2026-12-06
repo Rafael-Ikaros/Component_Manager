@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -17,6 +18,8 @@ from fastapi.responses import Response
 from .auth import require_token
 from .build_info import BUILD_VERSION
 from .config import Settings, get_settings
+from .sync_deletions import preserve_active_rows
+from .storage import sync_timestamp
 from .database import get_db
 
 router = APIRouter(prefix="/admin-api/backup", tags=["inventory-backup"], dependencies=[Depends(require_token)])
@@ -84,7 +87,7 @@ def build_pack(db: sqlite3.Connection, *, inventory_only: bool = False) -> bytes
         path = photo_root / key
         if path.is_file():
             payload = path.read_bytes()
-            if len(payload) <= 5 * 1024 * 1024 and sha256(payload).hexdigest() == key.split(".", 1)[0]:
+            if _valid_photo(key, payload):
                 photo_payloads[key] = payload
                 photo_manifest.append({"key": key, "size_bytes": len(payload), "sha256": sha256(payload).hexdigest()})
             else:
@@ -129,7 +132,10 @@ def parse_pack(content: bytes) -> tuple[dict[str, object], dict[str, list[dict[s
             result: dict[str, list[dict[str, object]]] = {}
             for table in TABLES:
                 path = f"data/{table}.json"
-                if path not in names or table not in tables: raise ValueError(f"PACK is missing {table}.")
+                if table == "component_allocations" and path not in names and table not in tables:
+                    continue  # Legacy PACK: omission is different from an empty allocation snapshot.
+                if path not in names or not isinstance(tables.get(table), dict):
+                    raise ValueError(f"PACK is missing {table}.")
                 raw = archive.read(path)
                 expected = tables[table].get("sha256")
                 if sha256(raw).hexdigest() != expected: raise ValueError(f"PACK integrity check failed for {table}.")
@@ -151,7 +157,7 @@ def parse_pack(content: bytes) -> tuple[dict[str, object], dict[str, list[dict[s
                 if path not in names:
                     raise ValueError("PACK photo resource is missing.")
                 payload = archive.read(path)
-                if len(payload) > 5 * 1024 * 1024 or len(payload) != photo.get("size_bytes") or sha256(payload).hexdigest() != photo.get("sha256") or sha256(payload).hexdigest() != photo["key"].split(".", 1)[0]:
+                if len(payload) != photo.get("size_bytes") or photo.get("sha256") != photo["key"].split(".", 1)[0] or not _valid_photo(photo["key"], payload):
                     raise ValueError("PACK photo integrity check failed.")
                 photos[photo["key"]] = payload
             return manifest, result, photos
@@ -170,12 +176,11 @@ def _upsert_rows(
         if not set(primary).issubset(row) or not set(row).issubset(columns):
             raise ValueError(f"PACK contains invalid columns or missing key in {table}.")
         values = dict(row)
-        if prefer_newer and "updated_at" in values:
+        incoming_at = sync_timestamp(str(values["updated_at"])) if "updated_at" in values else None
+        if prefer_newer and incoming_at is not None:
             existing = db.execute(f"SELECT updated_at FROM {table} WHERE " + " AND ".join(f"{key}=?" for key in primary), [values[key] for key in primary]).fetchone()
             if existing is not None and existing["updated_at"]:
-                incoming_at = datetime.fromisoformat(str(values["updated_at"]).replace("Z", "+00:00"))
-                existing_at = datetime.fromisoformat(str(existing["updated_at"]).replace("Z", "+00:00"))
-                if existing_at > incoming_at:
+                if sync_timestamp(existing["updated_at"]) > incoming_at:
                     continue
         if update_revision and "sync_revision" in columns:
             db.execute("INSERT OR IGNORE INTO sync_state(id,current_revision) VALUES(1,0)")
@@ -222,33 +227,62 @@ def _mark_missing_rows_deleted(db: sqlite3.Connection, tables: dict[str, list[di
     return changed
 
 
-def _merge_allocation_rows(db: sqlite3.Connection, tables: dict[str, list[dict[str, object]]]) -> list[dict[str, object]]:
-    """Keep allocations aligned with component versions during merge imports.
+def _prepare_components(
+    db: sqlite3.Connection, tables: dict[str, list[dict[str, object]]], mode: str,
+) -> dict[str, list[dict[str, object]]]:
+    accepted: dict[str, dict[str, object]] = {}
+    seen: set[str] = set()
+    columns = _table_columns(db, "components")
+    for row in tables["components"]:
+        component_id = row.get("id")
+        if not isinstance(component_id, str) or not component_id or not set(row).issubset(columns):
+            raise ValueError("PACK contains invalid columns or missing key in components.")
+        if component_id in seen:
+            raise ValueError("PACK contains duplicate component IDs.")
+        seen.add(component_id)
+        existing = db.execute("SELECT updated_at,deleted FROM components WHERE id=?", (component_id,)).fetchone()
+        if mode == "merge" and existing is not None and existing["updated_at"] and "updated_at" in row:
+            if sync_timestamp(existing["updated_at"]) > sync_timestamp(str(row["updated_at"])):
+                continue
+        accepted[component_id] = row if existing is None else {"deleted": existing["deleted"], **row}
 
-    Allocation rows intentionally have no independent timestamp. Their effective
-    version is the owning component's updated_at, so an older PACK must not replace
-    allocations belonging to a newer live component.
-    """
-    incoming = {
-        str(row["id"]): row.get("updated_at")
-        for row in tables["components"]
-        if row.get("id") is not None
-    }
-    eligible: set[str] = set()
-    for component_id, incoming_at in incoming.items():
-        existing = db.execute("SELECT updated_at FROM components WHERE id=?", (component_id,)).fetchone()
-        if existing is None or not existing["updated_at"] or not incoming_at:
-            eligible.add(component_id)
-            continue
-        incoming_time = datetime.fromisoformat(str(incoming_at).replace("Z", "+00:00"))
-        existing_time = datetime.fromisoformat(str(existing["updated_at"]).replace("Z", "+00:00"))
-        if existing_time <= incoming_time:
-            eligible.add(component_id)
-    return [row for row in tables["component_allocations"] if str(row.get("component_id")) in eligible]
+    # Retire accepted existing rows from the unique SKU index as a set. Final
+    # inserts enforce uniqueness against retained rows and each other.
+    db.executemany("UPDATE components SET deleted=1 WHERE id=? AND deleted=0", ((key,) for key in accepted))
+    allocations = tables.get("component_allocations")
+    if mode == "merge" and allocations is not None:
+        # Allocations inherit the component version, including an empty allocation set.
+        db.executemany("DELETE FROM component_allocations WHERE component_id=?", ((key,) for key in accepted))
+        allocations = [row for row in allocations if row.get("component_id") in accepted]
+    if allocations is not None:
+        allocated_ids = {row["component_id"] for row in allocations if isinstance(row.get("component_id"), str)}
+        for component_id, row in accepted.items():
+            if component_id in allocated_ids and "inventory_managed" not in row:
+                row["inventory_managed"] = 1  # Native PACKs only store the allocation rows.
+    return {**tables, "components": list(accepted.values()), "component_allocations": allocations or []}
 
 
-def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object]]], mode: str, *, inventory_only: bool = False, expected_revision: str | None = None, scope: str = "", scope_registry: str | None = None, scope_account_id: str = "") -> dict[str, object]:
+def _validate_managed_allocations(db: sqlite3.Connection, components: list[dict[str, object]], has_allocations: bool) -> None:
+    for component in components:
+        checked = db.execute(
+            """SELECT c.sku, c.quantity, c.location, count(a.location_id) AS locations,
+                      coalesce(sum(a.quantity),0) AS allocated
+                 FROM components c LEFT JOIN component_allocations a ON a.component_id=c.id
+                WHERE c.id=? AND c.inventory_managed=1 AND c.deleted=0
+                GROUP BY c.id""",
+            (component["id"],),
+        ).fetchone()
+        # Unassigned components can hold stock without an allocation. An explicit
+        # allocation set, or a managed component with an assigned location, must agree.
+        if checked and (checked["locations"] or (has_allocations and checked["location"])) and checked["quantity"] != checked["allocated"]:
+            raise ValueError(f"PACK allocations do not match the quantity for SKU {checked['sku']}.")
+
+
+def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object]]], mode: str, *, inventory_only: bool = False, expected_revision: str | None = None, scope: str = "", scope_registry: str | None = None, scope_account_id: str = "", photos: dict[str, bytes] | None = None, allow_delete: bool = True) -> dict[str, object]:
     if mode not in {"merge", "replace"}: raise ValueError("Restore mode must be merge or replace.")
+    has_allocations = "component_allocations" in tables
+    if mode == "replace" and not has_allocations:
+        raise ValueError("Replacing inventory requires a PACK with an allocation snapshot. Merge this legacy PACK instead.")
     totals: dict[str, int] = {}
     try:
         with db:
@@ -267,33 +301,33 @@ def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object
                     raise ValueError("Inventory destination changed; review the transfer again.")
             if inventory_only:
                 tables = {**tables, "bom_presets": [dict(row) for row in db.execute("SELECT * FROM bom_presets")]}
-                tables["components"] = [{key: value for key, value in row.items() if key != "base_updated_at"} for row in tables["components"]]
-            if mode == "merge":
-                tables = {**tables, "component_allocations": _merge_allocation_rows(db, tables)}
-                if inventory_only:
-                    eligible = {str(row["component_id"]) for row in tables["component_allocations"]}
-                    for component_id in eligible:
-                        db.execute("DELETE FROM component_allocations WHERE component_id=?", (component_id,))
+            # Both native backup and inventory snapshot may include Android's local push baseline.
+            tables = {**tables, "components": [
+                {key: value for key, value in row.items() if key != "base_updated_at"} for row in tables["components"]
+            ]}
             if mode == "replace":
                 # Tombstone omitted records, then replace allocation rows. This preserves
                 # account/auth identity and propagates removals to offline clients.
                 totals["tombstoned"] = sum(_mark_missing_rows_deleted(db, tables).values())
                 db.execute("DELETE FROM component_allocations")
-            order = (
-                "storage_locations", "inventory_groups", "components", "component_allocations",
-                "bom_presets", "stock_movements", "inventory_group_rules", "component_group_assignments",
-                "filament_inventory", "misc_inventory", "typed_inventory_movements",
-            )
-            for table in order:
-                if inventory_only and table == "bom_presets":
-                    continue
-                rows = tables[table]
-                if mode == "replace":
-                    # A restored snapshot must supersede stale records on connected devices.
-                    # Keep happened_at intact for historical movements; only bump sync metadata.
-                    restored_at = datetime.now(timezone.utc).isoformat()
-                    rows = [{**row, "updated_at": restored_at} if "updated_at" in row else row for row in rows]
-                totals[table] = _upsert_rows(db, table, rows, update_revision=table in REVISION_TABLES, prefer_newer=mode == "merge")
+            with nullcontext() if allow_delete else preserve_active_rows(db, tables):
+                tables = _prepare_components(db, tables, mode)
+                order = (
+                    "storage_locations", "inventory_groups", "components", "component_allocations",
+                    "bom_presets", "stock_movements", "inventory_group_rules", "component_group_assignments",
+                    "filament_inventory", "misc_inventory", "typed_inventory_movements",
+                )
+                for table in order:
+                    if inventory_only and table == "bom_presets":
+                        continue
+                    rows = tables[table]
+                    if mode == "replace":
+                        # A restored snapshot must supersede stale records on connected devices.
+                        # Keep happened_at intact for historical movements; only bump sync metadata.
+                        restored_at = datetime.now(timezone.utc).isoformat()
+                        rows = [{**row, "updated_at": restored_at} if "updated_at" in row else row for row in rows]
+                    totals[table] = _upsert_rows(db, table, rows, update_revision=table in REVISION_TABLES, prefer_newer=mode == "merge" and table != "components")
+                _validate_managed_allocations(db, tables["components"], has_allocations)
             # Rebuild the unified warehouse taxonomy after legacy PACK data has been restored.
             # This only adds grouping metadata and leaves quantities and movement history intact.
             from .database import _migrate_sync_revisions, _normalize_component_group_tree
@@ -304,9 +338,22 @@ def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object
             # Both restore upserts and automatic taxonomy repairs must be visible
             # to clients that resume from an existing incremental sync cursor.
             _migrate_sync_revisions(db)
+            # Publish immutable media before committing rows that reference it.
+            # A rollback can leave an unreferenced blob, which normal pruning handles.
+            try:
+                restored_photos = _restore_photos(db, photos) if photos is not None else 0
+            except OSError as error:
+                raise HTTPException(status_code=507, detail="PACK photos could not be stored.") from error
     except sqlite3.IntegrityError as error:
         raise ValueError("PACK restore failed because inventory relationships or unique SKUs conflict.") from error
-    return {"mode": mode, "restored": totals, "total_rows": sum(totals.values())}
+    return {"mode": mode, "restored": totals, "total_rows": sum(totals.values()), "restored_photos": restored_photos}
+
+
+def _valid_photo(key: str, payload: bytes) -> bool:
+    if PHOTO_KEY.fullmatch(key) is None or len(payload) > 5 * 1024 * 1024:
+        return False
+    signature = b"\x89PNG\r\n\x1a\n" if key.endswith(".png") else b"\xff\xd8\xff"
+    return payload.startswith(signature) and sha256(payload).hexdigest() == key.split(".", 1)[0]
 
 
 def _restore_photos(db: sqlite3.Connection, photos: dict[str, bytes]) -> int:
@@ -314,14 +361,18 @@ def _restore_photos(db: sqlite3.Connection, photos: dict[str, bytes]) -> int:
     directory = Path(database_path + ".photos")
     written = 0
     for key, payload in photos.items():
-        if PHOTO_KEY.fullmatch(key) is None or sha256(payload).hexdigest() != key.split(".", 1)[0]:
+        if not _valid_photo(key, payload):
             raise ValueError("PACK contains an invalid photo resource.")
+        target = directory / key
+        if target.is_file() and target.read_bytes() == payload:
+            written += 1
+            continue
         directory.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".pack-restore-", dir=directory)
         try:
             with os.fdopen(descriptor, "wb") as output:
                 output.write(payload)
-            os.replace(temporary, directory / key)
+            os.replace(temporary, target)
             written += 1
         finally:
             Path(temporary).unlink(missing_ok=True)
@@ -350,8 +401,6 @@ async def import_pack(
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     try:
         _manifest, tables, photos = parse_pack(content)
-        result = restore_pack(db, tables, mode)
-        result["restored_photos"] = _restore_photos(db, photos)
-        return result
+        return restore_pack(db, tables, mode, photos=photos)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

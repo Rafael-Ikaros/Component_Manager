@@ -1,5 +1,7 @@
 # 1Panel 面板部署
 
+在面板的镜像详情检查默认命令。默认命令为 `api` 时，导入[双容器 Compose 模板](docker-quickstart.md#选择部署方式)并启用 `web` profile，或按[普通 Docker 部署](docker-standalone.md#已发布双容器镜像)分别创建 API 和 Web。以下单容器编排适用于默认命令为 `all` 的镜像。
+
 适用于已经安装 1Panel 和 Docker 的 Linux 服务器。通过面板“容器 → 编排”创建一个同时运行 API 与 Web 的应用容器，不需要额外 MySQL、Redis 或独立 Web 容器。1Panel 不同版本的菜单名称可能略有差异，以下按“编排、容器、文件、网站”的功能说明。
 
 不使用面板可按[普通 Docker 容器部署](docker-standalone.md)操作；已有群晖部署见[群晖教程](docker-manual.md)。
@@ -36,7 +38,7 @@
 ```yaml
 services:
   app:
-    image: rafaelikaros/component_manager:latest
+    image: rafaelikaros/component_manager:dev
     restart: unless-stopped
     ports:
       - "8787:8787"
@@ -54,7 +56,7 @@ services:
 
 Entrypoint 和命令保持镜像默认值。无需开启特权、挂载 `/var/run/docker.sock` 或添加 Updater。初次安装无需 `.env` 和预填密钥，后续在 `/setup` 初始化。
 
-`latest` 是上游正式渠道，`dev` 是上游开发渠道，固定版本需使用实际已发布的标签。**尚未发布的功能不会随 `latest` 自动提供。** 若要部署当前源码，可在相同 Docker 主机按[源码构建步骤](docker-standalone.md#从当前源码构建)生成 `component-vault:local`，再将 `image` 改为该本地镜像；不要为本地镜像启用强制远程拉取。
+单容器示例使用开发渠道 `dev`（当前为 `0.8.0-dev.8`）。也可固定到 `rafaelikaros/component_manager:0.8.0-dev.8`。正式渠道 `latest` 当前为 `0.7.9`，使用本页开头链接的双容器模板。若要部署当前源码，可在相同 Docker 主机按[源码构建步骤](docker-standalone.md#从当前源码构建)生成 `component-vault:local`，再将 `image` 改为该本地镜像；不要为本地镜像启用强制远程拉取。
 
 ## 3. 首次初始化
 
@@ -66,7 +68,7 @@ Entrypoint 和命令保持镜像默认值。无需开启特权、挂载 `/var/ru
 4. 需要网页修改库存时，开启 Web 库存写入并保存。
 5. 打开 `http://192.168.1.10:8081/`，登录页 API 地址填 `http://192.168.1.10:8787`，使用管理员用户名和密码登录。
 
-“设置 → 账户与权限管理”中创建普通账号。包含互通功能的版本默认开启“账号仓库互通”，关闭后各账号访问独立仓库；切换不会自动合并或清除历史数据。详见[账户管理](accounts.md)。
+“设置 → 账户与权限管理”中创建普通账号。包含互通功能的版本默认关闭“账号仓库互通”，各账号访问独立仓库；切换不会自动合并或清除历史数据。详见[账户管理](accounts.md)。
 
 所有配置、账号数据库和照片保存在挂载的 `/data` 中，重建容器时沿用同一宿主目录。已有环境变量覆盖了页面设置时，须在编排中修改对应变量并重新部署；不必为了改配置删除数据。
 

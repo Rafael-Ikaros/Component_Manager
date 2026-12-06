@@ -101,7 +101,7 @@ async function mutateJson<T>(session: AdminSession, path: string, method: "POST"
     throw new ApiError(0, currentTranslation("网络请求未能确认结果。请保留当前表单并重试，或刷新库存核对最终状态。"));
   }
   if (!response.ok) {
-    if (path.startsWith("/admin-api/accounts")) {
+    if (path.startsWith("/admin-api/accounts") || path.startsWith("/admin-api/bom/") && response.status === 409) {
       const result = await response.json().catch(() => ({})) as { detail?: unknown };
       if (typeof result.detail === "string") throw new ApiError(response.status, currentServerTranslation(result.detail));
     }

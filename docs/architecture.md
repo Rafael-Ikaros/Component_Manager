@@ -38,11 +38,11 @@ BOM 成本来自本次只读预览的库存均价，不从参考报价或预设�
 
 ## 可选网页更新服务
 
-普通部署由一个 `app` 容器同时提供 API 与 Nginx 管理台，不再拆分 API/Web 业务容器。API 在容器内监听 `8787`，Web 在容器内监听 `80`；Compose 同时发布两个端口。浏览器仍使用配置的公开 API 地址，首次设置及业务数据保存在 `/data`。手动部署见[操作指南](docker-manual.md)。
+当前源码的单容器模板由一个 `app` 容器同时提供 API 与 Nginx 管理台，不再拆分 API/Web 业务容器。API 在容器内监听 `8787`，Web 在容器内监听 `80`；Compose 同时发布两个端口。浏览器仍使用配置的公开 API 地址，首次设置及业务数据保存在 `/data`。手动部署见[操作指南](docker-manual.md)。
 
 当前默认镜像命令为 `all`，进程监管器同时启动 Uvicorn 与 Nginx，并在任一必要服务异常退出时停止容器，让 Docker 统一重启。`api`、`web` 角色仅保留给诊断和旧部署兼容；`web-*` 标签也只作为历史拆分部署的兼容入口。可选更新 worker 使用 `updater` 角色和独立辅助容器，不承载库存 API 或 Web 页面。
 
-只有 updater 挂载 Docker socket、原部署目录和任务卷。更新时重建单一 `app`，保留 updater 运行以及应用 `/data`。升级部署结构见[部署教程](server-web-update.md#使用统一镜像)。
+只有 updater 挂载 Docker socket、原部署目录和任务卷。更新时重建单一 `app`，保留 updater 运行以及应用 `/data`。升级部署结构见[部署教程](server-web-update.md#4-从旧版双容器项目迁移)。
 
 网页更新是可选部署能力。首次启用时，将独立 updater 加入原 Compose 项目并共享原数据卷。完整模板从 Compose 取得项目名，管理员通过 `COMPONENT_VAULT_DEPLOY_DIR` 指定原项目目录。启用后由管理员选择渠道、确认并提交更新作业，版本检测仍是独立的只读操作。
 
@@ -57,6 +57,8 @@ BOM 成本来自本次只读预览的库存均价，不从参考报价或预设�
 - React 使用单一渠道选择，按作业轮询并在断线后重连；恢复和兼容边界见 [网页更新配置](server-web-update.md)。
 
 ## 服务端批量删除与 Docker 渠道
+
+Docker 单独发布开发版时，手动工作流校验 `refs/tags/docker/vX.Y.Z-dev.N` 指向的源码，并将版本写入镜像。常规 `v*` 标签继续使用原发布链路。
 
 - `POST /admin-api/components/bulk-delete` 使用认证账户的 SQLite、Web 写入开关和同一批次 request_id；每批 1–100 个唯一 ID 与版本。单个短事务复用单删墓碑、同步变更及 MQTT outbox，冲突/缺失全部回滚；数量、分配和历史流水保留，不硬删除业务行。
 - 库存页通过显式多选模式进入当前页批量操作。窄屏使用底部导航、紧凑结果列表，以及独立的库存工具和详情对话框。详情关闭后回到原列表位置。概览、同步和 BOM 预设在窄屏展示列表，设置按功能分组。
@@ -130,12 +132,11 @@ Android 导入页创建库位统一调用主 ViewModel，完成后刷新共享�
 - Android, Windows, and server all use SQLite in the current architecture, and
   each runtime is implemented against live storage.
 
-API and admin Web run in separate containers. The unified image introduced in `0.7.9-dev.30`
-and adopted by stable `0.7.9` provides both roles and the optional Updater in one artifact.
-The Hub Compose template exposes Web through the optional `web` profile and keeps SQLite
-under `/data`. Fixed historical releases such as `0.7.8` and `0.7.9-dev.29` use their own Compose templates.
-Updating requires pulling the target image and recreating the containers.
-See [Docker Hub operations](dockerhub.md).
+The released `0.7.9` image runs API and Web as two containers (`api` and `web`).
+The current source image defaults to `all` and serves both ports in the `app` container.
+Both layouts keep SQLite under `/data`. An optional Updater runs separately.
+Use the release's own Compose template and check the target image layout before migrating.
+See [upgrading an existing deployment](docker-quickstart.md#6-从旧版-apiweb-双容器迁移到单容器).
 
 The API provides a separate, small `/setup` page on its own origin for first-run
 configuration and authenticated operational logs. It does not replace the React
@@ -1008,3 +1009,7 @@ Issue #25 已实现为 `server/app/admin/order_metadata.py` 与 Web 库存页 `O
 ## 0.7.8 稳定收束
 
 0.7.8 汇总 dev.1–24，并在两端启动时按本机更新通道检查一次，仅更高可用版本弹窗，失败或最新静默，复用现有下载流程。稳定发布更新 Docker 正式标签，API/Web 配套升级并保护整个数据目录。平板 BOM、标签、配套件工作区后续布局延期。完整范围与验收边界见 [0.7.8 正式说明](releases/0.7.8.md)。
+
+## 库存恢复的一致性
+
+分类与封装通过分组表示，实存跟随物理库位分配，调拨保留原起止库位。合并采纳元件版本时，其分配作为一个集合恢复；活动 SKU 与其他元件冲突时整批回滚。Android 切换已绑定的仓库后需复核传输目标。见[库存升级说明](typed-inventory-upgrade.md)与[定向传输](INVENTORY_DIRECTIONAL_SYNC.md)。

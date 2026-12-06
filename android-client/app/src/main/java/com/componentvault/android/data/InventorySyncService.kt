@@ -767,6 +767,9 @@ internal class InventorySyncService(
         }
         val scope = identity.optString("inventory_scope")
         synchronized(syncConfigurationLock) {
+            check(!InventoryPreferenceKeys.needsWarehouseReview(preferences, scope)) {
+                text(R.string.transfer_warehouse_changed)
+            }
             val previous = preferences.getString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, "").orEmpty()
             if (scope != previous) {
                 preferences.edit().remove(InventoryPreferenceKeys.SYNC_CURSOR)

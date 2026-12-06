@@ -119,7 +119,11 @@ internal fun InventoryBackupScreen(
                     }
                 }.onSuccess { result ->
                     viewModel.refresh()
-                    packMessage = "本机 PACK ${if (result.mode == "merge") "合并" else "完整恢复"}完成：${result.rows} 条记录，${result.photos} 张图片。未连接同步服务器。"
+                    packMessage = if (result.sidecarsPending) {
+                        "库存已恢复，BOM 或报价设置仍待写入。请检查设备存储后重新打开应用。"
+                    } else {
+                        "本机 PACK ${if (result.mode == "merge") "合并" else "完整恢复"}完成：${result.rows} 条记录，${result.photos} 张图片。未连接同步服务器。"
+                    }
                 }.onFailure { packMessage = it.message ?: "PACK 导入失败。" }
                 packBusy = false
             }

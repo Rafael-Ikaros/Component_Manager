@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +16,12 @@ const permissionLabels: Array<[AccountPermission, string]> = [
   ["audit.read", "查看同步审计和冲突记录"],
 ];
 const roleLabels: Record<Exclude<AccountRole, "admin">, string> = { user: "标准用户", manager: "库存管理员", operator: "库存操作员", viewer: "只读用户" };
+const defaultPermissions: Record<Exclude<AccountRole, "admin">, AccountPermission[]> = {
+  viewer: ["inventory.read", "bom.read", "backup.export"],
+  operator: ["inventory.read", "inventory.write", "bom.read", "bom.write", "bom.issue", "backup.export"],
+  manager: ["inventory.read", "inventory.write", "inventory.delete", "categories.manage", "bom.read", "bom.write", "bom.issue", "backup.export", "backup.restore"],
+  user: ["inventory.read", "inventory.write", "categories.manage", "bom.read", "bom.write", "bom.issue", "backup.export", "backup.restore"],
+};
 type CreatedAccount = ManagedAccount & { api_token: string; initial_password: string };
 type DeviceToken = { token_id: string; label: string; active: boolean; created_at: string; last_used_at: string | null };
 
@@ -27,7 +33,7 @@ export function AccountsSettingsCard() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Exclude<AccountRole, "admin">>("user");
-  const [permissions, setPermissions] = useState<AccountPermission[]>([]);
+  const [permissions, setPermissions] = useState<AccountPermission[]>(defaultPermissions.user);
   const [drafts, setDrafts] = useState<Record<string, { name: string; username: string; role: Exclude<AccountRole, "admin">; permissions: AccountPermission[] }>>({});
   const [passwordDrafts, setPasswordDrafts] = useState<Record<string, string>>({});
   const [tokens, setTokens] = useState<Record<string, DeviceToken[]>>({});
@@ -44,13 +50,6 @@ export function AccountsSettingsCard() {
   const [deleteName, setDeleteName] = useState("");
 
   const accounts = resource.data ?? [];
-  const defaultPermissions = useMemo(() => ({
-    viewer: ["inventory.read", "bom.read", "backup.export"],
-    operator: ["inventory.read", "inventory.write", "bom.read", "bom.write", "bom.issue", "backup.export"],
-    manager: ["inventory.read", "inventory.write", "inventory.delete", "categories.manage", "bom.read", "bom.write", "bom.issue", "backup.export", "backup.restore"],
-    user: ["inventory.read", "inventory.write", "categories.manage", "bom.read", "bom.write", "bom.issue", "backup.export", "backup.restore"],
-  } as Record<Exclude<AccountRole, "admin">, AccountPermission[]>), []);
-
   async function act(key: string, operation: () => Promise<unknown>, success: string) {
     setBusy(key); setError(null); setNotice(null);
     try { await operation(); setNotice(success); await resource.reload(); }
@@ -73,9 +72,9 @@ export function AccountsSettingsCard() {
     void act("create", async () => {
       const created = await postJson<CreatedAccount>(session, "/admin-api/accounts", {
         name: name.trim(), username: username.trim(), password: password || undefined,
-        role, permissions: permissions.length ? permissions : defaultPermissions[role],
+        role, permissions,
       });
-      setIssued(created); setCopied(false); setName(""); setUsername(""); setPassword(""); setPermissions([]); setRole("user");
+      setIssued(created); setCopied(false); setName(""); setUsername(""); setPassword(""); setPermissions(defaultPermissions.user); setRole("user");
     }, "账户已创建。请立即保存初始密码和设备令牌。");
   }
 
@@ -99,14 +98,14 @@ export function AccountsSettingsCard() {
       {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
       <section className="space-y-2 rounded-xl border p-3">
         <h3 className="font-semibold">账号仓库互通</h3>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" role="switch" checked={warehouse.data?.shared ?? true} disabled={!warehouse.data || busy !== null} onChange={(event) => {
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" role="switch" checked={warehouse.data?.shared ?? false} disabled={!warehouse.data || busy !== null} onChange={(event) => {
           if (!session) return;
           const shared = event.target.checked;
           if (!window.confirm(shared
             ? "开启后，所有账号与管理员共同管理同一仓库。已有独立仓库将保留，不会自动合并；可使用 PACK 合并导入。确认开启？"
             : "关闭后，各账号切回自己的独立仓库；原有共享仓库保留给管理员。确认关闭？")) return;
           void act("warehouse", async () => { await putJson(session, "/admin-api/accounts/warehouse-access", { shared }); await warehouse.reload(); }, "仓库互通设置已保存，请刷新库存页面。正在确认的手机端传输需重新检查。");
-        }}/>所有账号共用仓库（默认开启）</label>
+        }}/>所有账号共用仓库（默认关闭）</label>
         <p className="text-xs text-muted-foreground">开启时，网页与 Android 均访问同一仓库，并继续遵守各账号权限。关闭时，各账号库存、照片、流水及 BOM 独立存储。切换不会删除或自动合并已有数据。</p>
         {warehouse.error ? <p className="text-sm text-destructive">{warehouse.error} <Button size="sm" variant="outline" onClick={() => void warehouse.reload()}>重试</Button></p> : null}
       </section>

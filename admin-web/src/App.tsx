@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "@/components/layout/app-shell";
+import { BomWorkspace } from "@/components/layout/bom-workspace";
 import { ProtectedRoute } from "@/components/routing/protected-route";
 import { BomPresetsPage } from "@/pages/bom-presets-page";
 import { BomManagementPage } from "@/pages/bom-management-page";
@@ -10,6 +11,7 @@ import { InventoryTypesPage } from "@/pages/inventory-types-page";
 import { LoginPage } from "@/pages/login-page";
 import { SettingsPage } from "@/pages/settings-page";
 import { SyncPage } from "@/pages/sync-page";
+import { BOM_PATH, BOM_PRESETS_PATH } from "@/lib/bom-navigation";
 
 export default function App() {
   return (
@@ -23,8 +25,10 @@ export default function App() {
             <Route path="/inventory" element={<InventoryPage />} />
             <Route path="/inventory-types" element={<InventoryTypesPage key="filament" initialTab="filament" />} />
             <Route path="/parts" element={<InventoryTypesPage key="misc" initialTab="misc" />} />
-            <Route path="/bom" element={<BomManagementPage />} />
-            <Route path="/bom-presets" element={<BomPresetsPage />} />
+            <Route element={<BomWorkspace />}>
+              <Route path={BOM_PATH} element={<BomManagementPage />} />
+              <Route path={BOM_PRESETS_PATH} element={<BomPresetsPage />} />
+            </Route>
             <Route path="/sync" element={<SyncPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>

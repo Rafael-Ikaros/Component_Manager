@@ -1,5 +1,7 @@
 package com.componentvault.android.data
 
+import android.content.SharedPreferences
+
 internal object InventoryPreferenceKeys {
     const val DEVICE_ID = "device_id"
     const val SERVER_BASE_URL = "server_base_url"
@@ -22,5 +24,13 @@ internal object InventoryPreferenceKeys {
     const val BOM_SUCCESS_GENERATION = "bom_success_generation"
     const val BOM_LAST_SYNCED_AT = "bom_last_synced_at"
     const val BOM_ACK_VERSIONS = "bom_ack_versions"
+    // An existing binding from before warehouse scopes is private at generation zero.
+    fun needsWarehouseReview(preferences: SharedPreferences, scope: String): Boolean {
+        if (preferences.getString(BOUND_ACCOUNT_ID, "").isNullOrBlank()) return false
+        val previous = preferences.getString(BOUND_INVENTORY_SCOPE, "").orEmpty()
+        if (previous.isNotEmpty()) return scope != previous
+        return scope.isNotEmpty() && scope != "${preferences.getString(BOUND_ACCOUNT_ID, "")}:0"
+    }
+
     const val APP_LANGUAGE = "app_language"
 }

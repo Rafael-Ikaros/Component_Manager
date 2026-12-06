@@ -57,7 +57,7 @@ class FeatureLanguageUiTest {
     @Test fun filamentInventoryAndImportChoicesAreEnglish() {
         compose.setContent { Localized { TypedInventoryScreen(PaddingValues(), "filament") } }
         compose.onNodeWithText("Search filament, brand, color or SKU").assertExists()
-        compose.onNodeWithText("Import", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Choose import method").assertExists()
         compose.onNodeWithText("Batch RFID import").assertExists()
         compose.onNodeWithText("Manual import").performClick()
@@ -70,7 +70,7 @@ class FeatureLanguageUiTest {
     @Test fun partsEditorIsEnglishAndUpdatesWhenLanguageChanges() {
         compose.setContent { Localized { TypedInventoryScreen(PaddingValues(), "misc") } }
         compose.onNodeWithText("Search parts, SKU or description").assertExists()
-        compose.onNodeWithText("Import", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Import parts").assertExists()
         compose.onNodeWithText("pcs").assertExists()
         assertNoChineseChrome()

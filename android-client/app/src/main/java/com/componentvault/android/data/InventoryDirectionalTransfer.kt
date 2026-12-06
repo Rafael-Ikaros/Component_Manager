@@ -51,9 +51,11 @@ internal class InventoryDirectionalTransfer(
         check(preferences.getInt(InventoryPreferenceKeys.SYNC_CONFIG_GENERATION, 0) == generation)
         currentCoroutineContext().ensureActive()
         val counts = target.getJSONObject("counts")
+        val scope = identity.optString("inventory_scope")
+        val warehouseChanged = InventoryPreferenceKeys.needsWarehouseReview(preferences, scope)
         return InventoryTransferReview(direction, counts.keys().asSequence().associateWith { counts.getInt(it) },
             target.getString("revision"), local.getString("revision"), identity.getString("server_id"),
-            identity.getString("account_id"), generation, identity.optString("inventory_scope"))
+            identity.getString("account_id"), generation, scope, warehouseChanged)
     }
 
     suspend fun execute(review: InventoryTransferReview, mode: InventoryTransferMode): OperationResult {

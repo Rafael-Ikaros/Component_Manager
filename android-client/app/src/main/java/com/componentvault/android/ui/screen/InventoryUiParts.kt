@@ -44,6 +44,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
@@ -97,6 +98,23 @@ internal fun displayLocationName(
     locationId.isBlank() -> emptyLabel
     else -> storageLocations.firstOrNull { it.id == locationId }?.name?.takeIf { it.isNotBlank() }
         ?.substringAfterLast(" / ") ?: locationId
+}
+
+/** Shared inventory action so the component, filament and parts pages use one visual style. */
+@Composable
+internal fun InventoryAddImportFloatingActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        modifier = modifier,
+        text = { Text(stringResource(R.string.shell_add_import)) },
+        icon = { Icon(painterResource(R.drawable.v2_plus), contentDescription = null) },
+        containerColor = colors.primary,
+        contentColor = colors.onPrimary,
+    )
 }
 
 @Composable

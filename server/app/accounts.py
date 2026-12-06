@@ -120,21 +120,17 @@ def init_registry(settings: Settings) -> None:
         for column, definition in additions.items():
             if column not in existing:
                 connection.execute(f"ALTER TABLE accounts ADD COLUMN {column} {definition}")
-        rows = connection.execute("SELECT account_id,name,name_key,username_key,permissions_json FROM accounts").fetchall()
+        # Only accounts that predate the permissions column receive legacy
+        # defaults. A stored empty list is an explicit permissions choice.
+        if "permissions_json" not in existing:
+            connection.execute("UPDATE accounts SET permissions_json=?", (json.dumps(DEFAULT_USER_PERMISSIONS),))
+        rows = connection.execute("SELECT account_id,name FROM accounts WHERE username='' OR username_key=''").fetchall()
         for row in rows:
             username = str(row["name"])
-            permissions = row["permissions_json"]
-            try:
-                valid_permissions = json.loads(permissions)
-            except (TypeError, json.JSONDecodeError):
-                valid_permissions = []
-            if not valid_permissions:
-                valid_permissions = list(DEFAULT_USER_PERMISSIONS)
             connection.execute(
                 "UPDATE accounts SET username=CASE WHEN username='' THEN ? ELSE username END, "
-                "username_key=CASE WHEN username_key='' THEN ? ELSE username_key END, "
-                "permissions_json=? WHERE account_id=?",
-                (username, username.casefold(), json.dumps(valid_permissions), row["account_id"]),
+                "username_key=CASE WHEN username_key='' THEN ? ELSE username_key END WHERE account_id=?",
+                (username, username.casefold(), row["account_id"]),
             )
         connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_username ON accounts(username_key) WHERE username_key <> ''")
         connection.execute("""
@@ -159,11 +155,14 @@ def init_registry(settings: Settings) -> None:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS warehouse_access (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
-                shared INTEGER NOT NULL DEFAULT 1,
+                shared INTEGER NOT NULL DEFAULT 0,
                 generation INTEGER NOT NULL DEFAULT 0
             )
         """)
-        connection.execute("INSERT OR IGNORE INTO warehouse_access(id) VALUES(1)")
+        # The pre-sharing schema kept every account's warehouse separate.
+        # Explicitly seed isolation, including if an existing table has an older
+        # DEFAULT clause, but never overwrite a saved choice or its generation.
+        connection.execute("INSERT OR IGNORE INTO warehouse_access(id, shared) VALUES(1, 0)")
 
 
 def _server_id(connection: sqlite3.Connection) -> str:
@@ -224,11 +223,17 @@ def _account(connection: sqlite3.Connection, settings: Settings, row: sqlite3.Ro
     )
 
 
+def _admin_account(connection: sqlite3.Connection, settings: Settings) -> Account:
+    return Account(
+        _server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
+        settings.admin_username or "admin", ALL_PERMISSIONS, "admin",
+    )
+
+
 def authenticate(settings: Settings, token: str) -> Account | None:
     if settings.api_token and secrets.compare_digest(token.encode("utf-8"), settings.api_token.encode("utf-8")):
         with _connect(settings) as connection:
-            return Account(_server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
-                           settings.admin_username or "admin", ALL_PERMISSIONS, "admin")
+            return _admin_account(connection, settings)
     if not token:
         return None
     digest = _digest(token)
@@ -239,8 +244,7 @@ def authenticate(settings: Settings, token: str) -> Account | None:
         ).fetchone()
         if admin_device is not None:
             connection.execute("UPDATE account_tokens SET last_used_at=CURRENT_TIMESTAMP WHERE token_id=?", (admin_device["token_id"],))
-            return Account(_server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
-                           settings.admin_username or "admin", ALL_PERMISSIONS, "admin")
+            return _admin_account(connection, settings)
         row = connection.execute(
             "SELECT account_id,name,username,role,permissions_json FROM accounts WHERE token_digest=? AND active=1",
             (digest,),
@@ -265,8 +269,7 @@ def authenticate_credentials(settings: Settings, username: str, password: str) -
     if (settings.admin_username and username_key == settings.admin_username.casefold()
             and verify_password(password, settings.admin_password_salt, settings.admin_password_hash)):
         with _connect(settings) as connection:
-            account = Account(_server_id(connection), ADMIN_ID, "Administrator", "admin", settings.database_path,
-                              settings.admin_username, ALL_PERMISSIONS, "admin")
+            account = _admin_account(connection, settings)
         return account, password_session_fingerprint(settings.admin_password_salt, settings.admin_password_hash)
     with _connect(settings) as connection:
         row = connection.execute(

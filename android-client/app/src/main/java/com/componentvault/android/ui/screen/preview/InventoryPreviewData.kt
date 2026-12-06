@@ -279,9 +279,12 @@ internal object InventoryPreviewData {
                 component.packageName.contains(filters.query, ignoreCase = true) ||
                 component.location.contains(filters.query, ignoreCase = true)
             val matchesCategory = filters.category.isNullOrBlank() || component.category == filters.category
-            val matchesLocation = filters.location.isNullOrBlank() || component.location == filters.location
+            val matchesLocation = filters.locationId.isNullOrBlank() || component.location == filters.locationId
 
-            matchesLowStock && matchesQuery && matchesCategory && matchesLocation
+            val matchesPackage = filters.packageName.isNullOrBlank() ||
+                component.packageName.trim().equals(filters.packageName, ignoreCase = true)
+
+            matchesLowStock && matchesQuery && matchesCategory && matchesLocation && matchesPackage
         }
 
         return when (filters.sort) {
@@ -302,6 +305,7 @@ internal object InventoryPreviewData {
             filters = filters,
             availableCategories = previewComponents.map { it.category }.distinct().sorted(),
             availableLocations = previewComponents.map { it.location }.distinct().sorted(),
+            availablePackages = previewComponents.map { it.packageName }.distinct().sorted(),
             list = InventoryListUiState(
                 items = filtered.map(::toListItem),
                 selectedComponentId = selectedComponent?.id,

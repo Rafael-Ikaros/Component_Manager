@@ -35,6 +35,7 @@ from .mqtt import MqttPublisher
 from .mqtt_configuration import configuration_response, save_mqtt_configuration
 from .deployment_configuration import router as deployment_configuration_router
 from .repositories import (
+    InvalidHistoricalTransfers,
     pull_sync_snapshot,
     save_sync_payload,
 )
@@ -194,6 +195,7 @@ def create_app() -> FastAPI:
             accepted_components, accepted_stock_movements, accepted_typed_inventory = save_sync_payload(
                 connection,
                 payload,
+                allow_delete=account.role == "admin" or "inventory.delete" in account.permissions,
                 mqtt_topic_prefix=(settings.mqtt_topic_prefix if settings.mqtt_enabled and account.role == "admin" else None),
             )
         except ValueError as error:
@@ -270,13 +272,22 @@ def create_app() -> FastAPI:
     ) -> PullResponse:
         locations = []
         typed_inventory = {}
-        sync_cursor, components, stock_movements = pull_sync_snapshot(
-            connection,
-            cursor=cursor,
-            since=since,
-            locations_out=locations,
-            typed_out=typed_inventory,
-        )
+        try:
+            sync_cursor, components, stock_movements = pull_sync_snapshot(
+                connection,
+                cursor=cursor,
+                since=since,
+                locations_out=locations,
+                typed_out=typed_inventory,
+            )
+        except InvalidHistoricalTransfers as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "invalid_historical_transfers",
+                "message": "Historical stock transfers have invalid locations or quantities. "
+                           "Verify the original records against a pre-upgrade backup before repairing them.",
+                "count": exc.count,
+                "sample_ids": exc.sample_ids,
+            }) from exc
         record_pull(connection, x_component_vault_device_id, sync_cursor)
         return PullResponse(
             server_time=_utc_now(),

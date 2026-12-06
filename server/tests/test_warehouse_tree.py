@@ -72,34 +72,30 @@ class WarehouseTreeMigrationTests(unittest.TestCase):
 
         normalize_warehouse_tree(self.db)
 
-        for component_id, quantity in (("r1", 17), ("c1", 8)):
-            assignments = self.db.execute(
-                "SELECT a.group_id,g.parent_id AS type_id,t.parent_id AS root_id "
-                "FROM component_group_assignments a "
+        for component_id in ("r1", "c1"):
+            assignment = self.db.execute(
+                "SELECT t.parent_id FROM component_group_assignments a "
                 "JOIN inventory_groups g ON g.id=a.group_id "
                 "JOIN inventory_groups t ON t.id=g.parent_id WHERE a.component_id=?",
                 (component_id,),
             ).fetchone()
-            self.assertIsNotNone(assignments)
-            self.assertEqual(assignments["root_id"], COMPONENT_ROOT)
-            allocations = self.db.execute(
-                "SELECT location_id,quantity FROM component_allocations WHERE component_id=?",
-                (component_id,),
-            ).fetchall()
-            self.assertEqual(len(allocations), 1)
-            self.assertEqual(allocations[0]["location_id"], assignments["group_id"])
-            self.assertEqual(allocations[0]["quantity"], quantity)
+            self.assertEqual(assignment[0], COMPONENT_ROOT)
 
-        self.assertEqual(
-            self.db.execute("SELECT deleted FROM storage_locations WHERE id='旧库位A'").fetchone()[0], 1
-        )
-        movement = self.db.execute(
-            "SELECT location_id,destination_location_id FROM stock_movements WHERE id='m1'"
-        ).fetchone()
-        expected_package = self.db.execute(
-            "SELECT group_id FROM component_group_assignments WHERE component_id='r1'"
-        ).fetchone()[0]
-        self.assertEqual(tuple(movement), (expected_package, expected_package))
+        for _ in range(2):
+            self.assertEqual(
+                [tuple(row) for row in self.db.execute("SELECT * FROM component_allocations ORDER BY component_id,location_id")],
+                [("c1", "旧库位B", 8), ("r1", "旧库位A", 10), ("r1", "旧库位B", 7)],
+            )
+            self.assertEqual(
+                [tuple(row) for row in self.db.execute("SELECT id,deleted FROM storage_locations ORDER BY id")],
+                [("旧库位A", 0), ("旧库位B", 0)],
+            )
+            self.assertEqual(
+                tuple(self.db.execute("SELECT location_id,destination_location_id,updated_at,sync_revision FROM stock_movements WHERE id='m1'").fetchone()),
+                ("旧库位A", "旧库位B", "2025-01-01", 1),
+            )
+            self.assertEqual(self.db.execute("SELECT location FROM components WHERE id='r1'").fetchone()[0], "旧库位A")
+            normalize_warehouse_tree(self.db)
 
         filament_leaf = self.db.execute(
             "SELECT parent_id FROM inventory_groups WHERE id=(SELECT group_id FROM filament_inventory WHERE id='f1')"
@@ -141,7 +137,7 @@ class WarehouseTreeMigrationTests(unittest.TestCase):
             INSERT INTO storage_locations VALUES('旧默认库位','默认库位','2025-01-01',0);
             INSERT INTO component_allocations VALUES('unknown-category','旧默认库位',6);
             INSERT INTO component_allocations VALUES('missing-package','旧默认库位',4);
-            INSERT INTO stock_movements VALUES('m-unknown','unknown-category','旧默认库位','旧默认库位','2025-01-01',1);
+            INSERT INTO stock_movements VALUES('m-unknown','unknown-category','旧默认库位','历史库位','2025-01-01',1);
             """
         )
         normalize_warehouse_tree(self.db)
@@ -150,25 +146,26 @@ class WarehouseTreeMigrationTests(unittest.TestCase):
             row = self.db.execute(
                 "SELECT location,quantity FROM components WHERE id=?", (component_id,)
             ).fetchone()
-            self.assertEqual(row["location"], "")
+            self.assertEqual(row["location"], "旧默认库位")
             self.assertEqual(row["quantity"], quantity)
             self.assertIsNone(self.db.execute(
                 "SELECT group_id FROM component_group_assignments WHERE component_id=? AND deleted=0",
                 (component_id,),
             ).fetchone())
             self.assertEqual(self.db.execute(
-                "SELECT COUNT(*) FROM component_allocations WHERE component_id=?", (component_id,)
-            ).fetchone()[0], 0)
+                "SELECT quantity FROM component_allocations WHERE component_id=? AND location_id='旧默认库位'",
+                (component_id,),
+            ).fetchone()[0], quantity)
         self.assertEqual(self.db.execute(
             "SELECT COUNT(*) FROM inventory_groups WHERE name='未指定封装' AND deleted=0"
         ).fetchone()[0], 0)
         self.assertEqual(self.db.execute(
             "SELECT deleted FROM storage_locations WHERE id='旧默认库位'"
-        ).fetchone()[0], 1)
+        ).fetchone()[0], 0)
         movement = self.db.execute(
             "SELECT location_id,destination_location_id FROM stock_movements WHERE id='m-unknown'"
         ).fetchone()
-        self.assertEqual(tuple(movement), (None, None))
+        self.assertEqual(tuple(movement), ("旧默认库位", "历史库位"))
 
     def test_filament_without_brand_or_material_does_not_create_placeholder_groups(self):
         self.db.executescript(

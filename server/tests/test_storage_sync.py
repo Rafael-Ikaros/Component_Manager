@@ -102,6 +102,59 @@ def test_partial_transfer_is_atomic_conserves_total_and_retries(client):
     assert data["stock_movements"][0]["destination_location_id"] == "B"
 
 
+def test_pull_reports_corrupt_historical_transfers_without_advancing_cursor(client):
+    assert push(client, component()).status_code == 200
+    previous_cursor = snapshot(client)["sync_cursor"]
+    moved = component(updated_at=LATER, base_updated_at=TIME, allocations=[
+        {"location_id": "A", "quantity": 6}, {"location_id": "B", "quantity": 4},
+    ])
+    assert push(client, moved, [transfer()]).status_code == 200
+    current_cursor = snapshot(client)["sync_cursor"]
+    # Simulate persisted records written by the old destructive migration, including
+    # a tombstone. All are in the same revision range as the valid transfer.
+    database = get_settings().database_path
+    invalid = [
+        ("bad-1", "A", "A", 4, 0),
+        ("bad-2", None, "B", 4, 1),
+        ("bad-3", "A", "", 4, 0),
+        ("bad-4", "A", "B", 0, 0),
+        ("bad-5", " ", "B", 4, 0),
+        ("bad-6", "A", "B", -1, 0),
+    ]
+    with sqlite3.connect(database) as db:
+        db.executemany(
+            "INSERT INTO stock_movements(id,component_id,movement_type,quantity,reason,happened_at,"
+            "updated_at,deleted,location_id,destination_location_id,sync_revision) "
+            "SELECT ?,component_id,movement_type,?,reason,happened_at,updated_at,?,?,?,sync_revision "
+            "FROM stock_movements WHERE id='m1'",
+            [(record, quantity, deleted, source, dest) for record, source, dest, quantity, deleted in invalid],
+        )
+        pull_count = db.execute("SELECT COUNT(*) FROM sync_audit WHERE direction='pull'").fetchone()[0]
+
+    for path in ("/sync/pull", f"/sync/pull?cursor={previous_cursor}"):
+        response = client.get(path, headers=HEADERS)
+        assert response.status_code == 409, response.text
+        assert "sync_cursor" not in response.json()
+        detail = response.json()["detail"]
+        assert detail["code"] == "invalid_historical_transfers"
+        assert "pre-upgrade backup" in detail["message"]
+        assert detail["count"] == len(invalid)
+        assert detail["sample_ids"] == [row[0] for row in invalid[:5]]
+
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()[0] == current_cursor
+        assert db.execute("SELECT COUNT(*) FROM sync_audit WHERE direction='pull'").fetchone()[0] == pull_count
+        assert db.execute(
+            "SELECT id,location_id,destination_location_id,quantity,deleted "
+            "FROM stock_movements WHERE id LIKE 'bad-%' ORDER BY id",
+        ).fetchall() == invalid
+
+    assert snapshot(client, current_cursor)["stock_movements"] == []
+    after = client.get("/sync/pull", params={"since": LATER}, headers=HEADERS)
+    assert after.status_code == 200, after.text
+    assert after.json()["stock_movements"] == []
+
+
 def test_stale_offline_write_rejected_even_if_its_timestamp_is_later(client):
     assert push(client, component()).status_code == 200
     first = component(quantity=9, allocations=[{"location_id": "A", "quantity": 9}],
