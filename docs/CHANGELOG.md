@@ -17,144 +17,33 @@ bump: patch
 
 <!-- Add unreleased notes below this line. -->
 
-- Docker 开发镜像可从独立源码标签发布，沿用双架构、固定镜像摘要校验和网页升级验证。
-- Android 三类库存共用底部“添加 / 导入”入口。在报价页点击耗材标签可返回库存。耗材按现存记录筛选，包含余量为零的料盘，并在最后一条匹配记录移除后清除失效筛选。
-- Android 改善耗材和零件的分类路径、低库存入口、大字体排版和键盘弹出时的库存变动表单。
-- Web 将封装和物理库位分开显示，BOM 按库位名称展示用料。耗材与零件支持搜索和筛选，提交失败时保留输入，删除前显示确认。
-- Web 按账户权限和服务端设置显示库存操作，补齐分类、账户管理、项目用料和首次配置的英文提示。
+## [0.8.0-dev.9] - 2026-12-07
 
-- Web 项目用料保留预设中的排除、指定匹配和位号；同料多行按顺序计算缺口，重试同一批出库可取回原回执。
-- 修复 Android 与服务端库存恢复的 SKU 冲突、库位分配及照片写入问题。分类、封装整理保留真实库位和原调拨记录。
-- 移动端在账户切换共享／独立仓库后先复核再传输。服务端将删除权限应用到增量推送和快照合并中的实际删除。
-- Docker 部署说明按镜像布局区分旧版 API/Web 双容器与新版单容器，并补充原数据卷迁移和停机备份回退步骤。
-- Web 管理员刷新页面或更新服务端后，恢复登录时会返回与登录时一致的权限清单。
+本版为完整开发预发布（Android APK、Web 静态包与单容器 Docker `dev` 镜像），整合 `0.8.0-dev.7` 之后的多类型库存、仓库树、耗材 RFID 批量导入、账号仓库互通、单容器部署以及近期 PR #39 与双端 UI 修复；正式版与 Docker 正式渠道保持原版本。
 
-- 对齐上游发布身份：更新、反馈与源码链接使用 Rafael-Ikaros/Component_Manager，通用 APK 使用 component-vault-android-release.apk；沿用上游源码默认值及 Tag 版本注入机制（v0.8.0-dev.7 发布为 Android 0.8.0-dev.7 / 800007），恢复上游发布凭据规则，保留裁剪及多架构构建。
+### Android
 
-- 新增 1Panel 面板与普通 Docker 容器部署流程，涵盖端口、持久化、初始化、账号互通、Android 接入、HTTPS、备份恢复和更新回退；在首页及文档导航增加入口，并说明上游镜像与本分支源码构建的区别。
+- **多类型库存与统一操作栏**：库存拆分为元件、耗材与零件三类独立视图，共用底部「添加 / 导入」与报价操作栏；耗材使用颜色磁贴（色块/渐变、材料类型与余量）并支持品牌与材料组合筛选及零余量料盘筛选，零件支持货架/收纳位筛选与自定义图片。在报价页点击耗材标签可返回耗材库存，移除最后一条匹配记录后自动清理失效筛选。
+- **耗材 RFID 批量导入**：支持全屏 NFC 连续读取、900ms 节流、UID 去重、失败重试与单事务批量入库，改善 MIFARE Classic 读取重试逻辑。
+- **仓库树与同步**：本地三级仓库分类树支持自动建类与重命名联动；库存同步拆分为推送与拉取，支持冲突预览、合并/覆盖选择及共享/独立仓库切换后重新复核；修复 `.pack` 备份在文件管理器中不可见以及耗材/零件流水仓位显示问题。
+- **UI 与本地化修复**：补全耗材/零件、RFID 与报价计算器中英文文案及大字体/窄屏排版；修复键盘弹出时底部操作栏被遮挡、报价入口与权限提示色、耗材筛选刷新及登录错误反馈色。
+- **安装包优化**：启用 R8 代码与资源裁剪，提供通用及各 CPU 架构签名 APK（包名保持 `com.componentvault.android`）。
 
-- 管理员账户设置新增默认关闭的“账号仓库互通”：共享模式下所有账号共同管理管理员仓库，关闭后使用各自独立仓库；切换保留原数据并使待确认传输失效，删除账号不会清除共享库存。
-- 修复 Web 耗材渐变色块、余量色条与编辑后渐变/最低库存保留；修复零件照片的服务端同步、访问授权与 PACK 收集，Android 从解码后的字段收集原图并在备份中保留缺图提示。
-- Android Release 启用 R8 代码及资源裁剪，补齐打印 SDK 的 JSON 运行依赖；发布通用与各 CPU 架构 APK，常见 ARM64 手机可选择更小安装包，保留离线 OCR 和扫码模型。
+### Web 与服务端
 
-- 修复 Android 耗材与零件库存流水仓位显示：按分类节点显示“品牌 - 材料”“货架 - 收纳位”，不再展示内部 filament/part 编号。
-- 修复 Web 元件库存页首次渲染因提前读取未初始化的表单状态而白屏。
-- Android 库存同步拆分为推送、拉取，目标已有数据时提供数量预览及合并/覆盖/取消；增加账户隔离、目标版本检查和单向库存快照接口，独立保留 BOM 预设同步。新服务端默认库存为空，详见[库存推送与拉取](INVENTORY_DIRECTIONAL_SYNC.md)。
+- **多类型库存、BOM 与权限**：Web 管理台提供元件/耗材/零件三类库存视图、搜索筛选、封装与物理库位分离展示、BOM 预设与顺序缺口计算及幂等出库重试；新增管理员可配置的「账号仓库互通」模式，刷新或升级后保留一致权限清单，并将删除权限落实到增量推送与快照合并。
+- **UI 与交互修复**：修复耗材渐变色块/余量色条、元件页首屏初始化白屏、弹窗误点遮罩关闭、分类树实时状态归类与中英文提示，删除前补齐确认提示并在提交失败时保留输入。
+- **备份与恢复**：新增账户级 `.pack` 导出、合并导入与完整恢复（含 SHA-256 清单与照片资源），修复恢复时的 SKU 冲突、库位分配及照片写入问题。
 
-- 补全 Android 耗材/零件库存、RFID 导入及报价计算器的中英文文本；库存默认单位、内置仓库路径与历史流水原因按当前语言显示，用户自定义内容保留原文。报价 PNG 的标题、参数、费用、单位、校验提示和水印跟随导出时的应用语言，英文按单词换行，兼容中英文运费条目且不重复计费。
-- 英文底部库存标签缩短为 Component、Filament、Parts，根据可用宽度分配空间并调整字号，保留完整无障碍名称；新增 320dp/放大字体、中英文切换与凭证渲染回归测试。
+### Docker 部署
 
-- 修复 Android PACK 合并导入和完整恢复选择文件时 `.pack` 备份不可见的问题：兼容文件管理器对未知扩展名的 MIME 标记，选择后仍校验 PACK 格式、清单和完整性。
+- 默认部署统一为单一 `app` 容器同时运行 API（`8787`）与 Web（`8081 → 80`），内置进程监管与双端健康检查；网页自更新仍可选用同镜像 `updater` 辅助容器，并保留旧 `api`/`web` 命令与 `web-*` 标签兼容入口。
+- 补充 1Panel、普通容器及旧双容器迁移至单容器的部署与停机备份回退说明。
 
-- 合入上游 master（9ddc18b）的 Android 外观、设置路由、库存详情、批量导入、BOM、标签与备份流程，保留三类库存、仓库树、RFID、报价和本机 PACK。默认导入库位与仓库分类独立保存；未选库位继续按种类和封装自动分配。安装包名恢复为 `com.componentvault.android`；旧独立包名切换和签名限制见[应用更新指南](app-updates.md)。
+### 验证
 
-- Android 耗材 RFID 识别改为全屏批量导入：上方显示 NFC 扫描状态与成功/重复/失败统计，下方列出已识别耗材卷；每卷可独立编辑或移除，确认后以单个事务批量创建独立卷记录和初始入库流水。导入方式选择和手动导入弹窗统一为宽屏卡片样式。
-- RFID 批量扫描增加 900ms 回调节流、串行读取、UID 自动去重及本机已有 UID 检查；失败读取不写入去重集合，支持移开标签后重试；扫描未完成时禁用批量提交和清空，清空清单不会解除既有库存 UID 的去重保护。
-- 提高 MIFARE Classic 读取可靠性：Bambu/Snapmaker 扇区认证及数据块读取增加有限重试，Creality 认证和数据块读取也增加重试；重试保持只读，不写入标签。
-- 耗材手动导入弹窗改为宽屏统一样式，与元件扫码/导入界面保持一致；新增 RFID 扫描门控单元测试并纳入 Android CI。
-- 新增 `docs/FILAMENT_RFID_BATCH_IMPORT.md`，说明批量扫描、去重、失败重试、设备兼容范围及现场验收步骤。
-
-- 修复元件、耗材和零件库存筛选条件相互重置的问题：切换一级分类/品牌/货架时保留二级封装/材料/收纳位条件，结果按两个条件组合过滤。
-- 元件封装筛选选项现在根据当前元件种类动态收窄；耗材材料类型按名称跨品牌去重，支持仅按材料查找全部品牌或品牌与材料组合查找。
-- 耗材库存磁贴同时显示材料种类、颜色和余量；零件筛选明确标注为货架与收纳位，耗材筛选明确标注为品牌与材料类型。
-- 修复仓库树分类重命名联动：同步更新关联元件的种类/封装、耗材的品牌/材料和元件旧库位显示名；零件继续按稳定分类节点 ID 即时显示新路径，并将变更加入设备同步队列。
-- 新增 Android 类型化库存筛选语义测试与服务端分类重命名回归测试，并将 Android 新测试纳入 CI。
-- 对上游共同代码迁移了库存分配按元件 ID 建索引的实现；保留当前分支的类型化库存与仓库树筛选语义。由于上游包的设置/库存页面和 Docker API/Web 拆分结构与当前分支的类型化库存、单容器部署存在冲突，本次未直接覆盖这些文件，详见 `docs/UPSTREAM_MERGE_REPORT.md`。
-- 历史分支曾使用独立 Android 包名和发布来源；当前已恢复上游包名、更新/反馈地址及 APK 附件名称，旧包数据迁移说明见[应用更新](app-updates.md)。
-- 完善 Android GitHub Actions Release：沿用上游 Tag、手动与 CHANGELOG 入口，Android-only 使用上游 CHANGELOG 标记；固定使用 Gradle Wrapper 构建签名 Release APK，校验应用包名和签名，缺少任一发布签名 Secret 时明确失败。
-- 新增 GitHub Actions Android 发布指南，记录签名密钥、Repository Secrets、Tag/手动/CHANGELOG 三种发布入口及首次安装验收。
-
-
-- 将批量调拨、库位持久化和备份恢复回归测试夹具与当前自动生成的元件种类/封装叶节点模型对齐；元件分配断言使用实际封装叶节点，独立库位 CRUD 仍单独验证，不再把旧自由货架 ID 当作元件默认库位。
-
-- 修复元件仓库树对 `IC`、`Capacitor` 等大小写分类的识别，并为未映射的自定义分类使用独立查询，避免把空类型键绑定到 SQLite；同步将库位编辑和扫码解析回归夹具调整为当前“元件种类 / 封装叶节点”模型。
-- Android 库存 CI 的第二组回归测试现在会在第一组测试失败后继续执行，便于单次 Workflow 收集两组完整失败报告，不会因继续执行而掩盖首组失败状态。
-
-- 修复 Android 库存回归测试中重复定义的扫码自动建类用例；将 `WarehouseTreeRepositoryTest` 纳入 CI，确保空根仓库、分类创建、自动封装叶节点与数据库迁移路径实际参与回归验证。
-
-- 修复 Android 耗材/零件库存页面中的数据库变更 Lambda 参数绑定；补齐预览环境的耗材和零件导航标题，使主源码编译与运行时导航字符串模型保持一致。
-
-- Android 耗材库存和零件库存调整为与元件库存并列的独立页面；两页均使用与元件库存一致的悬浮导入入口。
-- 耗材库存改为颜色磁贴视图，磁贴仅呈现颜色与耗材类型；详情编辑与库存变动分离，库存变动弹窗支持使用消耗和补充入库。
-- 耗材 HEX 颜色输入旁新增选色按钮，采用截图参考的色相、饱和度/明度和 HEX 输入对话框；移除表单内嵌取色盘。
-- 耗材导入分别选择品牌和耗材种类，零件导入分别选择一级、二级分类；缺失分类可在导入界面直接创建。
-- 元件扫码及保存流程在库存事务中按实际种类与封装自动创建缺少的仓库节点；仓库树默认仅保留三个空根仓库，旧默认元件种类在数据库 15 迁移中清理，已有元件会按其自身类别和封装重建分类。
-- 仓库树管理移除顶部总仓库项，各级节点默认收起并可逐级展开。
-
-- 修复 Android 批量扫码 UI 与库存导航 UI 测试仍向 `BatchJlcInboundScreen` 传入已移除的初始库位参数的问题，统一使用当前四参数回调接口，避免 `compileDebugUnitTestKotlin` 阶段失败。
-
-- Web 管理台将库存拆分为元件库存、耗材库存和零件库存三个独立入口；耗材按品牌分组并以 HEX 色块预览，零件按仓库一级分类分组并支持自定义图片地址。
-- Android 库存入口同步拆分为元件库存、耗材库存和零件库存；耗材按品牌分组并显示 HEX 纯色色块，零件按一级分类分组并支持自定义图片 URL，新增/编辑统一从仓库树选择现有二级库位。
-- Android 元件筛选和分类迁移统一使用元件种类与实际封装叶节点；退役旧版中间仓库节点，清除默认导入库位偏好，并在旧批量草稿恢复时清空过时库位。
-- 修复 Android 批量扫码数量缺失时提前跳过立创商品资料查询的问题；修复服务端分类回退会生成“未指定封装”以及缺少耗材品牌/材料时生成占位分类的问题，未知类别保持待分配且不丢失库存数量。
-- 更新 Android 数据库版本至 15；应用版本仍为 0.7.11（versionCode 34）。当前环境未能下载 Gradle 8.11.1 或访问 Android SDK，未生成可验证的 APK。
-- 修复批量扫码替换导入后旧草稿行未重新查询商品资料的问题；被替换行会按当前元件种类和封装重新解析库位。
-- 批量入库提交规划不再要求草稿携带非空旧库位，最终库位统一在事务内按当前仓库树分类和封装解析；新增无缓存库位入库回归测试。
-- 对齐 Android 数据库、备份恢复、库存导航和扫码 UI 测试夹具与新的“元件种类 / 封装叶节点”仓库模型，移除旧货架 A/B 作为元件库位的测试假设；修复旧版待入库草稿迁移后的 Compose 测试等待条件。
-- 库存备份恢复将旧流水库位映射到当前元件封装叶节点；恢复过程保留备份中的元件更新时间和同步版本，避免归一化过程覆盖原始版本。
-- 修复 0.7.11 CI：Android 仓库树解析器使用保留字作为局部变量、数据库迁移未限定仓库根节点常量导致编译失败；服务端同步允许无库位元件保持空库位，并将空多库位分配列表归一为无分配记录。
-- 耗材与零件的新增、编辑必须选择仓库树中现有的二级库位；可在设置的仓库树中维护一级、二级分类，服务端不再为新记录自动生成“未分类”或默认分类。
-- 组件分类选择器仅显示“元件仓库 → 元件种类 → 元件封装”结构；导入旧版多层分类时退役多余中间层，并依据元件自身分类与封装重建叶节点，旧物理库位不再作为有效选项。
-- 修复 Windows 批量扫码在数量缺失时提前跳过立创资料查询的问题；现在仍会查询并填充名称、分类和封装，再根据分类与封装自动匹配仓库叶节点。数量无法从来源可靠解析时仍需人工确认。
-- 移除批量入库界面的统一默认库位、手动新建库位、批量套用库位和封装编辑控件；新增零件图片地址字段，并支持通过 PACK 备份和客户端同步保存。
-
-- Docker 默认部署改为单一 `app` 容器，同时运行 API 与 Web；Compose 仅创建一个业务服务并映射 API `8787` 与 Web `8081 → 80`，不再拆分 API/Web 容器。
-- 新增容器内 API 与 Nginx 进程监管及双端健康检查。普通部署不需要 Docker socket；网页一键更新仍可选用独立 updater 辅助容器。
-- 保留旧 `api`、`web` 命令和 `web-*` 镜像标签作为诊断及历史部署兼容入口，并为旧 `api` + `admin-web` Compose 项目保留渠道迁移逻辑。
-- 更新 Compose、群晖、Docker Hub、运维文档和 CI 发布演练，验证单容器更新后 `/data`、API/Web 端口映射和库存数据保持不变。
-- 修复 Web 管理台严格 TypeScript 构建：补全登录、导航、PACK 与 BOM 提示的翻译键，修正 API Token 轮换登录凭据类型、图标按钮尺寸和异步详情空值保护。
-- 修复后端账户隔离回归测试的权限前置条件，并将 Android v4 数据库升级测试的目标 schema 版本同步至当前 v11。
-- Docker 镜像与 Android Release 沿用上游发布凭据要求；请求发布但缺少 Docker Hub 凭据或 Android 签名时明确失败。普通未发布的镜像构建仍可执行。
-- 修复 Web 翻译字典中重复的导航键，并让 Android 蓝牙打印 UI 回归测试在未合并语义树中查找纸张摘要，避免 Compose 语义合并导致测试误报。
-- 修复 Docker Compose CI 对 JSON 端口对象的读取，将 published/target 映射规范化后再校验，避免直接将端口字典放入集合触发 TypeError。
-- 修复 Docker Compose CI 将本地构建模板误纳入 Docker Hub 渠道标签检查的问题，仅对 Hub 部署模板验证 latest/dev 镜像标签。
-- 修复 Docker 首次部署回归脚本仍使用旧版初始化请求的问题，补齐管理员用户名和密码，并在 HTTP 检查失败时输出响应体。
-
-- 移除 LCSC 合作伙伴分类 API Key、Secret、签名导入接口及部署配置入口。元器件库存分类统一使用本地“元件库 → 元件类型 → 元件封装”三级树，支持用户扩展类型和封装，并在服务端、Web 与 Android 之间同步。
-- 旧版本配置文件中遗留的 LCSC 合作伙伴凭据会被忽略，并在下一次保存部署设置时清除。旧版多层官方分类会迁移为三级封装节点，保留分类关系、库存数量、成本、流水及物理库位。
-- Web 和 Android 分类界面隐藏历史外部分类 ID；Android 分类标签仅打印本地完整分类路径和本地节点二维码。
-
-### 分支开发记录（未发布）
-
-以下新增功能继续归入 Unreleased，不作为上游已发布的 0.7.10 版本。
-
-### Added
-- Added LCSC-oriented, extensible component classification trees, automatic package grouping, manual assignment, filament and miscellaneous inventory, Web BOM issue workflow, and typed inventory synchronization across server, Web, and Android.
-- Added account-level `.pack` export, merge import, and complete restore from Web and Android while preserving the existing Excel backup workflow.
-- Added a signed LCSC partner-category import that preserves original category IDs and arbitrary parent-child depth, alongside a built-in extensible component-library/type/package hierarchy.
-- Added Android category-node label printing with full category path, official LCSC ID when available, and a stable local-node QR payload.
-- Added username/password login for administrators and ordinary users, PBKDF2 password hashes, individually revocable device tokens, role templates, fine-grained API permissions, and administrator account/device-token management.
-- Added regression coverage for official category import and source-ID preservation, role-based permission enforcement, deactivation token revocation, and administrator device-token revocation.
-
-### Notes
-- Complete official LCSC IDs are loaded from the LCSC partner category API when the operator supplies approved credentials. Without partner credentials, the system remains usable with the built-in `元件库 → 元件类型 → 元件封装` classification tree and custom extensions.
-- LCSC partner API credentials are issued by LCSC and may require source-IP allowlisting. The public product navigation is not used as an invented substitute for official category IDs.
-- Full Vite and Android Gradle builds require local dependency caches or network access.
-
-
-<!-- Add unreleased notes below this line. -->
-
-- Android 耗材库存和零件库存调整为与元件库存并列的独立页面；两页均使用与元件库存一致的悬浮导入入口。
-- 耗材库存改为颜色磁贴视图，磁贴仅呈现颜色与耗材类型；详情编辑与库存变动分离，库存变动弹窗支持使用消耗和补充入库。
-- 耗材 HEX 颜色输入旁新增选色按钮，采用截图参考的色相、饱和度/明度和 HEX 输入对话框；移除表单内嵌取色盘。
-- 耗材导入分别选择品牌和耗材种类，零件导入分别选择一级、二级分类；缺失分类可在导入界面直接创建。
-- 元件扫码及保存流程在库存事务中按实际种类与封装自动创建缺少的仓库节点；仓库树默认仅保留三个空根仓库，旧默认元件种类在数据库 15 迁移中清理，已有元件会按其自身类别和封装重建分类。
-- 仓库树管理移除顶部总仓库项，各级节点默认收起并可逐级展开。
-
-### 多类型库存与分类树
-
-- 新增元器件分类树、独立零散物品区域树、耗材库存及独立库存流水。元器件分类提供立创导向基础根节点、用户规则、封装层级和人工分类覆盖。
-- Web 管理台新增多类型库存页面、自动分类规则、旧库存分类迁移、库存流水查询、分类标签打印，以及 BOM 导入、匹配预览、原子化批量出库和预设保存。
-- Android 新增多类型库存本地数据库、同步队列和库存入口，支持分类与人工指定、耗材和零散物品入库、出库、编辑、删除及零散物品区域转移。
-- 同步协议增加 `typed_inventory_protocol=1`，覆盖分类树、规则、分类关系、耗材、零散物品和对应流水。
-- 新增 `.pack` ZIP 备份格式，提供 SHA-256 清单校验、照片资源、合并导入和完整恢复。Web/API 提供 PACK 导入导出；Android 原有 Excel 备份入口继续保留。
-- 旧库存分类迁移只建立分类关系，不改动库存数量、成本、流水和物理库位。未识别的类别保持待分类。此版本曾提供外部分类目录导入，后续版本已移除该集成并迁移为本地三级分类树。
-- Android 标签附加完整分类路径和本地稳定节点二维码。
-- 管理员与普通用户使用用户名和密码登录；Android 换取独立设备令牌。停用账户、重置密码或撤销设备令牌都会使旧凭据失效。
-- 当前服务端定向回归测试 46 项通过；Web 65 个 TS/TSX 文件通过转译语法检查。当前环境未能安装 npm 依赖或下载 Gradle 8.11.1，完整 Web 类型检查、Vite 构建及 Android APK 构建需在依赖可用环境补验。
-
-详细说明见[多类型库存升级说明](typed-inventory-upgrade.md)。
-
+- 本次合入与修复已通过自动化测试：Web `npm test`（42/42）与 `npm run build`（`tsc --noEmit && vite build`）、服务端 `pytest`（60/60，覆盖多类型库存、部署配置、账户与 BOM 匹配）、Android 定向单元测试与 UI 测试（`InventoryShellImeUiTest`、`FeatureLanguageUiTest`、`TypedInventoryFilterSemanticsTest`、`TypedInventorySchemaMigrationTest`）。
+- 本版尚未在实体 Android 手机上完成全量 UI 交互、NFC 读写与蓝牙实体出纸验收，以及尚未在本轮复测群晖线上 `dev` 拉取更新，待实机安装验证。
 
 ## [0.8.0-dev.7] - 2026-11-30
 
