@@ -245,6 +245,7 @@ internal fun filamentRemainingFraction(remainingWeight: String, initialWeight: S
 internal fun TypedInventoryScreen(
     contentPadding: PaddingValues,
     inventoryType: String,
+    dockAction: Boolean = false,
     onPrintGroupLabel: (String, String) -> Unit = { _, _ -> },
     onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
     onInventoryChanged: () -> Unit = {},
@@ -601,13 +602,21 @@ internal fun TypedInventoryScreen(
             }
         }
 
-        InventoryAddImportFloatingActionButton(
-            onClick = {
-                if (showFilament) importChooserVisible = true
-                else { editingFilament = null; editingPart = null; editorVisible = true }
-            },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        )
+        val onAddOrImport: () -> Unit = {
+            if (showFilament) importChooserVisible = true
+            else { editingFilament = null; editingPart = null; editorVisible = true }
+        }
+        if (dockAction) {
+            InventoryAddImportDockButton(
+                onClick = onAddOrImport,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else {
+            InventoryAddImportFloatingActionButton(
+                onClick = onAddOrImport,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            )
+        }
     }
 
     detailFilament?.let { item ->

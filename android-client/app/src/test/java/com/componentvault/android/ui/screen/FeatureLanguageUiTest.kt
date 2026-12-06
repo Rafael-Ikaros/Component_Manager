@@ -48,6 +48,16 @@ class FeatureLanguageUiTest {
         }
     }
 
+    private fun assertDockInventoryActionUsesFullWidthStyle() {
+        val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val buttonBounds = compose.onNodeWithTag("inventory_add_import_dock_button")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(buttonBounds.width > rootBounds.width * 0.8f,
+            "Typed-inventory action should span the same near-full width as the component-inventory dock")
+        assertTrue(buttonBounds.height >= 48f * compose.activity.resources.displayMetrics.density * 0.9f,
+            "Typed-inventory dock action should retain the component-inventory button height")
+    }
+
     private fun assertNoChineseChrome() {
         compose.onAllNodes(hasText(""), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }
@@ -55,7 +65,8 @@ class FeatureLanguageUiTest {
     }
 
     @Test fun filamentInventoryAndImportChoicesAreEnglish() {
-        compose.setContent { Localized { TypedInventoryScreen(PaddingValues(), "filament") } }
+        compose.setContent { Localized { TypedInventoryScreen(PaddingValues(), "filament", dockAction = true) } }
+        assertDockInventoryActionUsesFullWidthStyle()
         compose.onNodeWithText("Search filament, brand, color or SKU").assertExists()
         compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Choose import method").assertExists()
@@ -68,7 +79,8 @@ class FeatureLanguageUiTest {
     }
 
     @Test fun partsEditorIsEnglishAndUpdatesWhenLanguageChanges() {
-        compose.setContent { Localized { TypedInventoryScreen(PaddingValues(), "misc") } }
+        compose.setContent { Localized { TypedInventoryScreen(PaddingValues(), "misc", dockAction = true) } }
+        assertDockInventoryActionUsesFullWidthStyle()
         compose.onNodeWithText("Search parts, SKU or description").assertExists()
         compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Import parts").assertExists()

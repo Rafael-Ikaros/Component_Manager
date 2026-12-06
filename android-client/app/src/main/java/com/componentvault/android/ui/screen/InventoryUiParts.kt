@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Button
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -100,7 +101,26 @@ internal fun displayLocationName(
         ?.substringAfterLast(" / ") ?: locationId
 }
 
-/** Shared inventory action so the component, filament and parts pages use one visual style. */
+/** The compact-phone inventory action matches the full-width button in the component inventory dock. */
+@Composable
+internal fun InventoryAddImportDockButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth()
+            .padding(horizontal = 17.dp, vertical = 8.dp)
+            .heightIn(min = 48.dp)
+            .testTag("inventory_add_import_dock_button"),
+        shape = RoundedCornerShape(15.dp),
+    ) {
+        Icon(painterResource(R.drawable.v2_plus), contentDescription = null, modifier = Modifier.size(17.dp))
+        Text(stringResource(R.string.shell_add_import), Modifier.padding(start = 6.dp))
+    }
+}
+
+/** Extended action used when the adaptive navigation layout has no compact bottom dock. */
 @Composable
 internal fun InventoryAddImportFloatingActionButton(
     onClick: () -> Unit,

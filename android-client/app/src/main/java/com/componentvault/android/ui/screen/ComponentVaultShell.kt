@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -320,15 +319,7 @@ internal fun ComponentVaultAppShellContent(
                     Column(Modifier.fillMaxWidth().background(colors.background)
                         .windowInsetsPadding(WindowInsets.navigationBars)) {
                         if (dockInventoryAction && showInventoryAction) {
-                            Button(
-                                onClick = onAddComponent,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 8.dp)
-                                    .heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(15.dp),
-                            ) {
-                                Icon(painterResource(R.drawable.v2_plus), contentDescription = null, modifier = Modifier.size(17.dp))
-                                Text(stringResource(R.string.shell_add_import), Modifier.padding(start = 6.dp))
-                            }
+                            InventoryAddImportDockButton(onClick = onAddComponent)
                         }
                         VaultBottomNavigation(destination, onDestinationChange)
                     }
@@ -352,6 +343,7 @@ internal fun ComponentVaultAppShellContent(
                         destination = destination,
                         inventorySelectionMode = inventorySelectionMode,
                         layoutMode = layoutMode,
+                        dockInventoryAction = dockInventoryAction,
                         onQueryChange = onQueryChange,
                         onStockFilterChange = onStockFilterChange,
                         onCategoryChange = onCategoryChange,
@@ -498,6 +490,7 @@ private fun ShellContent(
     destination: InventoryDestination,
     inventorySelectionMode: MutableState<Boolean>,
     layoutMode: InventoryLayoutMode,
+    dockInventoryAction: Boolean,
     onQueryChange: (String) -> Unit,
     onStockFilterChange: (InventoryStockFilter) -> Unit,
     onCategoryChange: (String?) -> Unit,
@@ -547,6 +540,7 @@ private fun ShellContent(
         InventoryDestination.FilamentInventory -> TypedInventoryScreen(
             contentPadding = contentPadding,
             inventoryType = "filament",
+            dockAction = dockInventoryAction,
             onPrintGroupLabel = onPrintInventoryGroupLabel,
             onPrintTypedItemLabel = onPrintTypedItemLabel,
             onInventoryChanged = onTypedInventoryChanged,
@@ -555,6 +549,7 @@ private fun ShellContent(
         InventoryDestination.PartsInventory -> TypedInventoryScreen(
             contentPadding = contentPadding,
             inventoryType = "parts",
+            dockAction = dockInventoryAction,
             onPrintGroupLabel = onPrintInventoryGroupLabel,
             onPrintTypedItemLabel = onPrintTypedItemLabel,
             onInventoryChanged = onTypedInventoryChanged,
