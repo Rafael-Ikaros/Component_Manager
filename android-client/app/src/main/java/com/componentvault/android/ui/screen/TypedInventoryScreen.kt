@@ -249,6 +249,7 @@ internal fun TypedInventoryScreen(
     onPrintGroupLabel: (String, String) -> Unit = { _, _ -> },
     onPrintTypedItemLabel: (ComponentLabelSeed) -> Unit = {},
     onInventoryChanged: () -> Unit = {},
+    onDockActionChange: ((() -> Unit)?) -> Unit = {},
 ) {
     val text = rememberFeatureText()
     val context = LocalContext.current
@@ -280,6 +281,16 @@ internal fun TypedInventoryScreen(
     var recentTypedMovements by remember { mutableStateOf(emptyList<LocalTypedMovement>()) }
     var message by remember { mutableStateOf<String?>(null) }
 
+    val onAddOrImport = remember(showFilament) {
+        {
+            if (showFilament) importChooserVisible = true
+            else { editingFilament = null; editingPart = null; editorVisible = true }
+        }
+    }
+    DisposableEffect(dockAction, onDockActionChange, onAddOrImport) {
+        onDockActionChange(onAddOrImport.takeIf { dockAction })
+        onDispose { onDockActionChange(null) }
+    }
 
     LaunchedEffect(inventoryType) {
         selectedParentFilter = ""
@@ -531,7 +542,7 @@ internal fun TypedInventoryScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 126.dp),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 104.dp),
+                    contentPadding = PaddingValues(bottom = if (dockAction) 16.dp else 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -559,7 +570,7 @@ internal fun TypedInventoryScreen(
                 }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 104.dp),
+                    contentPadding = PaddingValues(bottom = if (dockAction) 16.dp else 104.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (filteredParts.isEmpty()) item {
@@ -602,16 +613,7 @@ internal fun TypedInventoryScreen(
             }
         }
 
-        val onAddOrImport: () -> Unit = {
-            if (showFilament) importChooserVisible = true
-            else { editingFilament = null; editingPart = null; editorVisible = true }
-        }
-        if (dockAction) {
-            InventoryAddImportDockButton(
-                onClick = onAddOrImport,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        } else {
+        if (!dockAction) {
             InventoryAddImportFloatingActionButton(
                 onClick = onAddOrImport,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
