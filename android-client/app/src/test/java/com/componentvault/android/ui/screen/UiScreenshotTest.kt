@@ -54,7 +54,7 @@ class UiScreenshotTest {
     fun captureImportWorkflowChooserLight() {
         compose.setContent {
             ComponentVaultTheme(darkTheme = false) {
-                AddComponentEntrySheet({}, {}, {}, {}, onRestoreBackup = {}, onManual = {})
+                AddComponentEntrySheet(onDismiss = {}, onImportComponent = {}, onManual = {}, onBatchJlc = {})
             }
         }
 
@@ -170,7 +170,7 @@ class UiScreenshotTest {
     fun capturePhaseOneSettingsLight() {
         showPhaseOneFixture(dark = false, accent = AppearanceAccent.Teal)
         openTab(R.string.destination_settings)
-        compose.onNodeWithText(context.getString(R.string.appearance_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.settings_appearance_combined)).assertIsDisplayed()
         saveScreenshot("phase-one-settings-light.png") { captureView { compose.activity.window.decorView } }
     }
 
@@ -178,8 +178,8 @@ class UiScreenshotTest {
     @Config(qualifiers = "zh-rCN-w320dp-h760dp-normal-port-xhdpi")
     fun capturePhaseOneInventoryNarrow() {
         showPhaseOneFixture(dark = false, accent = AppearanceAccent.Blue)
-        openTab(R.string.destination_inventory)
-        compose.onNodeWithText(context.getString(R.string.shell_add_import)).assertIsDisplayed()
+        openTab(R.string.vault_inventory_tab)
+        compose.onNodeWithTag("inventory_add_import_fab").assertIsDisplayed()
         saveScreenshot("phase-one-inventory-narrow.png") { captureView { compose.activity.window.decorView } }
     }
 
@@ -204,7 +204,7 @@ class UiScreenshotTest {
     @Config(qualifiers = "zh-rCN-w393dp-h850dp-normal-port-xhdpi")
     fun capturePhaseOneDetailDark() {
         showPhaseOneFixture(dark = true, accent = AppearanceAccent.Teal)
-        openTab(R.string.destination_inventory)
+        openTab(R.string.vault_inventory_tab)
         compose.onNodeWithText("AMS1117-3.3").assertIsDisplayed().performClick()
         compose.onNodeWithTag("inventory_detail_list").assertIsDisplayed()
         saveScreenshot("phase-one-detail-dark.png") { captureView { compose.activity.window.decorView } }

@@ -264,7 +264,7 @@ internal fun InventoryBackupScreen(
                 .padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Card(Modifier.fillMaxWidth()) {
+            VaultCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("PACK 完整备份（本机快照）", style = MaterialTheme.typography.titleMedium)
                     Text("适合完整迁移或灾难恢复。直接从本机数据库、BOM 预设和本地图片生成文件，不需要同步服务器、账户或网络。", style = MaterialTheme.typography.bodySmall)

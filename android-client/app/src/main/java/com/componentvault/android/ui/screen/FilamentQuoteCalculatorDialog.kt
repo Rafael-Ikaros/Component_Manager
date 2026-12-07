@@ -17,7 +17,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -173,23 +172,23 @@ internal fun FilamentQuotePricingSettingsPane() {
     var error by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(text.get(R.string.feature_material_prices_192), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(prices, { prices = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_one_per_line_material_cny_g_193)) }, minLines = 4)
+        VaultFormField(prices, { prices = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_one_per_line_material_cny_g_193)) }, minLines = 4)
         Text(text.get(R.string.feature_printers_and_multipliers_194), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(powers, { powers = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_printer_power_one_per_line_model_w_195)) }, minLines = 4)
-        OutlinedTextField(defaultPrinter, { defaultPrinter = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_printer_model_196)) }, singleLine = true)
-        OutlinedTextField(defaultNozzle, { defaultNozzle = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_nozzle_multiplier_197)) }, singleLine = true)
-        OutlinedTextField(defaultTime, { defaultTime = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_time_multiplier_198)) }, singleLine = true)
+        VaultFormField(powers, { powers = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_printer_power_one_per_line_model_w_195)) }, minLines = 4)
+        VaultFormField(defaultPrinter, { defaultPrinter = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_printer_model_196)) }, singleLine = true)
+        VaultFormField(defaultNozzle, { defaultNozzle = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_nozzle_multiplier_197)) }, singleLine = true)
+        VaultFormField(defaultTime, { defaultTime = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_time_multiplier_198)) }, singleLine = true)
         Text(text.get(R.string.feature_quote_settings_199), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(electricity, { electricity = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_electricity_rate_cny_kwh_200)) }, singleLine = true)
-        OutlinedTextField(service, { service = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_service_fee_cny_order_201)) }, singleLine = true)
-        OutlinedTextField(depreciation, { depreciation = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_depreciation_cny_h_202)) }, singleLine = true)
-        OutlinedTextField(markup, { markup = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_markup_multiplier_203)) }, singleLine = true)
-        OutlinedTextField(waste, { waste = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_multicolor_waste_204)) }, singleLine = true)
-        OutlinedTextField(multiFee, { multiFee = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_fixed_multicolor_fee_cny_205)) }, singleLine = true)
-        OutlinedTextField(minimum, { minimum = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_minimum_order_price_cny_206)) }, singleLine = true)
-        OutlinedTextField(rounding, { rounding = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_rounding_increment_cny_0_none_207)) }, singleLine = true)
-        OutlinedTextField(feeRows, { feeRows = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_preset_fees_name_amount_order_plate_second_quote_cost_both_208)) }, minLines = 3)
-        OutlinedTextField(materialDefault, { materialDefault = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_material_price_cny_g_209)) }, singleLine = true)
+        VaultFormField(electricity, { electricity = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_electricity_rate_cny_kwh_200)) }, singleLine = true)
+        VaultFormField(service, { service = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_service_fee_cny_order_201)) }, singleLine = true)
+        VaultFormField(depreciation, { depreciation = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_depreciation_cny_h_202)) }, singleLine = true)
+        VaultFormField(markup, { markup = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_markup_multiplier_203)) }, singleLine = true)
+        VaultFormField(waste, { waste = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_multicolor_waste_204)) }, singleLine = true)
+        VaultFormField(multiFee, { multiFee = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_fixed_multicolor_fee_cny_205)) }, singleLine = true)
+        VaultFormField(minimum, { minimum = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_minimum_order_price_cny_206)) }, singleLine = true)
+        VaultFormField(rounding, { rounding = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_rounding_increment_cny_0_none_207)) }, singleLine = true)
+        VaultFormField(feeRows, { feeRows = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_preset_fees_name_amount_order_plate_second_quote_cost_both_208)) }, minLines = 3)
+        VaultFormField(materialDefault, { materialDefault = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_default_material_price_cny_g_209)) }, singleLine = true)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         Button(onClick = {
             runCatching {

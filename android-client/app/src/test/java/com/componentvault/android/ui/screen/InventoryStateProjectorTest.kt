@@ -179,4 +179,41 @@ class InventoryStateProjectorTest {
         assertEquals(emptyList(), projector.detail(depleted).allocations)
         assertEquals("D", projector.detail(depleted).component?.location)
     }
+    @Test
+    fun repeatedQueriesReusePreparedRowsAcrossLargeSnapshot() {
+        val components = (0 until 640).map { index ->
+            stocked.copy(id = "part-$index", sku = "C${index + 1000}", name = "Part $index")
+        }
+        val projector = InventoryStateProjector(
+            components, emptyList(), emptyMap(), emptyList(), emptyList(),
+        )
+        projector.prepare()
+        val all = projector.inventory(InventoryFiltersUiState(), null)
+        val rows = all.list.items.associateBy { it.id }
+        repeat(80) { queryIndex ->
+            val component = components[queryIndex * 7]
+            val selected = projector.inventory(
+                InventoryFiltersUiState(query = component.sku.lowercase()), component.id,
+            )
+            assertEquals(component.id, selected.list.selectedComponentId)
+            kotlin.test.assertSame(rows.getValue(component.id), selected.list.items.single())
+            kotlin.test.assertSame(all.availablePackages, selected.availablePackages)
+        }
+        assertEquals(640, projector.inventory(InventoryFiltersUiState(), null).list.items.size)
+    }
+
+    @Test
+    fun lowStockComponentCountCountsOnlyActiveLowStockComponents() {
+        val deletedLow = low.copy(id = "part-deleted", sku = "C9999", deleted = true)
+        val projector = InventoryStateProjector(
+            components = listOf(stocked, low, deletedLow),
+            movements = emptyList(),
+            issuedQuantities = emptyMap(),
+            locations = emptyList(),
+            allocations = emptyList(),
+        )
+        val state = projector.inventory(InventoryFiltersUiState(), null)
+        assertEquals(2, state.totalComponentCount)
+        assertEquals(1, state.lowStockComponentCount)
+    }
 }

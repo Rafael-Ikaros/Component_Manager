@@ -7,6 +7,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TypedInventoryFilterSemanticsTest {
+    @Test fun searchNormalizesFullWidthSkuAndCase() {
+        kotlin.test.assertEquals("sku-a15", normalizeTypedInventorySearch("ＳＫＵ－Ａ１５"))
+    }
+
     private val bambuPetg = GroupOption(
         id = "bambu-petg", parentId = "brand-bambu", firstLevelName = "Bambu Lab",
         leafName = "PETG Basic", path = "耗材仓库 / Bambu Lab / PETG Basic",

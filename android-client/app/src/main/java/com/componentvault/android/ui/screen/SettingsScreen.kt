@@ -32,13 +32,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
@@ -47,16 +44,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -134,29 +124,11 @@ internal fun SettingsRouteScreen(
     val canStepBackToSectionList = !layoutMode.showsListDetail && selectedSection != null
     val title = selectedSection?.title(strings) ?: strings.shell.settingsDestination
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    TextButton(
-                        onClick = {
-                            if (canStepBackToSectionList) {
-                                onSelectSection(selectedSection?.parent)
-                            } else {
-                                onDismiss()
-                            }
-                        },
-                    ) {
-                        Text(strings.common.actionBack)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
+    VaultRouteScaffold(
+        title = title,
+        onBack = {
+            if (canStepBackToSectionList) onSelectSection(selectedSection?.parent) else onDismiss()
         },
-        containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         SettingsContent(
             contentPadding = padding,
@@ -367,7 +339,15 @@ internal fun SettingsContent(
     val detailStates = SettingsSection.entries.associateWith { rememberLazyListState() }
     val navigationState = rememberLazyListState()
     val sectionStateHolder = rememberSaveableStateHolder()
-    val section = selectedSection ?: SettingsSection.Sync
+    val section = selectedSection?.takeUnless {
+        !appPreferences.enableFilamentInventory && it == SettingsSection.QuotePricing
+    } ?: SettingsSection.Sync
+    val onToggleFilamentInventory: (Boolean) -> Unit = { enabled ->
+        if (!enabled && selectedSection == SettingsSection.QuotePricing) {
+            onSelectSection(null)
+        }
+        onSaveAppPreferences(appPreferences.copy(enableFilamentInventory = enabled))
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -413,7 +393,6 @@ internal fun SettingsContent(
                         }
                     }
                     settingsSectionDetailItems(
-                        onSelectSection = onSelectSection,
                         section = section,
                         storageLocations = storageLocations,
                         showSectionHeading = showTwoPanes,
@@ -519,6 +498,8 @@ internal fun SettingsContent(
                             onOpenLabelTools = onOpenLabelTools,
                             syncConfiguration = syncConfiguration,
                             appLanguage = appPreferences.appLanguage,
+                            enableFilamentInventory = appPreferences.enableFilamentInventory,
+                            onEnableFilamentInventoryChange = onToggleFilamentInventory,
                             updateChannel = updateChannel,
                             localComponentCount = localComponentCount,
                             compact = true,
@@ -545,6 +526,8 @@ internal fun SettingsContent(
                         onOpenLabelTools = onOpenLabelTools,
                         syncConfiguration = syncConfiguration,
                         appLanguage = appPreferences.appLanguage,
+                        enableFilamentInventory = appPreferences.enableFilamentInventory,
+                        onEnableFilamentInventoryChange = onToggleFilamentInventory,
                         updateChannel = updateChannel,
                         localComponentCount = localComponentCount,
                     )
@@ -588,6 +571,8 @@ private fun SettingsSectionList(
     onSelectSection: (SettingsSection) -> Unit,
     syncConfiguration: SyncConfiguration,
     appLanguage: AppLanguage,
+    enableFilamentInventory: Boolean = false,
+    onEnableFilamentInventoryChange: (Boolean) -> Unit = {},
     updateChannel: UpdateChannel,
     localComponentCount: Int?,
     onManageLocations: (() -> Unit)? = null,
@@ -680,7 +665,19 @@ private fun SettingsSectionList(
             SettingsRowDivider(compact)
             route(SettingsSection.ImportAndOcr)
             SettingsRowDivider(compact)
-            route(SettingsSection.QuotePricing)
+            SettingsSwitchCard(
+                title = stringResource(R.string.settings_filament_tools_title),
+                supporting = stringResource(R.string.settings_filament_tools_hint),
+                icon = R.drawable.v2_database,
+                checked = enableFilamentInventory,
+                onCheckedChange = onEnableFilamentInventoryChange,
+                compact = compact,
+                modifier = Modifier.testTag("settings_toggle_filament_tools"),
+            )
+            if (enableFilamentInventory) {
+                SettingsRowDivider(compact)
+                route(SettingsSection.QuotePricing)
+            }
         }
         SettingsRouteGroup(stringResource(R.string.appearance_group_support)) {
             route(SettingsSection.Feedback)
@@ -712,8 +709,7 @@ private fun SettingsRouteGroup(title: String, supporting: String? = null, conten
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
-        Card(
-            shape = RoundedCornerShape(16.dp),
+        VaultCard(
             colors = CardDefaults.cardColors(containerColor = colors.surface),
         ) { content() }
     }
@@ -723,6 +719,53 @@ private fun SettingsRouteGroup(title: String, supporting: String? = null, conten
 private fun SettingsRowDivider(compact: Boolean) {
     HorizontalDivider(Modifier.padding(start = if (compact) 38.dp else 51.dp, end = 16.dp),
         color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun SettingsSwitchCard(
+    title: String,
+    supporting: String,
+    icon: Int,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    androidx.compose.material3.Surface(
+        color = colors.surface,
+        contentColor = colors.onSurface,
+    ) {
+        Row(
+            modifier = modifier.fillMaxWidth().heightIn(min = 60.dp)
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.size(if (compact) 18.dp else 21.dp),
+                tint = colors.onSurfaceVariant,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    supporting,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Switch(checked = checked, onCheckedChange = null)
+        }
+    }
 }
 
 @Composable
@@ -1151,7 +1194,6 @@ private const val OPEN_SOURCE_URL = "https://github.com/Rafael-Ikaros/Component_
 private const val RELEASES_URL = "https://github.com/Rafael-Ikaros/Component_Manager/releases"
 
 private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetailItems(
-    onSelectSection: (SettingsSection?) -> Unit,
     section: SettingsSection,
     storageLocations: List<StorageLocationRecord>,
     showSectionHeading: Boolean,
@@ -1538,7 +1580,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsSectionDetail
             item { IssueFeedbackCard() }
         }
 
-        SettingsSection.Appearance -> item { SettingsAppearancePane { onSelectSection(it) } }
+        SettingsSection.Appearance -> item { SettingsAppearancePane() }
         SettingsSection.Theme -> item { ThemeChoices() }
         SettingsSection.Accent -> item { AccentChoices() }
     }
@@ -1563,36 +1605,36 @@ private fun AppearanceAccent.label(): Int = when (this) {
 }
 
 @Composable
-private fun SettingsAppearancePane(onSelectSection: (SettingsSection) -> Unit) {
-    val appearance = LocalAppearance.current
+private fun SettingsAppearancePane() {
+    val colors = MaterialTheme.colorScheme
     val strings = vaultStrings()
-    val darkTheme = appearance.isDarkTheme()
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-            SettingsSectionCard(
-                title = SettingsSection.Theme.title(strings),
-                supporting = stringResource(appearance.mode.description()),
-                icon = SettingsSection.Theme.icon(),
-                selected = false,
-                summary = stringResource(appearance.mode.label()),
-                onClick = { onSelectSection(SettingsSection.Theme) },
-                modifier = Modifier.testTag("appearance_open_theme"),
-            )
-            SettingsRowDivider(compact = false)
-            SettingsSectionCard(
-                title = SettingsSection.Accent.title(strings),
-                supporting = SettingsSection.Accent.listSupporting(),
-                icon = SettingsSection.Accent.icon(),
-                selected = false,
-                summary = stringResource(appearance.accent.label()),
-                summarySwatch = vaultAccentColors(appearance.accent, darkTheme).primary,
-                onClick = { onSelectSection(SettingsSection.Accent) },
-                modifier = Modifier.testTag("appearance_open_accent"),
-            )
+    val appearance = LocalAppearance.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        VaultSectionCard(title = stringResource(R.string.settings_appearance_preview)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                ) {
+                    Text(stringResource(appearance.mode.label()), Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge)
+                }
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                ) {
+                    Text(stringResource(appearance.accent.label()), Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
+        VaultSectionCard(title = SettingsSection.Theme.title(strings)) { ThemeChoices() }
+        VaultSectionCard(title = SettingsSection.Accent.title(strings)) { AccentChoices() }
         Text(
             text = stringResource(R.string.appearance_stock_color_note),
             modifier = Modifier.fillMaxWidth()
@@ -1715,61 +1757,24 @@ internal fun SettingsTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: (@Composable () -> Unit)? = null,
-    maxLines: Int = Int.MAX_VALUE,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(13.dp)
-    val labelStyle = MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant)
-    BasicTextField(
+    VaultFormField(
         value = value,
         onValueChange = onValueChange,
+        label = label,
         modifier = modifier.fillMaxWidth(),
-        enabled = enabled,
-        readOnly = readOnly,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+        placeholder = placeholder,
+        supportingText = supportingText,
         singleLine = singleLine,
         minLines = minLines,
         maxLines = maxLines,
+        enabled = enabled,
+        readOnly = readOnly,
+        isError = isError,
         keyboardOptions = keyboardOptions,
         visualTransformation = visualTransformation,
-        interactionSource = interaction,
-        cursorBrush = SolidColor(colors.primary),
-        decorationBox = { input ->
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                CompositionLocalProvider(LocalTextStyle provides labelStyle) { label() }
-                Box(
-                    Modifier.fillMaxWidth()
-                        .heightIn(min = if (minLines > 1) 92.dp else 49.dp)
-                        .background(colors.surface, shape)
-                        .border(1.dp, when {
-                            isError -> colors.error
-                            focused -> colors.primary
-                            else -> colors.outlineVariant
-                        }, shape)
-                        .padding(start = 12.dp, end = if (trailingIcon != null) 0.dp else 12.dp,
-                            top = if (trailingIcon != null) 0.dp else 12.dp,
-                            bottom = if (trailingIcon != null) 0.dp else 12.dp),
-                    contentAlignment = if (minLines > 1) Alignment.TopStart else Alignment.CenterStart,
-                ) {
-                    if (value.isEmpty() && placeholder != null) {
-                        CompositionLocalProvider(LocalTextStyle provides labelStyle) { placeholder() }
-                    }
-                    if (trailingIcon == null) input() else {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) { input() }
-                            trailingIcon()
-                        }
-                    }
-                }
-                if (supportingText != null) {
-                    CompositionLocalProvider(
-                        LocalTextStyle provides labelStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                    ) { supportingText() }
-                }
-            }
-        },
+        trailingIcon = trailingIcon,
     )
 }
 

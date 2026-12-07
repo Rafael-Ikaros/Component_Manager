@@ -460,7 +460,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ExposedDropdownMenuBox(expanded = materialMenu, onExpandedChange = { materialMenu = it }) {
-                        OutlinedTextField(
+                        VaultFormField(
                             value = material,
                             onValueChange = {},
                             modifier = Modifier.menuAnchor().fillMaxWidth(),
@@ -474,24 +474,24 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                             }
                         }
                     }
-                    OutlinedTextField(grams, { grams = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_filament_usage_g_235)) }, singleLine = true)
-                    OutlinedTextField(hours, { hours = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_total_print_time_hours_236)) }, singleLine = true)
+                    VaultFormField(grams, { grams = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_filament_usage_g_235)) }, singleLine = true)
+                    VaultFormField(hours, { hours = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_total_print_time_hours_236)) }, singleLine = true)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(text.get(R.string.feature_multicolor_printing_237))
                         Switch(checked = multicolor, onCheckedChange = { multicolor = it })
                     }
-                    OutlinedTextField(plates, { plates = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_print_plates_238)) }, singleLine = true)
-                    OutlinedTextField(shipping, { shipping = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_shipping_cny_manual_239)) }, singleLine = true)
+                    VaultFormField(plates, { plates = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_print_plates_238)) }, singleLine = true)
+                    VaultFormField(shipping, { shipping = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_shipping_cny_manual_239)) }, singleLine = true)
                     Text(text.get(R.string.feature_extra_fees_240), style = MaterialTheme.typography.titleSmall)
                     extras.forEachIndexed { index, fee ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
+                            VaultFormField(
                                 value = fee.title,
                                 onValueChange = { value -> extras = extras.toMutableList().also { it[index] = fee.copy(title = value) } },
                                 modifier = Modifier.weight(1f),
                                 label = { Text(text.get(R.string.feature_fee_description_241)) }, singleLine = true,
                             )
-                            OutlinedTextField(
+                            VaultFormField(
                                 value = fee.amount,
                                 onValueChange = { value -> extras = extras.toMutableList().also { it[index] = fee.copy(amount = value) } },
                                 modifier = Modifier.weight(0.8f),
@@ -501,9 +501,9 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         }
                     }
                     TextButton(onClick = { extras = extras + QuoteExtra("", "0") }) { Text(text.get(R.string.feature_add_fee_244)) }
-                    OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_quote_note_245)) }, minLines = 2)
+                    VaultFormField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text(text.get(R.string.feature_quote_note_245)) }, minLines = 2)
                     calculatedResult?.let { result ->
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                        VaultCard(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(text.get(R.string.feature_suggested_quote_246), style = MaterialTheme.typography.labelLarge)
                                 Text(money(result.total), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
@@ -547,7 +547,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         enabled = !receiptBusy,
                     ) { Text(if (receiptBusy) text.get(R.string.feature_verifying_253) else text.get(R.string.feature_import_png_to_verify_254)) }
                 }
-                OutlinedTextField(
+                VaultFormField(
                     value = search,
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -601,7 +601,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                         }
                         TextButton(onClick = { page = QuoteWorkspacePage.Storage }) { Text(text.get(R.string.feature_back_155)) }
                     }
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    VaultCard(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(text.get(R.string.feature_project_note_261), style = MaterialTheme.typography.labelLarge)
                             if (currentProject.note.isNotBlank()) Text(currentProject.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -672,7 +672,7 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
                     }
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
-                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            VaultCard(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text(if (quote.status == "final") text.get(R.string.feature_read_only_260) else text.get(R.string.feature_draft_271), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -741,8 +741,8 @@ internal fun FilamentQuoteWorkspaceScreen(modifier: Modifier = Modifier) {
             title = { Text(if (editingProjectId == null) text.get(R.string.feature_new_project_252) else text.get(R.string.feature_edit_project_262)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(projectNameDraft, { projectNameDraft = it }, label = { Text(text.get(R.string.feature_project_name_298)) }, singleLine = true)
-                    OutlinedTextField(projectNoteDraft, { projectNoteDraft = it }, label = { Text(text.get(R.string.feature_project_note_261)) }, minLines = 3)
+                    VaultFormField(projectNameDraft, { projectNameDraft = it }, label = { Text(text.get(R.string.feature_project_name_298)) }, singleLine = true)
+                    VaultFormField(projectNoteDraft, { projectNoteDraft = it }, label = { Text(text.get(R.string.feature_project_note_261)) }, minLines = 3)
                 }
             },
             confirmButton = {
@@ -847,7 +847,7 @@ private fun QuoteProjectSetCard(
     onClick: () -> Unit,
 ) {
     val text = rememberFeatureText()
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    VaultCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("📁", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.width(12.dp))
@@ -875,7 +875,7 @@ private fun QuoteRecordCard(
 ) {
     val text = rememberFeatureText()
     var menuExpanded by remember(quote.id) { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    VaultCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(quote.id, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
@@ -901,7 +901,7 @@ private fun QuoteRecordCard(
 @Composable
 private fun QuoteDetailSection(title: String, content: @Composable () -> Unit) {
     val text = rememberFeatureText()
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    VaultCard(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             content()

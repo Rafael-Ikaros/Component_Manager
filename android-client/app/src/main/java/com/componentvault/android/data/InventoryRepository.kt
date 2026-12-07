@@ -91,7 +91,9 @@ class InventoryRepository(
         }
     }
 
-    suspend fun loadDashboardSnapshot(): DashboardSnapshot = withContext(Dispatchers.IO) {
+    suspend fun loadDashboardSnapshot(
+        includeFilament: Boolean = loadAppPreferences().enableFilamentInventory,
+    ): DashboardSnapshot = withContext(Dispatchers.IO) {
         databaseHelper.readableDatabase.use { db ->
             db.rawQuery(
                 """
@@ -110,10 +112,10 @@ class InventoryRepository(
                 DashboardSnapshot(
                     componentCount = cursor.getInt(cursor.getColumnIndexOrThrow("component_count")),
                     totalUnits = cursor.getInt(cursor.getColumnIndexOrThrow("total_units")),
-                    lowStockCount = cursor.getInt(cursor.getColumnIndexOrThrow("low_stock_count")) + countTypedLowStock(db),
-                    movementCount = countMovements(db),
-                    typedLowStockItems = loadTypedLowStockItems(db),
-                    filamentRecordCount = cursor.getInt(cursor.getColumnIndexOrThrow("filament_record_count")),
+                    lowStockCount = cursor.getInt(cursor.getColumnIndexOrThrow("low_stock_count")) + countTypedLowStock(db, includeFilament),
+                    movementCount = countMovements(db, includeFilament),
+                    typedLowStockItems = loadTypedLowStockItems(db, includeFilament),
+                    filamentRecordCount = if (includeFilament) cursor.getInt(cursor.getColumnIndexOrThrow("filament_record_count")) else 0,
                     partsRecordCount = cursor.getInt(cursor.getColumnIndexOrThrow("parts_record_count")),
                 )
             }
@@ -353,6 +355,7 @@ class InventoryRepository(
             enableLocalImportLearning = preferences.getBoolean(KEY_ENABLE_LOCAL_IMPORT_LEARNING, true),
             enableServerJlcLookup = false,
             enablePublicJlcLookup = preferences.getBoolean("enable_public_jlc_lookup", true),
+            enableFilamentInventory = preferences.getBoolean(KEY_ENABLE_FILAMENT_INVENTORY, false),
             ocrEngineMode = OcrEngineMode.fromStorageValue(
                 preferences.getString(KEY_OCR_ENGINE_MODE, OcrEngineMode.Auto.storageValue),
             ),
@@ -410,6 +413,7 @@ class InventoryRepository(
             .putBoolean(KEY_ENABLE_LOCAL_IMPORT_LEARNING, preferencesState.enableLocalImportLearning)
             .putBoolean(KEY_ENABLE_SERVER_JLC_LOOKUP, preferencesState.enableServerJlcLookup)
             .putBoolean("enable_public_jlc_lookup", preferencesState.enablePublicJlcLookup)
+            .putBoolean(KEY_ENABLE_FILAMENT_INVENTORY, preferencesState.enableFilamentInventory)
             .putBoolean(KEY_AUTO_ENRICH_JLC_IMPORTS, preferencesState.enableServerJlcLookup)
             .putString(KEY_OCR_ENGINE_MODE, preferencesState.ocrEngineMode.storageValue)
             .putString(InventoryPreferenceKeys.APP_LANGUAGE, preferencesState.appLanguage.storageValue)
@@ -479,18 +483,22 @@ class InventoryRepository(
     ): OperationResult = writeService.transferComponentsBatch(sourceLocationId, destinationLocationId, lines)
 
     suspend fun loadStorageLocations(): List<StorageLocationRecord> = withContext(Dispatchers.IO) {
-        val locations = databaseHelper.readableDatabase.use { db ->
-            db.rawQuery(
+        val helper = InventoryDatabaseHelper(appContext)
+        try {
+            helper.readableDatabase.rawQuery(
                 "SELECT id, name, updated_at, deleted FROM storage_locations WHERE deleted = 0 ORDER BY name, id",
                 null,
-            ).use { cursor -> buildList {
-                while (cursor.moveToNext()) add(StorageLocationRecord(
-                    id = cursor.getString(0), name = cursor.getString(1),
-                    updatedAt = cursor.getString(2), deleted = cursor.getInt(3) == 1,
-                ))
-            } }
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(StorageLocationRecord(
+                        id = cursor.getString(0), name = cursor.getString(1),
+                        updatedAt = cursor.getString(2), deleted = cursor.getInt(3) == 1,
+                    ))
+                }
+            }
+        } finally {
+            helper.close()
         }
-        locations
     }
 
     internal suspend fun loadComponentWarehouseFilterSnapshot(): WarehouseTreeRepository.ComponentFilterSnapshot =
@@ -723,16 +731,20 @@ class InventoryRepository(
     ): com.componentvault.android.data.bom.ComponentHubImportResult =
         componentHubImporter.importComponentHub(preview)
 
-    private fun countTypedLowStock(db: SQLiteDatabase): Int = db.rawQuery(
-        "SELECT " +
-            "(SELECT COUNT(*) FROM filament_inventory WHERE deleted=0 AND CAST(min_stock_g AS REAL)>0 AND CAST(remaining_weight_g AS REAL)<=CAST(min_stock_g AS REAL)) + " +
-            "(SELECT COUNT(*) FROM misc_inventory WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock)",
+    private fun countTypedLowStock(db: SQLiteDatabase, includeFilament: Boolean): Int = db.rawQuery(
+        if (includeFilament) {
+            "SELECT " +
+                "(SELECT COUNT(*) FROM filament_inventory WHERE deleted=0 AND CAST(min_stock_g AS REAL)>0 AND CAST(remaining_weight_g AS REAL)<=CAST(min_stock_g AS REAL)) + " +
+                "(SELECT COUNT(*) FROM misc_inventory WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock)"
+        } else {
+            "SELECT COUNT(*) FROM misc_inventory WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock"
+        },
         null,
     ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
 
-    private fun loadTypedLowStockItems(db: SQLiteDatabase): List<TypedLowStockItem> {
+    private fun loadTypedLowStockItems(db: SQLiteDatabase, includeFilament: Boolean): List<TypedLowStockItem> {
         val result = mutableListOf<TypedLowStockItem>()
-        db.rawQuery(
+        val sql = if (includeFilament) {
             """
             SELECT * FROM (
                 SELECT id, 'filament' AS inventory_type,
@@ -748,8 +760,18 @@ class InventoryRepository(
             ) AS typed_low_stock
             ORDER BY CAST(quantity AS REAL) ASC
             LIMIT 6
-            """.trimIndent(), null,
-        ).use { cursor ->
+            """.trimIndent()
+        } else {
+            """
+            SELECT id, 'misc' AS inventory_type, name, COALESCE(sku,'') AS subtitle,
+                CAST(quantity AS TEXT) AS quantity, unit, CAST(min_stock AS TEXT) AS minimum
+            FROM misc_inventory
+            WHERE deleted=0 AND min_stock>0 AND quantity<=min_stock
+            ORDER BY CAST(quantity AS REAL) ASC
+            LIMIT 6
+            """.trimIndent()
+        }
+        db.rawQuery(sql, null).use { cursor ->
             while (cursor.moveToNext()) result += TypedLowStockItem(
                 id = cursor.getString(0), inventoryType = cursor.getString(1), name = cursor.getString(2),
                 subtitle = cursor.getString(3), quantity = cursor.getString(4), unit = cursor.getString(5),
@@ -759,10 +781,11 @@ class InventoryRepository(
         return result
     }
 
-    private fun countMovements(db: SQLiteDatabase): Int {
+    private fun countMovements(db: SQLiteDatabase, includeFilament: Boolean): Int {
+        val typedFilter = if (includeFilament) "deleted=0" else "deleted=0 AND inventory_type!='filament'"
         db.rawQuery(
             "SELECT (SELECT COUNT(*) FROM stock_movements WHERE deleted=0) + " +
-                "(SELECT COUNT(*) FROM typed_inventory_movements WHERE deleted=0) AS movement_count",
+                "(SELECT COUNT(*) FROM typed_inventory_movements WHERE $typedFilter) AS movement_count",
             null,
         ).use { cursor ->
             cursor.moveToFirst()
@@ -968,6 +991,7 @@ class InventoryRepository(
         const val KEY_PREFER_AGGRESSIVE_AUTO_RECOGNITION = "prefer_aggressive_auto_recognition"
         const val KEY_ENABLE_LOCAL_IMPORT_LEARNING = "enable_local_import_learning"
         const val KEY_ENABLE_SERVER_JLC_LOOKUP = "enable_server_jlc_lookup"
+        const val KEY_ENABLE_FILAMENT_INVENTORY = "enable_filament_inventory"
         const val KEY_AUTO_ENRICH_JLC_IMPORTS = "auto_enrich_jlc_imports"
         const val KEY_OCR_ENGINE_MODE = "ocr_engine_mode"
 

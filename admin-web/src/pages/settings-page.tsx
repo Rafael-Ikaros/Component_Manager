@@ -23,9 +23,11 @@ import { ServerAboutCard } from "@/components/server-about-card";
 import { AccountsSettingsCard } from "@/components/accounts-settings-card";
 import { AccountPasswordCard } from "@/components/account-password-card";
 import { WarehouseTreeManager } from "@/components/warehouse-tree-manager";
+import { useUiPreferences } from "@/lib/ui-preferences";
 
 export function SettingsPage() {
   const { t, locale } = useI18n();
+  const { filamentInventoryEnabled, setFilamentInventoryEnabled } = useUiPreferences();
   const { identity, session } = useAuth();
   const isAdmin = identity?.role === "admin";
   const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
@@ -55,6 +57,24 @@ export function SettingsPage() {
       <Card className="bg-white/90">
         <CardHeader className="hidden lg:flex"><CardTitle>{t("语言")}</CardTitle></CardHeader>
         <CardContent className="py-2.5 lg:pt-0"><LanguageSelect /></CardContent>
+      </Card>
+
+      <Card className="bg-white/90">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base lg:text-lg">{t("耗材库存开关")}</CardTitle>
+          <CardDescription>{t("默认关闭。关闭后仅在当前浏览器隐藏侧边栏“耗材库存”及仓库树中的“耗材仓库”分支，不删除服务端已有数据，可随时重新开启。")}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <label className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-xl border bg-background/70 px-3.5 py-2.5 text-sm font-medium">
+            <span>{t("启用耗材库存")}</span>
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={filamentInventoryEnabled}
+              onChange={(event) => setFilamentInventoryEnabled(event.target.checked)}
+            />
+          </label>
+        </CardContent>
       </Card>
 
       <SettingsSection title={t("关于服务端")} icon={Info} desktop={desktop}>

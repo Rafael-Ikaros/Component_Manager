@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BOM_PATH, BOM_PRESETS_PATH, hasBomPermission, isBomPath } from "@/lib/bom-navigation";
 import { cn } from "@/lib/utils";
+import { useUiPreferences } from "@/lib/ui-preferences";
 import { useAuth } from "@/hooks/use-auth";
 
 const navigationItems = [
@@ -22,11 +23,13 @@ const navigationItems = [
 
 export function AppShell() {
   const { t, locale } = useI18n();
+  const { filamentInventoryEnabled } = useUiPreferences();
   const { identity, logout, session, logoutError } = useAuth();
   const { pathname } = useLocation();
   const canReadInventory = identity?.role === "admin" || identity?.permissions?.includes("inventory.read");
   const visibleNavigationItems = navigationItems.filter(({ to }) => {
     if (to === "/settings") return true;
+    if (to === "/inventory-types" && !filamentInventoryEnabled) return false;
     if (isBomPath(to)) return hasBomPermission(identity, "bom.read");
     return canReadInventory;
   });

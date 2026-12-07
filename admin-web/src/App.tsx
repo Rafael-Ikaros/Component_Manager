@@ -12,6 +12,14 @@ import { LoginPage } from "@/pages/login-page";
 import { SettingsPage } from "@/pages/settings-page";
 import { SyncPage } from "@/pages/sync-page";
 import { BOM_PATH, BOM_PRESETS_PATH } from "@/lib/bom-navigation";
+import { useUiPreferences } from "@/lib/ui-preferences";
+
+function FilamentInventoryRoute() {
+  const { filamentInventoryEnabled } = useUiPreferences();
+  return filamentInventoryEnabled
+    ? <InventoryTypesPage key="filament" initialTab="filament" />
+    : <Navigate to="/inventory" replace />;
+}
 
 export default function App() {
   return (
@@ -23,7 +31,7 @@ export default function App() {
             <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/inventory" element={<InventoryPage />} />
-            <Route path="/inventory-types" element={<InventoryTypesPage key="filament" initialTab="filament" />} />
+            <Route path="/inventory-types" element={<FilamentInventoryRoute />} />
             <Route path="/parts" element={<InventoryTypesPage key="misc" initialTab="misc" />} />
             <Route element={<BomWorkspace />}>
               <Route path={BOM_PATH} element={<BomManagementPage />} />

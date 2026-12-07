@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_clear_search">Clear search</string>
+    <string name="vault_clear_filter">Clear this filter</string>
+    <string name="vault_clear_all_filters">Clear filters</string>
+    <string name="vault_warehouse_segment">%1$s (%2$d)</string>
+    <string name="vault_inventory_tools">Inventory tools</string>
+    <string name="vault_total_stock_types">Stock records</string>
+    <string name="vault_warehouse_groups">Warehouse categories</string>
+    <string name="vault_scan_lookup">Scan to find</string>
+    <string name="vault_scan_movement">Scan stock</string>
+    <string name="vault_bom_pick">BOM picking</string>
+    <string name="typed_inventory_item_actions">More actions</string>
+    <string name="vault_inventory_tab">Inventory</string>
+    <string name="vault_component_quantity">Component quantity</string>
+</resources>

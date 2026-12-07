@@ -44,6 +44,8 @@ import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.model.StorageLocationSaveIntent
 import com.componentvault.android.model.ComponentAllocationRecord
 import com.componentvault.android.model.SyncConfiguration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -81,20 +83,12 @@ class InventoryViewModel(
     private var movementBatchCommitInProgress = false
     private var allComponentsCache: List<ComponentRecord> = emptyList()
     private var allMovementsCache: List<StockMovementRecord> = emptyList()
-    private var issuedQuantitiesCache: Map<String, Long> = emptyMap()
     private var storageLocationsCache: List<StorageLocationRecord> = emptyList()
     private var allocationsCache: List<ComponentAllocationRecord> = emptyList()
-    private var componentWarehouseFilterCache = com.componentvault.android.data.WarehouseTreeRepository.ComponentFilterSnapshot(
-        categories = emptyList(), categoryByComponentId = emptyMap(), packageLeafIds = emptySet(),
-    )
-    private fun inventoryProjector() = InventoryStateProjector(
-        allComponentsCache,
-        allMovementsCache,
-        issuedQuantitiesCache,
-        storageLocationsCache,
-        allocationsCache,
-        componentWarehouseFilterCache,
-    )
+    private var projector = InventoryStateProjector(emptyList(), emptyList(), emptyMap(), emptyList(), emptyList())
+    private var filterJob: Job? = null
+
+    private fun inventoryProjector() = projector
     private fun movementBatchCoordinator() = MovementBatchCoordinator(
         getApplication(), allComponentsCache, storageLocationsCache, allocationsCache,
     )
@@ -183,7 +177,11 @@ class InventoryViewModel(
     fun onBatchJlcCommitted(){viewModelScope.launch{reloadState("批量入库已完成。");if(uiState.appPreferences.syncAfterLocalChanges)runSyncInternal()}}
 
     fun updateComponentQuery(query: String) {
-        updateInventoryFilters(uiState.inventory.filters.copy(query = query))
+        if (uiState.inventory.filters.query == query) return
+        updateInventoryFilters(
+            uiState.inventory.filters.copy(query = query),
+            debounceQuery = query.isNotBlank(),
+        )
     }
 
     fun setLowStockOnly(enabled: Boolean) {
@@ -783,6 +781,7 @@ class InventoryViewModel(
 
     fun saveAppPreferences(preferences: AppPreferences) {
         val previousLanguage = uiState.appPreferences.appLanguage
+        val previousFilamentEnabled = uiState.appPreferences.enableFilamentInventory
         val result = repository.saveAppPreferences(preferences)
         val saved = repository.loadAppPreferences()
         uiState = uiState.copy(
@@ -791,6 +790,9 @@ class InventoryViewModel(
                 else repository.loadSyncConfiguration(saved.appLanguage),
             statusMessage = result.message,
         )
+        if (saved.enableFilamentInventory != previousFilamentEnabled) {
+            viewModelScope.launch { reloadState(result.message) }
+        }
     }
 
     fun testConnection(
@@ -991,12 +993,16 @@ class InventoryViewModel(
         val syncConfiguration = repository.loadSyncConfiguration()
         val importLearningSummary = repository.loadImportLearningSummary()
         val dashboardSnapshot = repository.loadDashboardSnapshot()
+        val preparedProjector = withContext(Dispatchers.Default) {
+            InventoryStateProjector(components, movements, issuedQuantities, locations, allocations, warehouseFilter)
+                .also { it.prepare() }
+        }
+        filterJob?.cancel()
+        projector = preparedProjector
         allComponentsCache = components
         allMovementsCache = movements
-        issuedQuantitiesCache = issuedQuantities
         storageLocationsCache = locations
         allocationsCache = allocations
-        componentWarehouseFilterCache = warehouseFilter
         val currentFilters = uiState.inventory.filters
         val restoredFilters = pendingLegacyLocation?.let {
             inventoryProjector().restoreLegacyLocation(currentFilters, it)
@@ -1047,11 +1053,29 @@ class InventoryViewModel(
     private fun updateInventoryFilters(
         filters: InventoryFiltersUiState,
         packageClearedForCategory: Boolean = false,
+        debounceQuery: Boolean = false,
     ) {
+        filterJob?.cancel()
         val inventory = uiState.inventory
-        val updated = if (inventory.isLoaded) buildInventoryScreenUiState(filters = filters)
-                      else inventory.copy(filters = filters)
-        publishInventory(updated.copy(packageClearedForCategory = packageClearedForCategory))
+        publishInventory(inventory.copy(filters = filters, packageClearedForCategory = packageClearedForCategory))
+        if (!inventory.isLoaded) return
+
+        val snapshot = projector
+        filterJob = viewModelScope.launch {
+            if (debounceQuery) delay(100)
+            val updated = withContext(Dispatchers.Default) { snapshot.inventory(filters, null) }
+            if (snapshot !== projector || uiState.inventory.filters != filters) return@launch
+
+            val current = uiState.inventory
+            val selectedId = current.list.selectedComponentId?.takeIf { id ->
+                updated.list.items.any { it.id == id }
+            }
+            publishInventory(updated.copy(
+                list = updated.list.copy(selectedComponentId = selectedId),
+                detail = if (selectedId == null) updated.detail else current.detail,
+                packageClearedForCategory = current.packageClearedForCategory,
+            ))
+        }
     }
 
     private fun publishInventory(inventory: InventoryScreenUiState) {
@@ -1099,6 +1123,7 @@ class InventoryViewModel(
     )
 
     private fun revealSavedComponent(componentId: String) {
+        filterJob?.cancel()
         val filters = inventoryProjector().filtersRevealing(componentId, uiState.inventory.filters)
         publishInventory(buildInventoryScreenUiState(
             filters = filters,

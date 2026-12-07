@@ -3,6 +3,19 @@ package com.componentvault.android.model
 import java.net.URI
 import java.util.Locale
 
+private val parameterUnitSuffix = Regex("""[（(]([^（）()]*)[）)]\s*$""")
+private val parameterNumber = Regex("""\d+(?:\.\d+)?""")
+private val literalResistance = Regex("""(?i)\d+(?:\.\d+)?\s*(?:[km]?Ω|[km]?ohm)""")
+private val literalCapacitance = Regex("""(?i)\d+(?:\.\d+)?\s*(?:pf|nf|uf|μf|mf)""")
+private val literalInductance = Regex("""(?i)\d+(?:\.\d+)?\s*(?:nh|uh|μh|mh)""")
+private val literalVoltage = Regex("""(?i)\d+(?:\.\d+)?\s*V""")
+private val parameterKeySuffix = Regex("\\s*\\([^()]*\\)$")
+private val descriptionResistance = Regex("""(?i)(?<![a-z0-9])\d{1,6}(?:\.\d{1,6})?\s*(?:[kKmM]?Ω|[kKmM]?ohm)(?![a-z0-9])""")
+private val descriptionCapacitance = Regex("""(?i)(?<![a-z0-9])\d{1,6}(?:\.\d{1,6})?\s*(?:pF|nF|uF|μF|mF)(?![a-z0-9])""")
+private val descriptionInductance = Regex("""(?i)(?<![a-z0-9])\d{1,6}(?:\.\d{1,6})?\s*(?:nH|uH|μH|mH)(?![a-z0-9])""")
+private val descriptionTolerance = Regex("""(?:±|\+/-)\s*\d{1,3}(?:\.\d{1,3})?\s*%""")
+private val descriptionVoltage = Regex("""(?i)(?<![a-z0-9])\d{1,4}(?:\.\d{1,3})?\s*V(?![a-z0-9])""")
+
 enum class ComponentImportSourceType {
     JlcText,
     JlcQr,
@@ -450,8 +463,8 @@ fun ComponentRecord.officialParameters(): Map<String, String> {
         val value = raw.substring(separator + 1).trim()
         if (key.isBlank() || value.isBlank()) null else key to value
     }.toMap().mapValues { (key, value) ->
-        val unit = Regex("""[（(]([^（）()]*)[）)]\s*$""").find(key)?.groupValues?.get(1)?.trim().orEmpty()
-        if (unit.isNotBlank() && value.matches(Regex("""\d+(?:\.\d+)?"""))) "$value$unit" else value
+        val unit = parameterUnitSuffix.find(key)?.groupValues?.get(1)?.trim().orEmpty()
+        if (unit.isNotBlank() && value.matches(parameterNumber)) "$value$unit" else value
     }.toMutableMap()
     val officialDescription = description.lineSequence()
         .firstOrNull { it.trim().startsWith("官方描述：") }
@@ -465,9 +478,9 @@ fun ComponentRecord.officialParameters(): Map<String, String> {
     }
     if (primaryKind != null && stored.keys.none { officialParameterKind(it) == primaryKind }) {
         inferred.firstOrNull { value -> when (primaryKind) {
-            "resistance" -> value.matches(Regex("""(?i)\d+(?:\.\d+)?\s*(?:[km]?Ω|[km]?ohm)"""))
-            "capacitance" -> value.matches(Regex("""(?i)\d+(?:\.\d+)?\s*(?:pf|nf|uf|μf|mf)"""))
-            else -> value.matches(Regex("""(?i)\d+(?:\.\d+)?\s*(?:nh|uh|μh|mh)"""))
+            "resistance" -> value.matches(literalResistance)
+            "capacitance" -> value.matches(literalCapacitance)
+            else -> value.matches(literalInductance)
         } }?.let { stored[when (primaryKind) {
             "resistance" -> "阻值"
             "capacitance" -> "容量"
@@ -477,14 +490,14 @@ fun ComponentRecord.officialParameters(): Map<String, String> {
     if (stored.keys.none { officialParameterKind(it) == "tolerance" })
         inferred.firstOrNull { "%" in it }?.let { stored["精度"] = it }
     if (primaryKind == "capacitance" && stored.keys.none { officialParameterKind(it) == "voltage" })
-        inferred.firstOrNull { it.matches(Regex("""(?i)\d+(?:\.\d+)?\s*V""")) }
+        inferred.firstOrNull { it.matches(literalVoltage) }
             ?.let { stored["耐压"] = it }
     return stored
 }
 
 fun officialParameterKind(key: String): String? {
     val normalized = java.text.Normalizer.normalize(key.trim(), java.text.Normalizer.Form.NFKC)
-        .replace(Regex("\\s*\\([^()]*\\)$"), "").trim().lowercase(Locale.ROOT)
+        .replace(parameterKeySuffix, "").trim().lowercase(Locale.ROOT)
     return when (normalized) {
         "阻值", "电阻值", "resistance" -> "resistance"
         "容值", "容量", "电容值", "电容量", "capacitance" -> "capacitance"
@@ -533,28 +546,28 @@ private fun rclSpecificationValues(
     }
     fun parameter(keys: List<String>): String? = parameters.entries.firstOrNull { (key, value) ->
         val normalizedKey = java.text.Normalizer.normalize(key.trim(), java.text.Normalizer.Form.NFKC)
-            .replace(Regex("\\s*\\([^()]*\\)$"), "")
+            .replace(parameterKeySuffix, "")
             .trim()
         value.trim().length in 1..32 && keys.any { normalizedKey.equals(it, ignoreCase = true) }
     }?.value?.trim()
 
     val descriptionValue = officialDescription?.let { source ->
         val pattern = when (kind) {
-            "resistance" -> Regex("""(?i)(?<![a-z0-9])\d{1,6}(?:\.\d{1,6})?\s*(?:[kKmM]?Ω|[kKmM]?ohm)(?![a-z0-9])""")
-            "capacitance" -> Regex("""(?i)(?<![a-z0-9])\d{1,6}(?:\.\d{1,6})?\s*(?:pF|nF|uF|μF|mF)(?![a-z0-9])""")
-            else -> Regex("""(?i)(?<![a-z0-9])\d{1,6}(?:\.\d{1,6})?\s*(?:nH|uH|μH|mH)(?![a-z0-9])""")
+            "resistance" -> descriptionResistance
+            "capacitance" -> descriptionCapacitance
+            else -> descriptionInductance
         }
         pattern.find(source)?.value?.trim()
     }
     val descriptionTolerance = officialDescription?.let { source ->
-        Regex("""(?:±|\+/-)\s*\d{1,3}(?:\.\d{1,3})?\s*%""").find(source)?.value?.trim()
+        descriptionTolerance.find(source)?.value?.trim()
     }
     val primary = parameter(primaryKeys) ?: descriptionValue ?: return emptyList()
     return listOfNotNull(
         primary,
         parameter(listOf("精度", "误差", "容差", "阻值精度", "tolerance")) ?: descriptionTolerance,
         if (kind == "capacitance") parameter(listOf("耐压", "额定电压", "工作电压", "电压", "voltage", "rated voltage", "voltage rating"))
-            ?: officialDescription?.let { Regex("""(?i)(?<![a-z0-9])\d{1,4}(?:\.\d{1,3})?\s*V(?![a-z0-9])""").find(it)?.value?.trim() }
+            ?: officialDescription?.let { descriptionVoltage.find(it)?.value?.trim() }
         else null,
     ).distinctBy { it.lowercase(Locale.ROOT) }
 }

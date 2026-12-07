@@ -32,12 +32,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
@@ -146,11 +142,13 @@ internal fun MovementsContent(
     onRecordMovement: () -> Unit,
     storageLocations: List<StorageLocationRecord> = emptyList(),
     onOpenInventory: (() -> Unit)? = null,
+    includeFilament: Boolean = true,
 ) {
     var includeDeletedComponents by rememberSaveable { mutableStateOf(false) }
-    val visibleItems = visibleMovementsForActiveComponents(uiState.items, uiState.activeComponentIds, includeDeletedComponents)
-    val hiddenDeletedCount = uiState.items.size -
-        visibleMovementsForActiveComponents(uiState.items, uiState.activeComponentIds, false).size
+    val scopedItems = if (includeFilament) uiState.items else uiState.items.filter { it.inventoryType != "filament" }
+    val visibleItems = visibleMovementsForActiveComponents(scopedItems, uiState.activeComponentIds, includeDeletedComponents)
+    val hiddenDeletedCount = scopedItems.size -
+        visibleMovementsForActiveComponents(scopedItems, uiState.activeComponentIds, false).size
     val visibleState = uiState.copy(
         items = visibleItems,
         selectedMovementId = uiState.selectedMovementId?.takeIf { selectedId ->
@@ -292,17 +290,7 @@ internal fun MovementBatchReviewRoute(
 ) {
     val strings = vaultStrings()
     BackHandler(onBack = onDismiss)
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(strings.movements.batchReviewTitle) },
-                navigationIcon = {
-                    TextButton(onClick = onDismiss) { Text(strings.common.actionBack) }
-                },
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
+    VaultRouteScaffold(title = strings.movements.batchReviewTitle, onBack = onDismiss) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
             contentPadding = rememberContentPadding(padding, horizontal = 16.dp, vertical = 16.dp),
@@ -715,15 +703,15 @@ private fun MovementBatchQueueItemCard(
                 (item.locationQuantities[item.location] ?: 0).coerceAtLeast(0) else Int.MAX_VALUE,
             skipZero = item.movementType == MovementQuickAction.Adjustment.movementType,
         )
-        if (item.movementType == "inbound") OutlinedTextField(item.purchaseAmount, onPurchaseChange, label = { Text("实际采购总额（CNY，留空未知）") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(
+        if (item.movementType == "inbound") VaultFormField(item.purchaseAmount, onPurchaseChange, label = { Text("实际采购总额（CNY，留空未知）") }, modifier = Modifier.fillMaxWidth())
+        VaultFormField(
             value = item.reason,
             onValueChange = onReasonChange,
             modifier = Modifier.fillMaxWidth(),
             label = { Text(strings.common.fieldReason) },
             singleLine = true,
         )
-        OutlinedTextField(
+        VaultFormField(
             value = item.note,
             onValueChange = onNoteChange,
             modifier = Modifier.fillMaxWidth(),

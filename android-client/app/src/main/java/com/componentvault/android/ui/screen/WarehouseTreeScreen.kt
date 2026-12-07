@@ -18,12 +18,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,6 +60,7 @@ internal fun WarehouseTreeScreen(
     onPrintLabel: (String, String) -> Unit = { _, _ -> },
     onInventoryChanged: () -> Unit = {},
     onManageStorageLocations: (() -> Unit)? = null,
+    includeFilament: Boolean = false,
 ) {
     val text = rememberFeatureText()
     val context = LocalContext.current
@@ -127,11 +126,18 @@ internal fun WarehouseTreeScreen(
         }
     }
 
+    val visibleRootIds = if (includeFilament) {
+        setOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root")
+    } else {
+        setOf("lcsc-component-library", "misc-warehouse-root")
+    }
+    val scopedGroups = groups.filter { node -> groups.rootOf(node) in visibleRootIds }
+
     // Preserve tree order for parent selection: root branches first, then their
     // first-level children in sort_order order. Depth is expressed with indentation.
-    val availableParents = groups.orderedWarehouseTree().filter { node ->
-        groups.rootOf(node) in setOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root") &&
-            groups.countDepth(node) in 0..1
+    val availableParents = scopedGroups.orderedWarehouseTree().filter { node ->
+        scopedGroups.rootOf(node) in visibleRootIds &&
+            scopedGroups.countDepth(node) in 0..1
     }
 
     SecondaryPageScaffold(title = text.get(R.string.feature_warehouse_categories_415), onBack = onDismiss, navigationEnabled = !busy) { padding ->
@@ -157,15 +163,15 @@ internal fun WarehouseTreeScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val ordered = groups.visibleWarehouseTree(expandedNodeIds)
+                val ordered = scopedGroups.visibleWarehouseTree(expandedNodeIds)
                 items(ordered, key = { it.id }) { node ->
-                    val depth = groups.countDepth(node)
-                    val isRoot = node.id in setOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root")
+                    val depth = scopedGroups.countDepth(node)
+                    val isRoot = node.id in visibleRootIds
                     Row(
                         Modifier.fillMaxWidth().padding(start = (depth * 18).dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Card(Modifier.weight(1f)) {
+                        VaultCard(Modifier.weight(1f)) {
                             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val hasChildren = groups.any { it.parentId == node.id }
                                 TextButton(
@@ -204,7 +210,7 @@ internal fun WarehouseTreeScreen(
             title = { Text(if (editing == null) text.get(R.string.feature_add_warehouse_category_419) else text.get(R.string.feature_rename_category_420)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(text.get(R.string.feature_category_name_123)) }, singleLine = true)
+                    VaultFormField(value = name, onValueChange = { name = it }, label = { Text(text.get(R.string.feature_category_name_123)) }, singleLine = true)
                     if (editing == null) {
                         Box {
                             OutlinedButton(onClick = { parentMenu = true }, modifier = Modifier.fillMaxWidth()) {

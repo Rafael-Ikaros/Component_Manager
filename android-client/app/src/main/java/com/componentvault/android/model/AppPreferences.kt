@@ -11,6 +11,7 @@ data class AppPreferences(
     val enableLocalImportLearning: Boolean = true,
     val enableServerJlcLookup: Boolean = false,
     val enablePublicJlcLookup: Boolean = true,
+    val enableFilamentInventory: Boolean = false,
     val ocrEngineMode: OcrEngineMode = OcrEngineMode.Auto,
     val appLanguage: AppLanguage = AppLanguage.ZhCn,
 ) {

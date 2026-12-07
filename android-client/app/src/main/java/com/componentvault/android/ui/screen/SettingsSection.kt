@@ -31,7 +31,7 @@ internal fun SettingsSection.title(strings: ComponentVaultStrings): String = whe
     SettingsSection.App -> strings.settings.languageTitle
     SettingsSection.Feedback -> stringResource(R.string.feedback_title)
     SettingsSection.About -> stringResource(R.string.appearance_about_updates)
-    SettingsSection.Appearance -> stringResource(R.string.appearance_title)
+    SettingsSection.Appearance -> stringResource(R.string.settings_appearance_combined)
     SettingsSection.Theme -> stringResource(R.string.appearance_theme)
     SettingsSection.Accent -> stringResource(R.string.appearance_accent)
 }

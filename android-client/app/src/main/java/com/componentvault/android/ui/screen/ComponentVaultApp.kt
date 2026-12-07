@@ -480,6 +480,7 @@ internal fun ComponentVaultApp(
                         onManageStorageLocations = { physicalLocationsVisible = true },
                         onDismiss = { storageLocationsVisible = false },
                         onInventoryChanged = viewModel::refresh,
+                        includeFilament = uiState.appPreferences.enableFilamentInventory,
                         onPrintLabel = { groupId, path ->
                             inventoryGroupLabelTitle = path
                             inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
@@ -641,6 +642,11 @@ internal fun ComponentVaultApp(
                         },
                         onOpenComponentDetail = { componentId -> compactDetailComponentId = componentId },
                         onAddComponent = { showAddEntrySheet = true },
+                        onOpenBom = {
+                            bomImportInitialMode = BomImportMode.Bom
+                            bomImportVisible = true
+                        },
+                        onOpenWarehouseTree = { storageLocationsVisible = true },
                         onImportComponent = { importSurfaceVisible = true },
                         onGenerateLabel = { componentId ->
                             uiState.availableComponents.firstOrNull { it.id == componentId }?.let { component ->
@@ -872,18 +878,9 @@ internal fun ComponentVaultApp(
                     showAddEntrySheet = false
                     importSurfaceVisible = true
                 },
-                onImportBom = {
-                    showAddEntrySheet = false
-                    bomImportInitialMode = BomImportMode.Bom
-                    bomImportVisible = true
-                },
                 onBatchJlc = {
                     showAddEntrySheet = false
                     batchJlcVisible = true
-                },
-                onRestoreBackup = {
-                    showAddEntrySheet = false
-                    inventoryBackupVisible = true
                 },
                 onManual = {
                     showAddEntrySheet = false

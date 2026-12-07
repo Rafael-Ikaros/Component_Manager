@@ -17,7 +17,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -186,7 +185,7 @@ internal fun InventoryConflictReviewContent(
                             modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
                         ) {
                             Text(movement.reason)
-                            OutlinedTextField(
+                            VaultFormField(
                                 value = entry.quantity,
                                 onValueChange = { quantity ->
                                     if (quantity.all(Char::isDigit)) {

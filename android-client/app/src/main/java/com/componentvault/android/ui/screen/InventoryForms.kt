@@ -910,7 +910,7 @@ internal fun MovementReviewContent(
             "$location\n${stockChangeText(locationQuantity, sourceDelta)}"
         } else location
         MovementReviewRow(
-            if (transfer) stringResource(R.string.batch_transfer_source) else strings.common.fieldLocation,
+            if (transfer) stringResource(R.string.batch_transfer_source) else stringResource(R.string.filter_location_label),
             source,
         )
         if (transfer && destination != null && destinationQuantity != null && count != null) {

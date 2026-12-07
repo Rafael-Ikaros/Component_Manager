@@ -1,0 +1,6 @@
+<resources>
+    <string name="settings_appearance_combined">外观与主题</string>
+    <string name="settings_appearance_preview">效果预览</string>
+    <string name="settings_filament_tools_title">耗材库存与 3D 打印工具</string>
+    <string name="settings_filament_tools_hint">开启耗材库存、RFID 扫描与 3D 打印报价计算器；关闭仅隐藏入口，保留已有数据</string>
+</resources>

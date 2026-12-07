@@ -83,9 +83,18 @@ internal fun OverviewContent(
     storageLocations: List<StorageLocationRecord> = emptyList(),
     onOpenInventory: () -> Unit = onOpenLowStock,
     onOpenTypedInventory: (InventoryDestination) -> Unit = {},
+    onScanInventory: (() -> Unit)? = null,
+    onScanMovement: (() -> Unit)? = null,
+    onOpenBom: (() -> Unit)? = null,
+    includeFilament: Boolean = false,
 ) {
     val strings = vaultStrings()
     val colors = MaterialTheme.colorScheme
+    val visibleTypedLowStock = if (includeFilament) uiState.lowStockTypedItems
+        else uiState.lowStockTypedItems.filter { it.inventoryType != "filament" }
+    val visibleFilamentCount = if (includeFilament) uiState.filamentRecordCount else 0
+    val visibleRecentMovements = if (includeFilament) uiState.recentMovements
+        else uiState.recentMovements.filter { it.inventoryType != "filament" }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding),
@@ -93,10 +102,18 @@ internal fun OverviewContent(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onScanInventory != null && onScanMovement != null && onOpenBom != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OverviewShortcut(R.string.vault_scan_lookup, R.drawable.v2_scan_text, onScanInventory, Modifier.weight(1f))
+                        OverviewShortcut(R.string.vault_scan_movement, R.drawable.v2_arrow_left_right, onScanMovement, Modifier.weight(1f))
+                        OverviewShortcut(R.string.vault_bom_pick, R.drawable.v2_file_spreadsheet, onOpenBom, Modifier.weight(1f))
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OverviewMetric(uiState.componentCount.toString(), stringResource(R.string.v2_overview_parts),
+                    OverviewMetric((uiState.componentCount + visibleFilamentCount + uiState.partsRecordCount).toString(),
+                        stringResource(R.string.vault_total_stock_types),
                         Modifier.weight(1f), onClick = onOpenInventory)
-                    OverviewMetric(uiState.totalUnits.toString(), stringResource(R.string.v2_overview_quantity),
+                    OverviewMetric(uiState.totalUnits.toString(), stringResource(R.string.vault_component_quantity),
                         Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,7 +128,7 @@ internal fun OverviewContent(
             OverviewSectionHeading(strings.overview.metricLowStock,
                 stringResource(R.string.v2_overview_view_low_stock), onOpenLowStock)
         }
-        if (uiState.lowStockItems.isEmpty() && uiState.lowStockTypedItems.isEmpty()) {
+        if (uiState.lowStockItems.isEmpty() && visibleTypedLowStock.isEmpty()) {
             item {
                 Text(strings.common.emptyAllComponentsHealthy, color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
@@ -119,61 +136,38 @@ internal fun OverviewContent(
         } else {
             items(uiState.lowStockItems.size) { index ->
                 val part = uiState.lowStockItems[index]
-                val warning = LocalVaultWarning.current
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                        .clickable { onSelectLowStockComponent(part.id) }.padding(vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(part.name, style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(stringResource(R.string.v2_overview_low_stock_caption, part.sku, part.quantity, part.minStock),
-                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    }
-                    Surface(color = warning.container, contentColor = warning.foreground, shape = RoundedCornerShape(6.dp)) {
-                        Text(if (part.quantity == 0) stringResource(R.string.inventory_zero_stock) else strings.common.statusLowStock,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall)
-                    }
-                    Icon(painterResource(R.drawable.v2_chevron_right), contentDescription = null,
-                        modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
-                }
-                HorizontalDivider(color = colors.outlineVariant)
+                OverviewLowStockRow(
+                    title = part.name,
+                    description = stringResource(R.string.v2_overview_low_stock_caption, part.sku, part.quantity, part.minStock),
+                    zero = part.quantity == 0,
+                    onClick = { onSelectLowStockComponent(part.id) },
+                )
             }
         }
-        items(minOf(uiState.lowStockTypedItems.size, 3)) { index ->
-            val item = uiState.lowStockTypedItems[index]
+        items(minOf(visibleTypedLowStock.size, 3)) { index ->
+            val item = visibleTypedLowStock[index]
             val destination = if (item.inventoryType == "filament") InventoryDestination.FilamentInventory
                 else InventoryDestination.PartsInventory
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                    .clickable { onOpenTypedInventory(destination) }.padding(vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(stringResource(if (destination == InventoryDestination.FilamentInventory) R.string.feature_filament_21 else R.string.feature_parts_23),
-                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                }
-                Text("${item.quantity} ${item.unit} / ${item.minimum} ${item.unit}",
-                    color = colors.error, style = MaterialTheme.typography.labelMedium)
-                Icon(painterResource(R.drawable.v2_chevron_right), contentDescription = null,
-                    modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
-            }
-            HorizontalDivider(color = colors.outlineVariant)
+            val warehouse = stringResource(if (destination == InventoryDestination.FilamentInventory)
+                R.string.feature_filament_21 else R.string.feature_parts_23)
+            OverviewLowStockRow(
+                title = item.name,
+                description = "$warehouse · ${item.quantity} ${item.unit} / ${item.minimum} ${item.unit}",
+                zero = item.quantity.toBigDecimalOrNull()?.signum() == 0,
+                onClick = { onOpenTypedInventory(destination) },
+            )
         }
         item {
             OverviewSectionHeading(stringResource(R.string.v2_overview_recent),
                 stringResource(R.string.v2_overview_view_records, uiState.movementCount), onOpenMovements)
         }
-        if (uiState.recentMovements.isEmpty()) {
+        if (visibleRecentMovements.isEmpty()) {
             item {
                 Text(strings.common.emptyNoMovements, color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
             }
         } else {
-            val recent = uiState.recentMovements.take(3)
+            val recent = visibleRecentMovements.take(3)
             items(recent.size) { index ->
                 val movement = recent[index]
                 VaultMovementLogRow(movement, storageLocations = storageLocations,
@@ -186,6 +180,37 @@ internal fun OverviewContent(
             }
         }
     }
+}
+
+@Composable
+private fun OverviewShortcut(label: Int, icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    VaultCard(onClick = onClick, modifier = modifier) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+            Icon(painterResource(icon), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun OverviewLowStockRow(title: String, description: String, zero: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val warning = LocalVaultWarning.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick).padding(vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Surface(color = warning.container, contentColor = warning.foreground, shape = RoundedCornerShape(6.dp)) {
+            Text(if (zero) stringResource(R.string.inventory_zero_stock) else vaultStrings().common.statusLowStock,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
+        }
+        Icon(painterResource(R.drawable.v2_chevron_right), null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+    }
+    HorizontalDivider(color = colors.outlineVariant)
 }
 
 @Composable

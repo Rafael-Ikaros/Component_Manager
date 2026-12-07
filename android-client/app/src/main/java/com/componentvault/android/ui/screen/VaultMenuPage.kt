@@ -1,34 +1,24 @@
 package com.componentvault.android.ui.screen
 
-import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -45,74 +35,29 @@ internal data class VaultMenuAction(
 )
 
 @Composable
-internal fun VaultMenuPage(
-    title: String,
-    actions: List<VaultMenuAction>,
-    onBack: () -> Unit,
-    subtitle: String? = null,
-    intro: String? = null,
-) {
-    BackHandler(onBack = onBack)
-    val colors = MaterialTheme.colorScheme
-    Scaffold(
-        topBar = { VaultScreenHeader(title, caption = subtitle, onBack = onBack) },
-        containerColor = colors.background,
-    ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
-                .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
-        ) {
-            intro?.let {
-                Text(it, color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 22.sp,
-                    modifier = Modifier.padding(bottom = 18.dp))
-            }
-            VaultMenuActionList(actions)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 internal fun AddComponentEntrySheet(
     onDismiss: () -> Unit,
     onImportComponent: () -> Unit,
-    onImportBom: () -> Unit,
+    onManual: () -> Unit,
     onBatchJlc: () -> Unit,
-    onRestoreBackup: (() -> Unit)? = null,
-    onManual: (() -> Unit)? = null,
 ) {
-    val componentActions = listOfNotNull(
-        VaultMenuAction(R.string.import_menu_single, R.string.import_menu_single_hint, R.drawable.v2_scan_text, onImportComponent),
-        VaultMenuAction(R.string.import_menu_batch, R.string.import_menu_batch_hint, R.drawable.v2_boxes, onBatchJlc),
-        onManual?.let {
-            VaultMenuAction(R.string.v2_manual_entry, R.string.v2_manual_entry_summary, R.drawable.v2_pencil, it)
-        },
-    )
-    val otherActions = listOfNotNull(
-        VaultMenuAction(R.string.import_menu_bom, R.string.import_menu_bom_hint, R.drawable.v2_file_spreadsheet, onImportBom),
-        onRestoreBackup?.let {
-            VaultMenuAction(R.string.v2_restore_stock, R.string.v2_restore_stock_summary, R.drawable.v2_folder_open, it)
-        },
-    )
-    val maxContentHeight = (LocalConfiguration.current.screenHeightDp * 0.56f).dp
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = maxContentHeight)
-                .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                stringResource(R.string.shell_add_import),
-                modifier = Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            VaultMenuActionList(componentActions, compact = true)
-            VaultMenuActionList(otherActions, compact = true)
-        }
+    VaultQuickActionSheet(onDismiss) {
+        Text(stringResource(R.string.shell_add_import), style = MaterialTheme.typography.titleLarge)
+        VaultMenuActionList(listOf(
+            VaultMenuAction(R.string.import_menu_single, R.string.import_menu_single_hint, R.drawable.v2_scan_text, onImportComponent),
+            VaultMenuAction(R.string.import_menu_batch, R.string.import_menu_batch_hint, R.drawable.v2_boxes, onBatchJlc),
+            VaultMenuAction(R.string.v2_manual_entry, R.string.v2_manual_entry_summary, R.drawable.v2_pencil, onManual),
+        ), compact = true)
+    }
+}
+
+@Composable
+internal fun ComponentQuickActionSheet(title: String, summary: String, actions: List<VaultMenuAction>, onDismiss: () -> Unit) {
+    VaultQuickActionSheet(onDismiss) {
+        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        VaultMenuActionList(actions.map { action -> action.copy(invoke = { onDismiss(); action.invoke() }) }, compact = true)
     }
 }
 

@@ -60,50 +60,20 @@ class FeatureLanguageUiTest {
         }
     }
 
-    private fun setTypedInventoryWithBottomDock(
+    private fun setTypedInventory(
         inventoryType: String,
         onPrint: (ComponentLabelSeed) -> Unit = {},
     ) {
-        val destination = if (inventoryType == "filament") InventoryDestination.FilamentInventory
-            else InventoryDestination.PartsInventory
         compose.setContent {
             Localized {
-                var dockAddRequested by remember { mutableStateOf(false) }
-                val snackbarHostState = remember { SnackbarHostState() }
-                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    Box(Modifier.weight(1f)) {
-                        TypedInventoryScreen(
-                            contentPadding = PaddingValues(),
-                            inventoryType = inventoryType,
-                            dockAction = true,
-                            dockAddRequested = dockAddRequested,
-                            onDockAddHandled = { dockAddRequested = false },
-                            onPrintTypedItemLabel = onPrint,
-                            snackbarHostState = snackbarHostState,
-                        )
-                    }
-                    InventoryBottomNavigationDock(
-                        destination = destination,
-                        onDestinationChange = {},
-                        action = { dockAddRequested = true },
-                    )
-                }
+                TypedInventoryScreen(
+                    contentPadding = PaddingValues(),
+                    inventoryType = inventoryType,
+                    onPrintTypedItemLabel = onPrint,
+                    snackbarHostState = remember { SnackbarHostState() },
+                )
             }
         }
-    }
-
-    private fun assertDockInventoryActionUsesFullWidthStyle() {
-        val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        val dockBounds = compose.onNodeWithTag("inventory_bottom_navigation_dock")
-            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val buttonBounds = compose.onNodeWithTag("inventory_add_import_dock_button")
-            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(buttonBounds.width > rootBounds.width * 0.8f,
-            "Typed-inventory action should span the same near-full width as the component-inventory dock")
-        assertTrue(buttonBounds.height >= 48f * compose.activity.resources.displayMetrics.density * 0.9f,
-            "Typed-inventory dock action should retain the component-inventory button height")
-        assertTrue(dockBounds.width >= rootBounds.width * 0.95f && dockBounds.height > buttonBounds.height,
-            "Typed-inventory action should sit in the shared full-width background area with bottom navigation")
     }
 
     private fun assertNoChineseChrome() {
@@ -113,34 +83,32 @@ class FeatureLanguageUiTest {
     }
 
     @Test fun filamentInventoryAndImportChoicesAreEnglish() {
-        setTypedInventoryWithBottomDock("filament")
-        assertDockInventoryActionUsesFullWidthStyle()
+        setTypedInventory("filament")
         compose.onNodeWithText("Search filament, brand, color or SKU").assertExists()
         compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Choose import method").assertExists()
         compose.onNodeWithText("Batch RFID import").assertExists()
         compose.onNodeWithText("Manual import").performClick()
-        compose.onAllNodesWithText("Import filament").assertCountEquals(2)
+        compose.onAllNodesWithText("Import filament").onFirst().assertExists()
         compose.onNodeWithText("Color name").assertExists()
         saveScreenshot("filament-editor-en.png", requireNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window).decorView)
         assertNoChineseChrome()
     }
 
     @Test fun partsEditorIsEnglishAndUpdatesWhenLanguageChanges() {
-        setTypedInventoryWithBottomDock("misc")
-        assertDockInventoryActionUsesFullWidthStyle()
+        setTypedInventory("misc")
         compose.onNodeWithText("Search parts, SKU or description").assertExists()
         compose.onNodeWithText("Add / Import", useUnmergedTree = true).performClick()
-        compose.onNodeWithText("Import parts").assertExists()
-        compose.onNodeWithText("pcs").assertExists()
+        compose.onAllNodesWithText("Import parts").onFirst().assertExists()
+        compose.onNodeWithText("pcs").performScrollTo().assertIsDisplayed()
         assertNoChineseChrome()
         saveScreenshot("parts-editor-en.png", requireNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window).decorView)
         compose.runOnIdle { language = "zh-CN" }
-        compose.onNodeWithText("导入零件").assertExists()
-        compose.onNodeWithText("件").assertExists()
+        compose.onAllNodesWithText("导入零件").onFirst().assertExists()
+        compose.onNodeWithText("件").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { language = "en" }
-        compose.onNodeWithText("Import parts").assertExists()
-        compose.onNodeWithText("pcs").assertExists()
+        compose.onAllNodesWithText("Import parts").onFirst().assertExists()
+        compose.onNodeWithText("pcs").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -168,7 +136,7 @@ class FeatureLanguageUiTest {
         }
 
         var printedLabel: ComponentLabelSeed? = null
-        setTypedInventoryWithBottomDock("filament") { printedLabel = it }
+        setTypedInventory("filament") { printedLabel = it }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Empty Spool").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Legacy Spool").assertIsDisplayed()
         compose.onNodeWithText("Brand: All").performClick()
@@ -204,6 +172,37 @@ class FeatureLanguageUiTest {
         detailList.performScrollToNode(hasText("Print label"))
         compose.onNodeWithText("Print label").performClick()
         compose.runOnIdle { assertEquals("耗材仓库 / Audit Brand / Audit Material", printedLabel?.location) }
+    }
+
+    @Test
+    @Config(qualifiers = "en-w360dp-h720dp-normal-port-mdpi")
+    fun partsControlsScrollAwayAndRowActionsOpenFromAnExplicitButton() {
+        val helper = InventoryDatabaseHelper(compose.activity)
+        try {
+            val db = helper.writableDatabase
+            repeat(30) { index ->
+                val id = index.toString().padStart(2, '0')
+                db.execSQL(
+                    "INSERT INTO misc_inventory(id,name,quantity,min_stock,updated_at) VALUES(?,?,?,?,'2026-12-07')",
+                    arrayOf("scroll-$id", "Part $id", index, 1),
+                )
+            }
+        } finally {
+            helper.close()
+        }
+        setTypedInventory("misc")
+        val controls = compose.onNodeWithTag("typed_inventory_controls")
+        controls.assertIsDisplayed()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Part 00").fetchSemanticsNodes().isNotEmpty() }
+        val list = compose.onNodeWithTag("typed_inventory_parts_list")
+        list.performScrollToIndex(17)
+        controls.assertIsNotDisplayed()
+        compose.onNodeWithTag("typed_inventory_actions_scroll-15", useUnmergedTree = true)
+            .assertIsDisplayed().assertHasClickAction().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Transfer stock").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Transfer stock").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun settingsAccountBindingFollowsSelectedLanguage() {
@@ -262,21 +261,24 @@ class FeatureLanguageUiTest {
     }
 
     @Test @Config(qualifiers = "en-w320dp-h640dp-normal-port-mdpi")
-    fun allSixNavigationLabelsFitAt320dpWithLargeFonts() {
+    fun allFourNavigationLabelsFitAt320dpWithLargeFonts() {
         compose.setContent { Localized {
             val original = androidx.compose.ui.platform.LocalDensity.current
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(original.density, 1.3f)) {
                 Column(Modifier.requiredWidth(320.dp).background(MaterialTheme.colorScheme.background)) { VaultBottomNavigation(InventoryDestination.Inventory, {}) }
             }
         } }
-        for (label in listOf("Component", "Filament", "Parts", "Home", "Records", "Settings")) {
-            val layouts = mutableListOf<TextLayoutResult>()
-            compose.onNodeWithText(label, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
-            assertFalse(layouts.single().hasVisualOverflow, label)
-        }
-        compose.onNodeWithContentDescription("Component inventory").assertExists()
         saveScreenshot("navigation-en-320dp.png", compose.activity.window.decorView)
+        for (label in listOf("Inventory", "Home", "Records", "Settings")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            val node = compose.onNodeWithText(label, useUnmergedTree = true)
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            val layout = layouts.single()
+            assertFalse(layout.hasVisualOverflow,
+                "Label ${label}: lines=${layout.lineCount}, constraints=${layout.layoutInput.constraints}, " +
+                    "size=${layout.size}, overflowWidth=${layout.didOverflowWidth}, " +
+                    "overflowHeight=${layout.didOverflowHeight}, bounds=${node.fetchSemanticsNode().boundsInRoot}")
+        }
     }
     private fun saveScreenshot(name: String, view: android.view.View) {
         compose.waitForIdle()

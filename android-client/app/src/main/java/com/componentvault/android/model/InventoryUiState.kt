@@ -34,6 +34,7 @@ data class OverviewUiState(
 
 data class InventoryScreenUiState(
     val totalComponentCount: Int = 0,
+    val lowStockComponentCount: Int? = null,
     val filters: InventoryFiltersUiState = InventoryFiltersUiState(),
     val availableCategories: List<String> = emptyList(),
     val availableLocations: List<String> = emptyList(),

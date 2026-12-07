@@ -48,12 +48,8 @@ class InventoryNavigationUiTest {
         settingsTab.performClick()
         compose.onNodeWithTag("settings_group_Appearance").assertIsDisplayed().performClick()
         settingsTab.assertDoesNotExist()
-        compose.onNodeWithTag("appearance_open_theme").performClick()
         compose.onNodeWithTag("appearance_mode_System").assertIsDisplayed()
         compose.onNodeWithContentDescription(context.getString(R.string.action_back)).performClick()
-        compose.onNodeWithTag("appearance_open_theme").assertIsDisplayed()
-        settingsTab.assertDoesNotExist()
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("settings_group_Appearance").assertIsDisplayed()
         settingsTab.assertIsDisplayed()
     }
@@ -78,7 +74,7 @@ class InventoryNavigationUiTest {
         val mode = mutableStateOf(compact)
         val model = InventoryViewModel(context)
         compose.setContent { MaterialTheme { ComponentVaultApp(model, mode.value) } }
-        compose.onNodeWithContentDescription(context.getString(R.string.destination_inventory), useUnmergedTree = true).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.vault_inventory_tab), useUnmergedTree = true).performClick()
         compose.waitUntil(10_000) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             model.uiState.inventory.isLoaded || model.startupFailure != null
@@ -104,7 +100,7 @@ class InventoryNavigationUiTest {
     fun importMenuOffersBatchWithoutMaintenanceEntries() {
         compose.setContent {
             MaterialTheme {
-                AddComponentEntrySheet({}, {}, {}, {})
+                AddComponentEntrySheet(onDismiss = {}, onImportComponent = {}, onManual = {}, onBatchJlc = {})
             }
         }
         compose.onNodeWithText(context.getString(R.string.import_menu_batch)).assertExists()

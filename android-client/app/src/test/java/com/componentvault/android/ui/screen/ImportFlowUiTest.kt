@@ -28,6 +28,7 @@ class ImportFlowUiTest {
     private val context: Application get() = RuntimeEnvironment.getApplication()
 
     @Test
+    @Config(qualifiers = "w393dp-h850dp-port")
     fun chooserHasOneAddEntryAndNoMigrationOrDuplicateManualEntry() {
         var selected = ""
         compose.setContent {
@@ -35,26 +36,25 @@ class ImportFlowUiTest {
                 AddComponentEntrySheet(
                     onDismiss = {},
                     onImportComponent = { selected = "single" },
-                    onImportBom = { selected = "bom" },
                     onBatchJlc = { selected = "batch" },
-                    onRestoreBackup = { selected = "restore" },
                     onManual = { selected = "manual" },
                 )
             }
         }
 
+        compose.waitForIdle()
         val workflows = mapOf(
             R.string.import_menu_single to "single",
             R.string.import_menu_batch to "batch",
             R.string.v2_manual_entry to "manual",
-            R.string.import_menu_bom to "bom",
-            R.string.v2_restore_stock to "restore",
         )
         workflows.forEach { (labelRes, expected) ->
             val label = context.getString(labelRes)
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
             assertEquals(expected, selected)
         }
+        compose.onNodeWithText(context.getString(R.string.import_menu_bom)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.v2_restore_stock)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.import_menu_migration)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.import_menu_manual)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.batch_codes_title)).assertDoesNotExist()

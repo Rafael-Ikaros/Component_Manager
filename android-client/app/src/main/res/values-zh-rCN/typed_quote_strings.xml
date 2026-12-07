@@ -443,4 +443,5 @@
     <string name="rfid_tag_not_supported">该标签不是当前支持的 MIFARE Classic 耗材标签。</string>
     <string name="rfid_format_not_recognized">未能识别该耗材 RFID。当前支持拓竹 Bambu Lab、创想兼容耗材标签和快造 Snapmaker 的已知 MIFARE Classic 标签格式。</string>
     <string name="rfid_missing_uid">RFID 标签没有 UID。</string>
+    <string name="typed_inventory_incoming_weight">补库重量（克）</string>
 </resources>

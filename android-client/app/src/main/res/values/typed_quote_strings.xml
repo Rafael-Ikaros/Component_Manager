@@ -443,4 +443,5 @@
     <string name="rfid_tag_not_supported">This tag is not a supported MIFARE Classic filament tag.</string>
     <string name="rfid_format_not_recognized">Could not recognize this filament RFID. Supported formats include Bambu Lab, Creality-compatible and Snapmaker MIFARE Classic tags.</string>
     <string name="rfid_missing_uid">The RFID tag has no UID.</string>
+    <string name="typed_inventory_incoming_weight">Incoming weight (g)</string>
 </resources>

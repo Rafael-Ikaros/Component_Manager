@@ -7,7 +7,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.ListItem
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -33,21 +32,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items as lazyColumnItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as lazyGridItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -57,13 +55,14 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -92,6 +91,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,6 +113,16 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import org.json.JSONArray
 import java.util.Locale
+import java.text.Normalizer
+
+internal fun normalizeTypedInventorySearch(value: String): String =
+    Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+
+private fun isFilamentLowStock(item: LocalFilament): Boolean {
+    val minimum = item.minimum.toBigDecimalOrNull() ?: return false
+    val remaining = item.remaining.toBigDecimalOrNull() ?: return false
+    return minimum > BigDecimal.ZERO && remaining <= minimum
+}
 
 private data class LocalFilament(
     val id: String, val material: String, val brand: String, val color: String,
@@ -275,6 +285,7 @@ internal fun TypedInventoryScreen(
     dockAddRequested: Boolean = false,
     onDockAddHandled: () -> Unit = {},
     snackbarHostState: SnackbarHostState,
+    onAddActionExpandedChange: (Boolean) -> Unit = {},
 ) {
     val text = rememberFeatureText()
     val context = LocalContext.current
@@ -289,8 +300,7 @@ internal fun TypedInventoryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedParentFilter by remember { mutableStateOf("") }
     var selectedChildFilter by remember { mutableStateOf("") }
-    var parentFilterMenu by remember { mutableStateOf(false) }
-    var childFilterMenu by remember { mutableStateOf(false) }
+    var lowStockOnly by remember { mutableStateOf(false) }
     var filaments by remember { mutableStateOf(emptyList<LocalFilament>()) }
     var parts by remember { mutableStateOf(emptyList<LocalMiscItem>()) }
     var editorVisible by remember { mutableStateOf(false) }
@@ -299,9 +309,13 @@ internal fun TypedInventoryScreen(
     var editingFilament by remember { mutableStateOf<LocalFilament?>(null) }
     var editingPart by remember { mutableStateOf<LocalMiscItem?>(null) }
     var movementFilament by remember { mutableStateOf<LocalFilament?>(null) }
+    var initialFilamentMovementType by remember { mutableStateOf("outbound") }
     var movementPart by remember { mutableStateOf<LocalMiscItem?>(null) }
     var detailFilament by remember { mutableStateOf<LocalFilament?>(null) }
     var detailPart by remember { mutableStateOf<LocalMiscItem?>(null) }
+    var partActions by remember { mutableStateOf<LocalMiscItem?>(null) }
+    var partToTransfer by remember { mutableStateOf<LocalMiscItem?>(null) }
+    var partToDelete by remember { mutableStateOf<LocalMiscItem?>(null) }
     var recentTypedMovements by remember { mutableStateOf(emptyList<LocalTypedMovement>()) }
 
     val onAddOrImport = remember(showFilament) {
@@ -320,8 +334,7 @@ internal fun TypedInventoryScreen(
     LaunchedEffect(inventoryType) {
         selectedParentFilter = ""
         selectedChildFilter = ""
-        parentFilterMenu = false
-        childFilterMenu = false
+        lowStockOnly = false
     }
 
     LaunchedEffect(refresh) {
@@ -437,20 +450,20 @@ internal fun TypedInventoryScreen(
     val currentFilamentGroupIds = remember(filaments) {
         filaments.mapNotNull { it.groupId }.toSet()
     }
-    val activeGroupOptions = if (showFilament) {
-        typedInventoryExistingChildFilterGroups(true, filamentGroupOptions, currentFilamentGroupIds)
-    } else {
-        partGroupOptions
+    val activeGroupOptions = remember(showFilament, filamentGroupOptions, partGroupOptions, currentFilamentGroupIds) {
+        if (showFilament) typedInventoryExistingChildFilterGroups(true, filamentGroupOptions, currentFilamentGroupIds)
+        else partGroupOptions
     }
-    val activeParentOptions = if (showFilament) {
-        typedInventoryExistingParentFilterOptions(filamentParentOptions, filamentGroupOptions, currentFilamentGroupIds)
-    } else {
-        partParentOptions
+    val activeParentOptions = remember(showFilament, filamentParentOptions, filamentGroupOptions, partParentOptions, currentFilamentGroupIds) {
+        if (showFilament) typedInventoryExistingParentFilterOptions(filamentParentOptions, filamentGroupOptions, currentFilamentGroupIds)
+        else partParentOptions
     }
     // Keep the child selector independent from the parent selector. For filament,
     // the child value is a material name shared by every brand; for parts it is
     // the unique storage-slot group ID.
-    val activeChildOptions = typedInventoryChildFilterOptions(showFilament, activeGroupOptions)
+    val activeChildOptions = remember(showFilament, activeGroupOptions) {
+        typedInventoryChildFilterOptions(showFilament, activeGroupOptions)
+    }
     LaunchedEffect(showFilament, activeParentOptions, activeChildOptions) {
         if (selectedParentFilter.isNotBlank() && activeParentOptions.none { it.first == selectedParentFilter }) {
             selectedParentFilter = ""
@@ -464,20 +477,43 @@ internal fun TypedInventoryScreen(
     val selectedChildName = activeChildOptions.firstOrNull {
         typedInventoryChildFilterKey(showFilament, it).equals(selectedChildFilter, ignoreCase = true)
     }?.let { typedInventoryChildFilterLabel(showFilament, it) }
-    val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
+    val normalizedQuery = normalizeTypedInventorySearch(searchQuery.trim())
+    val groupsById = remember(activeGroupOptions) { activeGroupOptions.associateBy { it.id } }
     fun matchesWarehouse(groupId: String?): Boolean = typedInventoryGroupMatchesFilters(
         isFilament = showFilament,
-        group = activeGroupOptions.firstOrNull { it.id == groupId },
+        group = groupsById[groupId],
         selectedParentId = selectedParentFilter,
         selectedChildKey = selectedChildFilter,
     )
-    val filteredFilaments = filaments.filter { item ->
-        matchesWarehouse(item.groupId) &&
-            (normalizedQuery.isBlank() || listOf(item.brand, item.material, item.color, item.sku.orEmpty(), groupPaths[item.groupId].orEmpty()).any { it.lowercase(Locale.ROOT).contains(normalizedQuery) })
+    val indexedFilaments = remember(filaments, groupPaths) {
+        filaments.map { item ->
+            item to listOf(item.brand, item.material, item.color, item.sku.orEmpty(), groupPaths[item.groupId].orEmpty())
+                .map(::normalizeTypedInventorySearch)
+        }
     }
-    val filteredParts = parts.filter { item ->
-        matchesWarehouse(item.groupId) &&
-            (normalizedQuery.isBlank() || listOf(item.name, item.sku.orEmpty(), item.description.orEmpty(), groupPaths[item.groupId].orEmpty()).any { it.lowercase(Locale.ROOT).contains(normalizedQuery) })
+    val indexedParts = remember(parts, groupPaths) {
+        parts.map { item ->
+            item to listOf(item.name, item.sku.orEmpty(), item.description.orEmpty(), groupPaths[item.groupId].orEmpty())
+                .map(::normalizeTypedInventorySearch)
+        }
+    }
+    val filteredFilaments = remember(indexedFilaments, normalizedQuery, selectedParentFilter, selectedChildFilter, groupsById, lowStockOnly, showFilament) {
+        if (!showFilament) emptyList() else indexedFilaments.mapNotNull { (item, fields) ->
+            item.takeIf {
+                matchesWarehouse(item.groupId) &&
+                    (!lowStockOnly || isFilamentLowStock(item)) &&
+                    (normalizedQuery.isBlank() || fields.any { normalizedQuery in it })
+            }
+        }
+    }
+    val filteredParts = remember(indexedParts, normalizedQuery, selectedParentFilter, selectedChildFilter, groupsById, lowStockOnly, showFilament) {
+        if (showFilament) emptyList() else indexedParts.mapNotNull { (item, fields) ->
+            item.takeIf {
+                matchesWarehouse(item.groupId) &&
+                    (!lowStockOnly || (item.minStock > 0 && item.quantity <= item.minStock)) &&
+                    (normalizedQuery.isBlank() || fields.any { normalizedQuery in it })
+            }
+        }
     }
     val existingRfidTagUids = remember(filaments) {
         filaments.mapNotNull { item ->
@@ -491,73 +527,71 @@ internal fun TypedInventoryScreen(
             Modifier.fillMaxSize().padding(horizontal = inventoryContentEdge(), vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(if (showFilament) text.get(R.string.feature_search_filament_brand_color_or_sku_2) else text.get(R.string.feature_search_parts_sku_or_description_3)) },
-                singleLine = true,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { parentFilterMenu = true },
+            val inventoryControls: @Composable () -> Unit = {
+                Column(
+                    Modifier.fillMaxWidth().testTag("typed_inventory_controls"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    VaultSearchBar(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = activeParentOptions.isNotEmpty(),
-                    ) {
-                        Text(
-                            "${if (showFilament) text.get(R.string.feature_brand_4) else text.get(R.string.feature_shelf_5)}: ${selectedParentName ?: text.get(R.string.feature_all_6)}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    DropdownMenu(expanded = parentFilterMenu, onDismissRequest = { parentFilterMenu = false }) {
-                        DropdownMenuItem(text = { Text(if (showFilament) text.get(R.string.feature_all_brands_7) else text.get(R.string.feature_all_shelves_8)) }, onClick = {
-                            selectedParentFilter = ""; parentFilterMenu = false
-                        })
-                        activeParentOptions.forEach { (id, name) ->
-                            DropdownMenuItem(text = { Text(name) }, onClick = {
-                                selectedParentFilter = id; parentFilterMenu = false
-                            })
+                        placeholder = text.get(
+                            if (showFilament) R.string.feature_search_filament_brand_color_or_sku_2
+                            else R.string.feature_search_parts_sku_or_description_3,
+                        ),
+                    )
+                    VaultFilterChipRow {
+                        FilterChip(selected = !lowStockOnly, onClick = { lowStockOnly = false },
+                            label = { Text(text.get(R.string.feature_all_6)) })
+                        FilterChip(selected = lowStockOnly, onClick = { lowStockOnly = true },
+                            label = { Text(text.get(R.string.feature_low_stock_125)) })
+                        VaultDropdownFilterChip(
+                            label = "${text.get(if (showFilament) R.string.feature_brand_4 else R.string.feature_shelf_5)}: ${selectedParentName ?: text.get(R.string.feature_all_6)}",
+                            selected = selectedParentName != null,
+                            onClear = if (selectedParentName != null) ({ selectedParentFilter = "" }) else null,
+                        ) { dismiss ->
+                            DropdownMenuItem(text = { Text(text.get(if (showFilament) R.string.feature_all_brands_7 else R.string.feature_all_shelves_8)) },
+                                onClick = { selectedParentFilter = ""; dismiss() })
+                            activeParentOptions.forEach { (id, name) ->
+                                DropdownMenuItem(text = { Text(name) }, onClick = { selectedParentFilter = id; dismiss() })
+                            }
                         }
-                    }
-                }
-                Box(Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { childFilterMenu = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = activeChildOptions.isNotEmpty(),
-                    ) {
-                        Text(
-                            "${if (showFilament) text.get(R.string.feature_material_9) else text.get(R.string.feature_storage_slot_10)}: ${selectedChildName ?: text.get(R.string.feature_all_6)}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    DropdownMenu(expanded = childFilterMenu, onDismissRequest = { childFilterMenu = false }) {
-                        DropdownMenuItem(text = { Text(if (showFilament) text.get(R.string.feature_all_materials_11) else text.get(R.string.feature_all_storage_slots_12)) }, onClick = {
-                            selectedChildFilter = ""; childFilterMenu = false
-                        })
-                        activeChildOptions.forEach { option ->
-                            DropdownMenuItem(text = { Text(text.displayGroupPath(typedInventoryChildFilterLabel(showFilament, option))) }, onClick = {
-                                selectedChildFilter = typedInventoryChildFilterKey(showFilament, option); childFilterMenu = false
-                            })
+                        VaultDropdownFilterChip(
+                            label = "${text.get(if (showFilament) R.string.feature_material_9 else R.string.feature_storage_slot_10)}: ${selectedChildName ?: text.get(R.string.feature_all_6)}",
+                            selected = selectedChildName != null,
+                            onClear = if (selectedChildName != null) ({ selectedChildFilter = "" }) else null,
+                        ) { dismiss ->
+                            DropdownMenuItem(text = { Text(text.get(if (showFilament) R.string.feature_all_materials_11 else R.string.feature_all_storage_slots_12)) },
+                                onClick = { selectedChildFilter = ""; dismiss() })
+                            activeChildOptions.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(text.displayGroupPath(typedInventoryChildFilterLabel(showFilament, option))) },
+                                    onClick = { selectedChildFilter = typedInventoryChildFilterKey(showFilament, option); dismiss() },
+                                )
+                            }
                         }
                     }
                 }
             }
 
             if (showFilament) {
-                val grouped = filteredFilaments.groupBy { item ->
-                    item.brand.takeIf(String::isNotBlank) ?: text.get(R.string.feature_unassigned_brand_13)
-                }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                val unassigned = text.get(R.string.feature_unassigned_brand_13)
+                val grouped = remember(filteredFilaments, unassigned) {
+                    filteredFilaments.groupBy { item -> item.brand.ifBlank { unassigned } }
+                        .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                }
+                val gridState = rememberLazyGridState()
+                VaultScrollDirection({ gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }, onAddActionExpandedChange)
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(minSize = 126.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
                     modifier = Modifier.fillMaxSize().testTag("typed_inventory_filament_grid"),
-                    contentPadding = PaddingValues(bottom = if (dockAction) 16.dp else 104.dp),
+                    contentPadding = PaddingValues(bottom = 80.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    item(key = "filament-controls", span = { GridItemSpan(maxLineSpan) }) { inventoryControls() }
                     if (filteredFilaments.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             EmptyInventoryHint(text.get(R.string.feature_no_filament_yet_use_import_to_add_a_spool_and_create_brands_or_mat_14))
@@ -571,20 +605,26 @@ internal fun TypedInventoryScreen(
                             FilamentTile(
                                 item = item,
                                 onOpenDetail = { detailFilament = item; detailPart = null },
-                                onStockChange = { movementFilament = item },
+                                onStockChange = { initialFilamentMovementType = "outbound"; movementFilament = item },
                             )
                         }
                     }
                 }
             } else {
-                val grouped = filteredParts.groupBy { item ->
-                    groupPaths[item.groupId]?.split(" / ")?.getOrNull(1) ?: text.get(R.string.feature_unassigned_category_15)
-                }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                val unassigned = text.get(R.string.feature_unassigned_category_15)
+                val grouped = remember(filteredParts, groupPaths, unassigned) {
+                    filteredParts.groupBy { item -> groupPaths[item.groupId]?.split(" / ")?.getOrNull(1) ?: unassigned }
+                        .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                }
+                val listState = rememberLazyListState()
+                VaultScrollDirection({ listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }, onAddActionExpandedChange)
                 LazyColumn(
-                    Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = if (dockAction) 16.dp else 104.dp),
+                    Modifier.fillMaxSize().testTag("typed_inventory_parts_list"),
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 80.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    item(key = "parts-controls") { inventoryControls() }
                     if (filteredParts.isEmpty()) item {
                         EmptyInventoryHint(text.get(R.string.feature_no_parts_yet_use_import_to_add_parts_and_create_categories_16))
                     }
@@ -596,28 +636,8 @@ internal fun TypedInventoryScreen(
                             PartInventoryCard(
                                 item = item,
                                 locationName = groupPaths[item.groupId],
-                                groupOptions = partGroupOptions,
-                                onEdit = { detailPart = item; detailFilament = null },
-                                onStockChange = { movementPart = item },
-                                onMove = { groupId ->
-                                    val now = utcNow()
-                                    val movementId = "move-${randomId()}"
-                                    mutate(action = { db ->
-                                        check(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.PARTS_ROOT_ID, groupId)) {
-                                            text.get(R.string.feature_select_an_existing_second_level_parts_category_17)
-                                        }
-                                        db.execSQL("UPDATE misc_inventory SET group_id=?,updated_at=? WHERE id=?", arrayOf(groupId, now, item.id))
-                                        enqueueEntity(db, "misc_item", item.id, now)
-                                        db.insertOrThrow("typed_inventory_movements", null, ContentValues().apply {
-                                            put("id", movementId); put("inventory_type", "misc"); put("item_id", item.id)
-                                            put("movement_type", "adjustment"); put("quantity", "0"); put("unit", text.displayUnit(item.unit))
-                                            put("reason", "零件分类转移"); put("source_group_id", item.groupId)
-                                            put("destination_group_id", groupId); put("happened_at", now)
-                                            put("updated_at", now); put("deleted", 0)
-                                        })
-                                        enqueueEntity(db, "typed_inventory_movement", movementId, now)
-                                    })
-                                },
+                                onOpen = { detailPart = item; detailFilament = null },
+                                onActions = { partActions = item },
                             )
                         }
                     }
@@ -642,7 +662,8 @@ internal fun TypedInventoryScreen(
             groupPaths = groupPaths,
             onDismiss = { detailFilament = null },
             onEdit = { editingFilament = item; editingPart = null; editorVisible = true; detailFilament = null },
-            onStockChange = { movementFilament = item },
+            onStockChange = { initialFilamentMovementType = "outbound"; movementFilament = item },
+            onRestock = { initialFilamentMovementType = "inbound"; movementFilament = item },
             onPrint = {
                 onPrintTypedItemLabel(ComponentLabelSeed(
                     sku = item.sku?.takeIf(String::isNotBlank) ?: "FILAMENT-${item.id.takeLast(10)}",
@@ -667,6 +688,95 @@ internal fun TypedInventoryScreen(
             },
         )
     }
+    fun editPart(item: LocalMiscItem) {
+        editingPart = item
+        editingFilament = null
+        editorVisible = true
+        detailPart = null
+    }
+
+    fun printPart(item: LocalMiscItem) {
+        val path = groupPaths[item.groupId].orEmpty().split(" / ")
+        onPrintTypedItemLabel(ComponentLabelSeed(
+            sku = item.sku?.takeIf(String::isNotBlank) ?: "PART-${item.id.takeLast(10)}",
+            name = item.name,
+            category = path.getOrNull(1).orEmpty().ifBlank { text.get(R.string.feature_parts_23) },
+            packageName = path.getOrNull(2).orEmpty(),
+            location = groupPaths[item.groupId].orEmpty(),
+            quantity = item.quantity,
+            minStock = item.minStock,
+            sourceLabel = "零件库存",
+            rawPayload = "component-vault://typed-inventory/misc/${item.id}",
+        ))
+    }
+
+    fun deletePart(item: LocalMiscItem) {
+        val now = utcNow()
+        mutate({ db ->
+            db.execSQL("UPDATE misc_inventory SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, item.id))
+            enqueueEntity(db, "misc_item", item.id, now)
+        }, onDone = { detailPart = null })
+    }
+
+    partActions?.let { item ->
+        VaultQuickActionSheet(onDismissRequest = { partActions = null }) {
+            Text(item.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            val actions = listOf(
+                Triple(R.string.feature_stock_change_126, R.drawable.v2_arrow_left_right) { movementPart = item },
+                Triple(R.string.feature_transfer_stock_142, R.drawable.v2_boxes) { partToTransfer = item },
+                Triple(R.string.feature_edit_part_175, R.drawable.v2_pencil) { editPart(item) },
+                Triple(R.string.feature_print_label_177, R.drawable.v2_tag) { printPart(item) },
+                Triple(R.string.feature_delete_188, R.drawable.v2_trash2) { partToDelete = item },
+            )
+            actions.forEachIndexed { index, (label, iconRes, action) ->
+                val isDelete = label == R.string.feature_delete_188
+                val tint = if (isDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ListItem(
+                    leadingContent = {
+                        Icon(painterResource(iconRes), contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
+                    },
+                    headlineContent = { Text(text.get(label), color = if (isDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) },
+                    trailingContent = {
+                        Icon(painterResource(R.drawable.v2_chevron_right), contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    },
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        partActions = null
+                        action()
+                    },
+                )
+            }
+        }
+    }
+    partToTransfer?.let { item ->
+        PartTransferDialog(item = item, groupOptions = partGroupOptions, onDismiss = { partToTransfer = null }) { groupId ->
+            val now = utcNow()
+            val movementId = "move-${randomId()}"
+            mutate(action = { db ->
+                check(WarehouseTreeRepository.isSelectableLeaf(db, WarehouseTreeRepository.PARTS_ROOT_ID, groupId)) {
+                    text.get(R.string.feature_select_an_existing_second_level_parts_category_17)
+                }
+                db.execSQL("UPDATE misc_inventory SET group_id=?,updated_at=? WHERE id=?", arrayOf(groupId, now, item.id))
+                enqueueEntity(db, "misc_item", item.id, now)
+                db.insertOrThrow("typed_inventory_movements", null, ContentValues().apply {
+                    put("id", movementId); put("inventory_type", "misc"); put("item_id", item.id)
+                    put("movement_type", "adjustment"); put("quantity", "0"); put("unit", text.displayUnit(item.unit))
+                    put("reason", "零件分类转移"); put("source_group_id", item.groupId)
+                    put("destination_group_id", groupId); put("happened_at", now)
+                    put("updated_at", now); put("deleted", 0)
+                })
+                enqueueEntity(db, "typed_inventory_movement", movementId, now)
+            })
+        }
+    }
+    partToDelete?.let { item ->
+        TypedInventoryDeleteConfirmation(
+            isFilament = false,
+            onDismiss = { partToDelete = null },
+            onDelete = { partToDelete = null; deletePart(item) },
+        )
+    }
+
     detailPart?.let { item ->
         TypedInventoryDetailDialog(
             filament = null,
@@ -675,37 +785,15 @@ internal fun TypedInventoryScreen(
             recentMovements = recentTypedMovements,
             groupPaths = groupPaths,
             onDismiss = { detailPart = null },
-            onEdit = { editingPart = item; editingFilament = null; editorVisible = true; detailPart = null },
+            onEdit = { editPart(item) },
             onStockChange = { movementPart = item },
-            onPrint = {
-                val path = groupPaths[item.groupId].orEmpty().split(" / ")
-                onPrintTypedItemLabel(ComponentLabelSeed(
-                    sku = item.sku?.takeIf(String::isNotBlank) ?: "PART-${item.id.takeLast(10)}",
-                    name = item.name,
-                    category = path.getOrNull(1).orEmpty().ifBlank { text.get(R.string.feature_parts_23) },
-                    packageName = path.getOrNull(2).orEmpty(),
-                    location = groupPaths[item.groupId].orEmpty(),
-                    quantity = item.quantity,
-                    minStock = item.minStock,
-                    sourceLabel = "零件库存",
-                    rawPayload = "component-vault://typed-inventory/misc/${item.id}",
-                ))
-            },
-            onDelete = {
-                val now = utcNow()
-                mutate({ db ->
-                    db.execSQL("UPDATE misc_inventory SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, item.id))
-                    enqueueEntity(db, "misc_item", item.id, now)
-                }, onDone = { detailPart = null })
-            },
+            onPrint = { printPart(item) },
+            onDelete = { deletePart(item) },
         )
     }
 
     if (importChooserVisible) {
-        ModalBottomSheet(
-            onDismissRequest = { importChooserVisible = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        VaultQuickActionSheet(onDismissRequest = { importChooserVisible = false }) {
             Column(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -715,7 +803,7 @@ internal fun TypedInventoryScreen(
                 ListItem(
                     headlineContent = { Text(text.get(R.string.feature_manual_import_26)) },
                     supportingContent = { Text(text.get(R.string.feature_enter_the_brand_material_color_and_weight_of_each_spool_27)) },
-                    leadingContent = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                    leadingContent = { Icon(painterResource(R.drawable.v2_pencil), contentDescription = null, modifier = Modifier.size(20.dp)) },
                     modifier = Modifier.fillMaxWidth().clickable {
                         importChooserVisible = false
                         editingFilament = null
@@ -726,7 +814,7 @@ internal fun TypedInventoryScreen(
                 ListItem(
                     headlineContent = { Text(text.get(R.string.feature_batch_rfid_import_28)) },
                     supportingContent = { Text(text.get(R.string.feature_scan_multiple_spools_skip_duplicates_review_each_spool_then_import_29)) },
-                    leadingContent = { Icon(Icons.Outlined.Inventory2, contentDescription = null) },
+                    leadingContent = { Icon(painterResource(R.drawable.v2_boxes), contentDescription = null, modifier = Modifier.size(20.dp)) },
                     modifier = Modifier.fillMaxWidth().clickable {
                         importChooserVisible = false
                         rfidBatchVisible = true
@@ -909,6 +997,7 @@ internal fun TypedInventoryScreen(
         var movementError by remember(item.id) { mutableStateOf<String?>(null) }
         FilamentMovementDialog(
             item = item,
+            initialMovementType = initialFilamentMovementType,
             error = movementError,
             onDismiss = { movementFilament = null },
             onMovement = { amount, movementType, reason, note ->
@@ -1124,20 +1213,21 @@ private fun TypedInventoryEditorDialog(
         }
     }
 
-    AlertDialog(
-        modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 18.dp),
+    val dismissEditor = { photoSession.finish(imageUrl, false); onDismiss() }
+    val title = when {
+        filament != null -> text.get(R.string.feature_filament_details_62)
+        part != null -> text.get(R.string.feature_part_details_63)
+        isFilament -> text.get(R.string.feature_import_filament_64)
+        else -> text.get(R.string.feature_import_parts_65)
+    }
+    Dialog(
+        onDismissRequest = dismissEditor,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        shape = RoundedCornerShape(18.dp),
-        onDismissRequest = { photoSession.finish(imageUrl, false); onDismiss() },
-        title = { Text(when {
-            filament != null -> text.get(R.string.feature_filament_details_62)
-            part != null -> text.get(R.string.feature_part_details_63)
-            isFilament -> text.get(R.string.feature_import_filament_64)
-            else -> text.get(R.string.feature_import_parts_65)
-        }) },
-        text = {
+    ) {
+        VaultRouteScaffold(title = title, onBack = dismissEditor) { padding ->
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
+                    .verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(if (isFilament) text.get(R.string.feature_select_the_brand_and_material_separately_you_can_create_missing_en_66) else text.get(R.string.feature_select_first_and_second_level_parts_categories_you_can_create_miss_67), style = MaterialTheme.typography.bodySmall)
@@ -1198,7 +1288,7 @@ private fun TypedInventoryEditorDialog(
                 }
 
                 if (isFilament) {
-                    OutlinedTextField(name, { name = it }, label = { Text(text.get(R.string.feature_color_name_82)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    VaultFormField(name, { name = it }, label = { Text(text.get(R.string.feature_color_name_82)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ColorSwatch(if (gradientEnabled) colorStops else listOf(colorHex), Modifier.size(54.dp))
                         Text(text.get(R.string.feature_enable_gradient_83))
@@ -1227,102 +1317,100 @@ private fun TypedInventoryEditorDialog(
                             TextButton(onClick = { colorPickerIndex = 0; showColorPicker = true }) { Text(text.get(R.string.feature_choose_color_88)) }
                         }
                     }
-                    OutlinedTextField(initialWeight, { initialWeight = it }, label = { Text(text.get(R.string.feature_initial_net_weight_g_89)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(remainingWeight, { remainingWeight = it }, label = { Text(text.get(R.string.feature_remaining_weight_g_90)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(diameter, { diameter = it }, label = { Text(text.get(R.string.feature_diameter_mm_91)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(sku, { sku = it }, label = { Text(text.get(R.string.feature_filament_id_optional_92)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(extra, { extra = it }, label = { Text(text.get(R.string.feature_empty_spool_weight_g_optional_93)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(minStock, { minStock = it }, label = { Text(text.get(R.string.feature_minimum_remaining_weight_g_94)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(description, { description = it }, label = { Text(text.get(R.string.feature_note_optional_95)) }, modifier = Modifier.fillMaxWidth())
+                    VaultFormField(initialWeight, { initialWeight = it }, label = { Text(text.get(R.string.feature_initial_net_weight_g_89)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    VaultFormField(remainingWeight, { remainingWeight = it }, label = { Text(text.get(R.string.feature_remaining_weight_g_90)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    VaultFormField(diameter, { diameter = it }, label = { Text(text.get(R.string.feature_diameter_mm_91)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    VaultFormField(sku, { sku = it }, label = { Text(text.get(R.string.feature_filament_id_optional_92)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    VaultFormField(extra, { extra = it }, label = { Text(text.get(R.string.feature_empty_spool_weight_g_optional_93)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    VaultFormField(minStock, { minStock = it }, label = { Text(text.get(R.string.feature_minimum_remaining_weight_g_94)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    VaultFormField(description, { description = it }, label = { Text(text.get(R.string.feature_note_optional_95)) }, modifier = Modifier.fillMaxWidth())
                 } else {
-                    OutlinedTextField(name, { name = it }, label = { Text(text.get(R.string.feature_part_name_96)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(sku, { sku = it }, label = { Text(text.get(R.string.feature_id_optional_97)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(quantity, { quantity = it }, label = { Text(if (part == null) text.get(R.string.feature_initial_quantity_98) else text.get(R.string.feature_current_quantity_use_stock_movements_to_adjust_99)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, readOnly = part != null)
-                    OutlinedTextField(text.displayUnit(unit), { unit = if (it == text.displayUnit("件")) "件" else it }, label = { Text(text.get(R.string.feature_unit_100)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    VaultFormField(name, { name = it }, label = { Text(text.get(R.string.feature_part_name_96)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    VaultFormField(sku, { sku = it }, label = { Text(text.get(R.string.feature_id_optional_97)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    VaultFormField(quantity, { quantity = it }, label = { Text(if (part == null) text.get(R.string.feature_initial_quantity_98) else text.get(R.string.feature_current_quantity_use_stock_movements_to_adjust_99)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, readOnly = part != null)
+                    VaultFormField(text.displayUnit(unit), { unit = if (it == text.displayUnit("件")) "件" else it }, label = { Text(text.get(R.string.feature_unit_100)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     ComponentPhotoEditor(description = imageUrl, onDescriptionChange = { imageUrl = it }, session = photoSession, title = text.get(R.string.feature_part_photo_101))
-                    OutlinedTextField(description, { description = it }, label = { Text(text.get(R.string.feature_description_optional_102)) }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(minStock, { minStock = it }, label = { Text(text.get(R.string.feature_low_stock_threshold_103)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    VaultFormField(description, { description = it }, label = { Text(text.get(R.string.feature_description_optional_102)) }, modifier = Modifier.fillMaxWidth())
+                    VaultFormField(minStock, { minStock = it }, label = { Text(text.get(R.string.feature_low_stock_threshold_103)) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                 }
                 if (filament == null && part == null) {
                     Text(text.get(R.string.feature_paste_multiple_records_one_per_line_all_use_the_selected_second_le_104), style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
+                    VaultFormField(
                         bulkText, { bulkText = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
                         label = { Text(if (isFilament) text.get(R.string.feature_color_thex_tinitial_weight_tremaining_tdiameter_tid_tempty_spool_w_105) else text.get(R.string.feature_name_tid_tquantity_tunit_tlegacy_image_column_ignored_tdescription_106)) },
                     )
                 }
                 (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = chosen != null && (bulkText.isNotBlank() || name.isNotBlank()) &&
-                    (!isFilament || bulkText.isNotBlank() || colorHex.matches(Regex("^#[0-9A-Fa-f]{6}$"))),
-                onClick = {
-                    error = null
-                    try {
-                        val rows = if (filament != null || part != null || bulkText.isBlank()) {
-                            listOf(TypedInventoryImportRow(
-                                editId = filament?.id ?: part?.id,
-                                groupId = selectedGroup,
-                                name = name.trim(),
-                                colorHex = colorHex.uppercase(Locale.ROOT),
-                                colorStops = if (gradientEnabled) colorStops else listOf(colorHex.uppercase(Locale.ROOT)),
-                                initialWeight = initialWeight.trim(), remainingWeight = remainingWeight.trim(),
-                                diameter = diameter.trim(), sku = sku.trim(), extra = extra.trim(),
-                                description = description.trim(), quantity = quantity.trim(), unit = unit.trim(),
-                                minStock = minStock.trim(), imageUrl = imageUrl.trim(),
-                            ))
-                        } else bulkText.lineSequence().mapNotNull { line ->
-                            val cells = line.trim().split('\t')
-                            if (cells.all(String::isBlank)) null else if (isFilament) {
-                                require(cells.size >= 4) { text.get(R.string.feature_each_filament_row_requires_color_hex_initial_weight_and_remaining__107) }
-                                TypedInventoryImportRow(
-                                    groupId = selectedGroup, name = cells[0].trim(), colorHex = cells.getOrElse(1) { "#FFFFFF" }.trim().uppercase(Locale.ROOT),
-                                    initialWeight = cells[2].trim(), remainingWeight = cells[3].trim(),
-                                    diameter = cells.getOrElse(4) { "1.75" }.trim().ifBlank { "1.75" },
-                                    sku = cells.getOrElse(5) { "" }.trim(), extra = cells.getOrElse(6) { "" }.trim(),
-                                    description = cells.getOrElse(7) { "" }.trim(),
-                                    minStock = cells.getOrElse(8) { "0" }.trim().ifBlank { "0" },
-                                )
-                            } else {
-                                require(cells.size >= 3) { text.get(R.string.feature_each_parts_row_requires_name_id_and_quantity_108) }
-                                TypedInventoryImportRow(
-                                    groupId = selectedGroup, name = cells[0].trim(), sku = cells.getOrElse(1) { "" }.trim(),
-                                    quantity = cells[2].trim(), unit = cells.getOrElse(3) { "件" }.trim().ifBlank { "件" },
-                                    imageUrl = "", description = cells.getOrElse(5) { "" }.trim(),
-                                    minStock = cells.getOrElse(6) { "0" }.trim().ifBlank { "0" },
-                                )
+                Button(
+                    enabled = chosen != null && (bulkText.isNotBlank() || name.isNotBlank()) &&
+                        (!isFilament || bulkText.isNotBlank() || colorHex.matches(Regex("^#[0-9A-Fa-f]{6}$"))),
+                    onClick = {
+                        error = null
+                        try {
+                            val rows = if (filament != null || part != null || bulkText.isBlank()) {
+                                listOf(TypedInventoryImportRow(
+                                    editId = filament?.id ?: part?.id,
+                                    groupId = selectedGroup,
+                                    name = name.trim(),
+                                    colorHex = colorHex.uppercase(Locale.ROOT),
+                                    colorStops = if (gradientEnabled) colorStops else listOf(colorHex.uppercase(Locale.ROOT)),
+                                    initialWeight = initialWeight.trim(), remainingWeight = remainingWeight.trim(),
+                                    diameter = diameter.trim(), sku = sku.trim(), extra = extra.trim(),
+                                    description = description.trim(), quantity = quantity.trim(), unit = unit.trim(),
+                                    minStock = minStock.trim(), imageUrl = imageUrl.trim(),
+                                ))
+                            } else bulkText.lineSequence().mapNotNull { line ->
+                                val cells = line.trim().split('\t')
+                                if (cells.all(String::isBlank)) null else if (isFilament) {
+                                    require(cells.size >= 4) { text.get(R.string.feature_each_filament_row_requires_color_hex_initial_weight_and_remaining__107) }
+                                    TypedInventoryImportRow(
+                                        groupId = selectedGroup, name = cells[0].trim(), colorHex = cells.getOrElse(1) { "#FFFFFF" }.trim().uppercase(Locale.ROOT),
+                                        initialWeight = cells[2].trim(), remainingWeight = cells[3].trim(),
+                                        diameter = cells.getOrElse(4) { "1.75" }.trim().ifBlank { "1.75" },
+                                        sku = cells.getOrElse(5) { "" }.trim(), extra = cells.getOrElse(6) { "" }.trim(),
+                                        description = cells.getOrElse(7) { "" }.trim(),
+                                        minStock = cells.getOrElse(8) { "0" }.trim().ifBlank { "0" },
+                                    )
+                                } else {
+                                    require(cells.size >= 3) { text.get(R.string.feature_each_parts_row_requires_name_id_and_quantity_108) }
+                                    TypedInventoryImportRow(
+                                        groupId = selectedGroup, name = cells[0].trim(), sku = cells.getOrElse(1) { "" }.trim(),
+                                        quantity = cells[2].trim(), unit = cells.getOrElse(3) { "件" }.trim().ifBlank { "件" },
+                                        imageUrl = "", description = cells.getOrElse(5) { "" }.trim(),
+                                        minStock = cells.getOrElse(6) { "0" }.trim().ifBlank { "0" },
+                                    )
+                                }
+                            }.toList()
+                            require(rows.isNotEmpty()) { text.get(R.string.feature_no_inventory_records_to_import_109) }
+                            if (isFilament) rows.forEach {
+                                require(it.name.isNotBlank() && it.colorHex.matches(Regex("^#[0-9A-F]{6}$"))) { text.get(R.string.feature_invalid_filament_color_name_or_hex_value_110) }
+                                val initial = it.initialWeight.toBigDecimalOrNull()
+                                val remaining = it.remainingWeight.toBigDecimalOrNull()
+                                require(
+                                    initial != null && remaining != null && initial > BigDecimal.ZERO &&
+                                        remaining >= BigDecimal.ZERO && remaining <= initial
+                                ) {
+                                    text.get(R.string.feature_initial_net_weight_must_be_positive_and_remaining_weight_must_be_b_111)
+                                }
+                                require(it.diameter.toBigDecimalOrNull()?.let { v -> v > BigDecimal.ZERO } == true) { text.get(R.string.feature_diameter_must_be_greater_than_zero_112) }
+                                require(it.minStock.toBigDecimalOrNull()?.let { v -> v >= BigDecimal.ZERO } == true) { text.get(R.string.feature_minimum_filament_weight_must_not_be_negative_113) }
+                            } else rows.forEach {
+                                require(it.name.isNotBlank()) { text.get(R.string.feature_part_name_must_not_be_empty_114) }
+                                require(it.quantity.toIntOrNull()?.let { v -> v >= 0 } == true && it.minStock.toIntOrNull()?.let { v -> v >= 0 } == true) {
+                                    text.get(R.string.feature_parts_quantity_and_minimum_stock_must_be_non_negative_integers_115)
+                                }
                             }
-                        }.toList()
-                        require(rows.isNotEmpty()) { text.get(R.string.feature_no_inventory_records_to_import_109) }
-                        if (isFilament) rows.forEach {
-                            require(it.name.isNotBlank() && it.colorHex.matches(Regex("^#[0-9A-F]{6}$"))) { text.get(R.string.feature_invalid_filament_color_name_or_hex_value_110) }
-                            val initial = it.initialWeight.toBigDecimalOrNull()
-                            val remaining = it.remainingWeight.toBigDecimalOrNull()
-                            require(
-                                initial != null && remaining != null && initial > BigDecimal.ZERO &&
-                                    remaining >= BigDecimal.ZERO && remaining <= initial
-                            ) {
-                                text.get(R.string.feature_initial_net_weight_must_be_positive_and_remaining_weight_must_be_b_111)
-                            }
-                            require(it.diameter.toBigDecimalOrNull()?.let { v -> v > BigDecimal.ZERO } == true) { text.get(R.string.feature_diameter_must_be_greater_than_zero_112) }
-                            require(it.minStock.toBigDecimalOrNull()?.let { v -> v >= BigDecimal.ZERO } == true) { text.get(R.string.feature_minimum_filament_weight_must_not_be_negative_113) }
-                        } else rows.forEach {
-                            require(it.name.isNotBlank()) { text.get(R.string.feature_part_name_must_not_be_empty_114) }
-                            require(it.quantity.toIntOrNull()?.let { v -> v >= 0 } == true && it.minStock.toIntOrNull()?.let { v -> v >= 0 } == true) {
-                                text.get(R.string.feature_parts_quantity_and_minimum_stock_must_be_non_negative_integers_115)
-                            }
+                            photoSession.finish(imageUrl, true)
+                            onSubmit(rows)
+                        } catch (failure: Exception) {
+                            error = failure.message ?: text.get(R.string.feature_check_the_import_contents_116)
                         }
-                        photoSession.finish(imageUrl, true)
-                        onSubmit(rows)
-                    } catch (failure: Exception) {
-                        error = failure.message ?: text.get(R.string.feature_check_the_import_contents_116)
-                    }
-                },
-            ) { Text(if (filament != null || part != null) text.get(R.string.feature_save_117) else if (isFilament) text.get(R.string.feature_import_filament_64) else text.get(R.string.feature_confirm_stock_in_118)) }
-        },
-        dismissButton = { TextButton(onClick = { photoSession.finish(imageUrl, false); onDismiss() }) { Text(text.get(R.string.feature_cancel_119)) } },
-    )
+                    },
+                ) { Text(if (filament != null || part != null) text.get(R.string.feature_save_117) else if (isFilament) text.get(R.string.feature_import_filament_64) else text.get(R.string.feature_confirm_stock_in_118)) }
+                TextButton(onClick = dismissEditor) { Text(text.get(R.string.feature_cancel_119)) }
+            }
+        }
+    }
 
     if (creatingLevel != null) {
         AlertDialog(
@@ -1334,7 +1422,7 @@ private fun TypedInventoryEditorDialog(
                 else -> text.get(R.string.feature_new_second_level_parts_category_122)
             }) },
             text = {
-                OutlinedTextField(
+                VaultFormField(
                     newGroupName,
                     { newGroupName = it },
                     label = { Text(text.get(R.string.feature_category_name_123)) },
@@ -1380,9 +1468,7 @@ private fun FilamentTile(
         val infoText = MaterialTheme.colorScheme.onSurfaceVariant
         val remainingPercent = filamentRemainingPercentage(item.remaining, item.initial)
         val remainingFraction = filamentRemainingFraction(item.remaining, item.initial)
-        val low = runCatching {
-            item.minimum.toBigDecimal() > BigDecimal.ZERO && item.remaining.toBigDecimal() <= item.minimum.toBigDecimal()
-        }.getOrDefault(false)
+        val low = isFilamentLowStock(item)
         Card(
             modifier = Modifier.fillMaxWidth().combinedClickable(
                 onClick = onOpenDetail,
@@ -1490,14 +1576,20 @@ private fun FilamentRemainingIndicator(
 @Composable
 private fun FilamentMovementDialog(
     item: LocalFilament,
+    initialMovementType: String,
     error: String?,
     onDismiss: () -> Unit,
     onMovement: (String, String, String, String) -> Unit,
 ) {
     val text = rememberFeatureText()
     var amount by remember(item.id) { mutableStateOf("100") }
-    var movementType by remember(item.id) { mutableStateOf("outbound") }
-    var reason by remember(item.id) { mutableStateOf(text.get(R.string.feature_filament_use_127)) }
+    var movementType by remember(item.id, initialMovementType) { mutableStateOf(initialMovementType) }
+    val consumeReason = text.get(R.string.feature_filament_use_127)
+    val restockReason = text.get(R.string.feature_stock_in_150)
+    val adjustmentReason = text.get(R.string.feature_filament_weight_adjustment_135)
+    var reason by remember(item.id, initialMovementType) {
+        mutableStateOf(if (initialMovementType == "inbound") restockReason else consumeReason)
+    }
     var note by remember(item.id) { mutableStateOf("") }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1519,27 +1611,35 @@ private fun FilamentMovementDialog(
                     Text(text.get(R.string.feature_initial_net_weight_value_g_132, item.initial), style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("outbound" to text.get(R.string.feature_stock_out_133), "adjustment" to text.get(R.string.feature_adjust_134)).forEach { (type, label) ->
+            VaultFilterChipRow {
+                listOf("outbound" to text.get(R.string.feature_stock_out_133), "inbound" to restockReason, "adjustment" to text.get(R.string.feature_adjust_134)).forEach { (type, label) ->
                     FilterChip(
                         selected = movementType == type,
                         onClick = {
                             movementType = type
-                            reason = if (type == "outbound") text.get(R.string.feature_filament_use_127) else text.get(R.string.feature_filament_weight_adjustment_135)
+                            reason = when (type) {
+                                "outbound" -> consumeReason
+                                "inbound" -> restockReason
+                                else -> adjustmentReason
+                            }
                             amount = if (type == "adjustment") "-1" else "1"
                         },
                         label = { Text(label) },
                     )
                 }
             }
-            OutlinedTextField(
+            VaultFormField(
                 amount, { amount = it },
-                label = { Text(if (movementType == "adjustment") text.get(R.string.feature_weight_adjustment_g_signed_up_to_initial_net_weight_136) else text.get(R.string.feature_outgoing_weight_g_137)) },
+                label = { Text(when (movementType) {
+                    "adjustment" -> text.get(R.string.feature_weight_adjustment_g_signed_up_to_initial_net_weight_136)
+                    "inbound" -> text.get(R.string.typed_inventory_incoming_weight)
+                    else -> text.get(R.string.feature_outgoing_weight_g_137)
+                }) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(text.displayStockReason(reason), { reason = it }, label = { Text(text.get(R.string.feature_reason_138)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(note, { note = it }, label = { Text(text.get(R.string.feature_note_optional_95)) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            VaultFormField(text.displayStockReason(reason), { reason = it }, label = { Text(text.get(R.string.feature_reason_138)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            VaultFormField(note, { note = it }, label = { Text(text.get(R.string.feature_note_optional_95)) }, minLines = 2, modifier = Modifier.fillMaxWidth())
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Button(onClick = { onMovement(amount, movementType, reason, note) }, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_save_stock_change_139)) }
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text(text.get(R.string.feature_cancel_119)) }
@@ -1628,7 +1728,7 @@ private fun FilamentColorPickerDialog(
                     drawCircle(Color.White, radius = 10.dp.toPx(), center = Offset(x, size.height / 2f), style = Stroke(width = 3.dp.toPx()))
                     drawCircle(Color.Black.copy(alpha = 0.45f), radius = 11.dp.toPx(), center = Offset(x, size.height / 2f), style = Stroke(width = 1.dp.toPx()))
                 }
-                OutlinedTextField(
+                VaultFormField(
                     value = hexText,
                     onValueChange = ::updateFromHex,
                     label = { Text("#RRGGBB") },
@@ -1667,78 +1767,79 @@ private fun ColorSwatch(hex: String?, modifier: Modifier = Modifier.size(64.dp))
 private fun PartInventoryCard(
     item: LocalMiscItem,
     locationName: String?,
+    onOpen: () -> Unit,
+    onActions: () -> Unit,
+) {
+    val text = rememberFeatureText()
+    VaultCard(
+        Modifier.fillMaxWidth().testTag("typed_inventory_part_${item.id}").combinedClickable(
+            onClick = onOpen,
+            onLongClick = onActions,
+        ),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            PartImagePreview(item.imageMarker, Modifier.size(54.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(locationName?.let(text::displayGroupPath) ?: text.get(R.string.feature_unassigned_category_15),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                item.sku?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("${item.quantity} ${text.displayUnit(item.unit)}", style = MaterialTheme.typography.titleMedium)
+                if (item.minStock > 0 && item.quantity <= item.minStock) {
+                    Text(text.get(R.string.feature_low_stock_125), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            IconButton(onClick = onActions, modifier = Modifier.testTag("typed_inventory_actions_${item.id}")) {
+                Icon(painterResource(R.drawable.v2_ellipsis_vertical), contentDescription = text.get(R.string.typed_inventory_item_actions))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartTransferDialog(
+    item: LocalMiscItem,
     groupOptions: List<WarehouseTreeRepository.GroupOption>,
-    onEdit: () -> Unit,
-    onStockChange: () -> Unit,
+    onDismiss: () -> Unit,
     onMove: (String) -> Unit,
 ) {
     val text = rememberFeatureText()
-    var menu by remember(item.id) { mutableStateOf(false) }
-    var transferDialog by remember(item.id) { mutableStateOf(false) }
     var target by remember(item.id) { mutableStateOf(item.groupId.orEmpty()) }
     var targetMenu by remember(item.id) { mutableStateOf(false) }
     val currentTarget = groupOptions.firstOrNull { it.id == target }
-    Box {
-        Card(
-            Modifier.fillMaxWidth().combinedClickable(
-                onClick = onEdit,
-                onLongClick = { menu = true },
-            ),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                PartImagePreview(item.imageMarker, Modifier.size(54.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(locationName?.let(text::displayGroupPath) ?: text.get(R.string.feature_unassigned_category_15),
-                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    item.sku?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${item.quantity} ${text.displayUnit(item.unit)}", style = MaterialTheme.typography.titleMedium)
-                    if (item.minStock > 0 && item.quantity <= item.minStock) {
-                        Text(text.get(R.string.feature_low_stock_125), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text.get(R.string.feature_transfer_stock_142)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text.get(R.string.feature_choose_a_new_storage_location_for_this_part_143))
+                Box {
+                    OutlinedButton(onClick = { targetMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(currentTarget?.path?.let(text::displayGroupPath) ?: text.get(R.string.feature_select_destination_category_144))
+                    }
+                    DropdownMenu(expanded = targetMenu, onDismissRequest = { targetMenu = false }) {
+                        groupOptions.forEach { option ->
+                            DropdownMenuItem(text = { Text(text.displayGroupPath(option.path)) }, onClick = { target = option.id; targetMenu = false })
+                        }
                     }
                 }
             }
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text(text.get(R.string.feature_stock_change_126)) }, onClick = { menu = false; onStockChange() })
-            DropdownMenuItem(text = { Text(text.get(R.string.feature_transfer_stock_142)) }, onClick = { menu = false; transferDialog = true })
-        }
-    }
-    if (transferDialog) {
-        AlertDialog(
-            onDismissRequest = { transferDialog = false },
-            title = { Text(text.get(R.string.feature_transfer_stock_142)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text.get(R.string.feature_choose_a_new_storage_location_for_this_part_143))
-                    Box {
-                        OutlinedButton(onClick = { targetMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text(currentTarget?.path?.let(text::displayGroupPath) ?: text.get(R.string.feature_select_destination_category_144))
-                        }
-                        DropdownMenu(expanded = targetMenu, onDismissRequest = { targetMenu = false }) {
-                            groupOptions.forEach { option ->
-                                DropdownMenuItem(text = { Text(text.displayGroupPath(option.path)) }, onClick = { target = option.id; targetMenu = false })
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = target.isNotBlank() && target != item.groupId, onClick = {
-                    transferDialog = false
-                    onMove(target)
-                }) { Text(text.get(R.string.feature_confirm_transfer_145)) }
-            },
-            dismissButton = { TextButton(onClick = { transferDialog = false }) { Text(text.get(R.string.feature_cancel_119)) } },
-        )
-    }
+        },
+        confirmButton = {
+            TextButton(enabled = target.isNotBlank() && target != item.groupId, onClick = {
+                onDismiss()
+                onMove(target)
+            }) { Text(text.get(R.string.feature_confirm_transfer_145)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(text.get(R.string.feature_cancel_119)) } },
+    )
 }
 
 @Composable
@@ -1752,7 +1853,7 @@ private fun PartImagePreview(marker: String?, modifier: Modifier = Modifier.size
     val bitmap = remember(bytes) { bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = text.get(R.string.feature_part_preview_146), modifier = Modifier.fillMaxSize())
-        else Icon(Icons.Outlined.Inventory2, contentDescription = text.get(R.string.feature_part_image_placeholder_147), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        else Icon(painterResource(R.drawable.v2_boxes), contentDescription = text.get(R.string.feature_part_image_placeholder_147), modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1794,7 +1895,7 @@ private fun MiscMovementDialog(
                     )
                 }
             }
-            OutlinedTextField(
+            VaultFormField(
                 value = amount,
                 onValueChange = { value ->
                     amount = value.filterIndexed { index, char -> char.isDigit() || (char == '-' && index == 0) }
@@ -1803,8 +1904,8 @@ private fun MiscMovementDialog(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(text.displayStockReason(reason), { reason = it }, label = { Text(text.get(R.string.feature_reason_138)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(note, { note = it }, label = { Text(text.get(R.string.feature_note_optional_95)) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            VaultFormField(text.displayStockReason(reason), { reason = it }, label = { Text(text.get(R.string.feature_reason_138)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            VaultFormField(note, { note = it }, label = { Text(text.get(R.string.feature_note_optional_95)) }, minLines = 2, modifier = Modifier.fillMaxWidth())
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Button(onClick = { onMovement(amount, movementType, reason, note) }, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_save_stock_change_139)) }
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text(text.get(R.string.feature_cancel_119)) }
@@ -1828,6 +1929,7 @@ private fun TypedInventoryDetailDialog(
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onStockChange: () -> Unit,
+    onRestock: (() -> Unit)? = null,
     onPrint: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -1837,90 +1939,94 @@ private fun TypedInventoryDetailDialog(
     var deleteConfirmation by remember(filament?.id ?: part?.id) { mutableStateOf(false) }
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.96f).padding(12.dp),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                TopAppBar(
-                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = { TextButton(onClick = onDismiss) { Text(text.get(R.string.feature_back_155)) } },
-                )
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().testTag("typed_inventory_detail_list"),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item {
-                        SectionPane(title = if (isFilament) text.get(R.string.feature_filament_information_156) else text.get(R.string.feature_part_information_157)) {
-                            if (filament != null) {
-                                ColorSwatch(filament.colorStops, Modifier.fillMaxWidth().height(96.dp))
-                                ValueBlock(label = text.get(R.string.feature_brand_158), value = filament.brand)
-                                ValueBlock(label = text.get(R.string.feature_material_159), value = filament.material)
-                                ValueBlock(label = text.get(R.string.feature_color_160), value = filament.color)
-                                ValueBlock(label = text.get(R.string.feature_diameter_161), value = "${filament.diameter} mm")
-                                ValueBlock(label = text.get(R.string.feature_initial_net_weight_162), value = "${filament.initial} g")
-                                ValueBlock(label = text.get(R.string.feature_remaining_weight_163), value = "${filament.remaining} g")
-                                ValueBlock(label = text.get(R.string.feature_minimum_remaining_164), value = "${filament.minimum} g")
-                                Text(
-                                    filamentRemainingPercentage(filament.remaining, filament.initial),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                filament.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_filament_id_165), value = it) }
-                                filament.note?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_note_166), value = it) }
-                            } else if (part != null) {
-                                PartImagePreview(part.imageMarker, Modifier.fillMaxWidth().height(160.dp))
-                                ValueBlock(label = text.get(R.string.feature_part_name_96), value = part.name)
-                                part.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_id_167), value = it) }
-                                ValueBlock(label = text.get(R.string.feature_current_stock_168), value = "${part.quantity} ${text.displayUnit(part.unit)}")
-                                ValueBlock(label = text.get(R.string.feature_minimum_stock_169), value = "${part.minStock} ${text.displayUnit(part.unit)}")
-                                part.description?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_description_170), value = it) }
+        VaultRouteScaffold(title = title, onBack = onDismiss) { padding ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).testTag("typed_inventory_detail_list"),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    if (onRestock == null) {
+                        Button(onClick = onStockChange, modifier = Modifier.fillMaxWidth()) {
+                            Text(text.get(R.string.feature_record_stock_change_176))
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onStockChange, modifier = Modifier.weight(1f)) {
+                                Text(text.get(R.string.feature_stock_out_133))
                             }
-                            ValueBlock(label = text.get(R.string.feature_storage_location_171), value = locationName?.let(text::displayGroupPath)?.takeIf(String::isNotBlank) ?: text.get(R.string.feature_no_location_assigned_172))
+                            OutlinedButton(onClick = onRestock, modifier = Modifier.weight(1f)) {
+                                Text(text.get(R.string.feature_stock_in_150))
+                            }
                         }
                     }
-                    item {
-                        SectionPane(title = text.get(R.string.feature_actions_173)) {
-                            Button(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text(if (isFilament) text.get(R.string.feature_edit_filament_174) else text.get(R.string.feature_edit_part_175)) }
-                            OutlinedButton(onClick = onStockChange, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_record_stock_change_176)) }
-                            OutlinedButton(onClick = onPrint, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_print_label_177)) }
-                            TextButton(onClick = { deleteConfirmation = true }, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_delete_value_178, if (isFilament) text.get(R.string.feature_filament_21) else text.get(R.string.feature_parts_23)), color = MaterialTheme.colorScheme.error) }
+                }
+                item {
+                    VaultSectionCard(title = if (isFilament) text.get(R.string.feature_filament_information_156) else text.get(R.string.feature_part_information_157)) {
+                        if (filament != null) {
+                            ColorSwatch(filament.colorStops, Modifier.fillMaxWidth().height(96.dp))
+                            ValueBlock(label = text.get(R.string.feature_brand_158), value = filament.brand)
+                            ValueBlock(label = text.get(R.string.feature_material_159), value = filament.material)
+                            ValueBlock(label = text.get(R.string.feature_color_160), value = filament.color)
+                            ValueBlock(label = text.get(R.string.feature_diameter_161), value = "${filament.diameter} mm")
+                            ValueBlock(label = text.get(R.string.feature_initial_net_weight_162), value = "${filament.initial} g")
+                            ValueBlock(label = text.get(R.string.feature_remaining_weight_163), value = "${filament.remaining} g")
+                            ValueBlock(label = text.get(R.string.feature_minimum_remaining_164), value = "${filament.minimum} g")
+                            Text(
+                                filamentRemainingPercentage(filament.remaining, filament.initial),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            filament.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_filament_id_165), value = it) }
+                            filament.note?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_note_166), value = it) }
+                        } else if (part != null) {
+                            PartImagePreview(part.imageMarker, Modifier.fillMaxWidth().height(160.dp))
+                            ValueBlock(label = text.get(R.string.feature_part_name_96), value = part.name)
+                            part.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_id_167), value = it) }
+                            ValueBlock(label = text.get(R.string.feature_current_stock_168), value = "${part.quantity} ${text.displayUnit(part.unit)}")
+                            ValueBlock(label = text.get(R.string.feature_minimum_stock_169), value = "${part.minStock} ${text.displayUnit(part.unit)}")
+                            part.description?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_description_170), value = it) }
                         }
+                        ValueBlock(label = text.get(R.string.feature_storage_location_171), value = locationName?.let(text::displayGroupPath)?.takeIf(String::isNotBlank) ?: text.get(R.string.feature_no_location_assigned_172))
                     }
-                    item {
-                        SectionPane(title = text.get(R.string.feature_recent_stock_movements_179)) {
-                            if (recentMovements.isEmpty()) {
-                                Text(text.get(R.string.feature_no_stock_movements_yet_180), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            } else recentMovements.forEachIndexed { index, movement ->
-                                if (index > 0) androidx.compose.material3.HorizontalDivider()
-                                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(when (movement.movementType) {
-                                            "inbound" -> text.get(R.string.feature_stock_in_150)
-                                            "outbound" -> text.get(R.string.feature_stock_out_133)
-                                            else -> text.get(R.string.feature_stock_adjustment_181)
-                                        }, style = MaterialTheme.typography.titleSmall)
-                                        Text("${movement.quantity} ${text.displayUnit(movement.unit)}", style = MaterialTheme.typography.titleSmall)
-                                    }
-                                    Text(text.displayStockReason(movement.reason), style = MaterialTheme.typography.bodyMedium)
-                                    movement.note.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                                    val sourcePath = movement.sourceGroupId?.let(groupPaths::get)
-                                    val destinationPath = movement.destinationGroupId?.let(groupPaths::get)
-                                    when {
-                                        sourcePath != null && destinationPath != null && sourcePath != destinationPath ->
-                                            Text(text.get(R.string.feature_location_value_value_182, text.displayGroupPath(sourcePath), text.displayGroupPath(destinationPath)), style = MaterialTheme.typography.bodySmall)
-                                        destinationPath != null ->
-                                            Text(text.get(R.string.feature_location_value_183, text.displayGroupPath(destinationPath)), style = MaterialTheme.typography.bodySmall)
-                                        sourcePath != null ->
-                                            Text(text.get(R.string.feature_location_value_183, text.displayGroupPath(sourcePath)), style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    Text(formatShortLocalTimestamp(movement.happenedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                item {
+                    VaultSectionCard(title = text.get(R.string.feature_actions_173)) {
+                        Button(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text(if (isFilament) text.get(R.string.feature_edit_filament_174) else text.get(R.string.feature_edit_part_175)) }
+                        OutlinedButton(onClick = onPrint, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_print_label_177)) }
+                        TextButton(onClick = { deleteConfirmation = true }, modifier = Modifier.fillMaxWidth()) { Text(text.get(R.string.feature_delete_value_178, if (isFilament) text.get(R.string.feature_filament_21) else text.get(R.string.feature_parts_23)), color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+                item {
+                    VaultSectionCard(title = text.get(R.string.feature_recent_stock_movements_179)) {
+                        if (recentMovements.isEmpty()) {
+                            Text(text.get(R.string.feature_no_stock_movements_yet_180), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else recentMovements.forEachIndexed { index, movement ->
+                            if (index > 0) androidx.compose.material3.HorizontalDivider()
+                            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(when (movement.movementType) {
+                                        "inbound" -> text.get(R.string.feature_stock_in_150)
+                                        "outbound" -> text.get(R.string.feature_stock_out_133)
+                                        else -> text.get(R.string.feature_stock_adjustment_181)
+                                    }, style = MaterialTheme.typography.titleSmall)
+                                    Text("${movement.quantity} ${text.displayUnit(movement.unit)}", style = MaterialTheme.typography.titleSmall)
                                 }
+                                Text(text.displayStockReason(movement.reason), style = MaterialTheme.typography.bodyMedium)
+                                movement.note.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                val sourcePath = movement.sourceGroupId?.let(groupPaths::get)
+                                val destinationPath = movement.destinationGroupId?.let(groupPaths::get)
+                                when {
+                                    sourcePath != null && destinationPath != null && sourcePath != destinationPath ->
+                                        Text(text.get(R.string.feature_location_value_value_182, text.displayGroupPath(sourcePath), text.displayGroupPath(destinationPath)), style = MaterialTheme.typography.bodySmall)
+                                    destinationPath != null ->
+                                        Text(text.get(R.string.feature_location_value_183, text.displayGroupPath(destinationPath)), style = MaterialTheme.typography.bodySmall)
+                                    sourcePath != null ->
+                                        Text(text.get(R.string.feature_location_value_183, text.displayGroupPath(sourcePath)), style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text(formatShortLocalTimestamp(movement.happenedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -1929,17 +2035,30 @@ private fun TypedInventoryDetailDialog(
         }
     }
     if (deleteConfirmation) {
-        AlertDialog(
-            onDismissRequest = { deleteConfirmation = false },
-            title = { Text(text.get(R.string.feature_confirm_deletion_184)) },
-            text = { Text(text.get(R.string.feature_delete_value_the_record_will_be_marked_as_deleted_187, if (isFilament) text.get(R.string.feature_this_filament_spool_185) else text.get(R.string.feature_this_part_186))) },
-            confirmButton = {
-                TextButton(onClick = { deleteConfirmation = false; onDelete() }) {
-                    Text(text.get(R.string.feature_delete_188), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { deleteConfirmation = false }) { Text(text.get(R.string.feature_cancel_119)) } },
+        TypedInventoryDeleteConfirmation(
+            isFilament = isFilament,
+            onDismiss = { deleteConfirmation = false },
+            onDelete = { deleteConfirmation = false; onDelete() },
         )
     }
 }
 
+@Composable
+private fun TypedInventoryDeleteConfirmation(
+    isFilament: Boolean,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val text = rememberFeatureText()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text.get(R.string.feature_confirm_deletion_184)) },
+        text = { Text(text.get(R.string.feature_delete_value_the_record_will_be_marked_as_deleted_187, if (isFilament) text.get(R.string.feature_this_filament_spool_185) else text.get(R.string.feature_this_part_186))) },
+        confirmButton = {
+            TextButton(onClick = onDelete) {
+                Text(text.get(R.string.feature_delete_188), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(text.get(R.string.feature_cancel_119)) } },
+    )
+}

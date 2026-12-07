@@ -35,11 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -106,35 +101,19 @@ internal fun displayLocationName(
 internal fun inventoryContentEdge(): Dp = if (LocalConfiguration.current.screenWidthDp <= 340) 15.dp else 18.dp
 
 @Composable
-internal fun InventoryAddImportDockButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth()
-            .padding(horizontal = inventoryContentEdge(), vertical = 8.dp)
-            .heightIn(min = 48.dp)
-            .testTag("inventory_add_import_dock_button"),
-        shape = RoundedCornerShape(15.dp),
-    ) {
-        Icon(painterResource(R.drawable.v2_plus), contentDescription = null, modifier = Modifier.size(17.dp))
-        Text(stringResource(R.string.shell_add_import), Modifier.padding(start = 6.dp))
-    }
-}
-
-/** Extended action used when the adaptive navigation layout has no compact bottom dock. */
-@Composable
 internal fun InventoryAddImportFloatingActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    expanded: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
+    val label = stringResource(R.string.shell_add_import)
     ExtendedFloatingActionButton(
         onClick = onClick,
-        modifier = modifier,
-        text = { Text(stringResource(R.string.shell_add_import)) },
-        icon = { Icon(painterResource(R.drawable.v2_plus), contentDescription = null) },
+        modifier = modifier.testTag("inventory_add_import_fab"),
+        expanded = expanded,
+        text = { Text(label) },
+        icon = { Icon(painterResource(R.drawable.v2_plus), if (expanded) null else label) },
         containerColor = colors.primary,
         contentColor = colors.onPrimary,
     )
@@ -171,40 +150,7 @@ internal fun SectionPane(
     supporting: String? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
-) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (!title.isNullOrBlank() || !supporting.isNullOrBlank()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!title.isNullOrBlank()) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                if (!supporting.isNullOrBlank()) {
-                    Text(
-                        text = supporting,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                }
-            }
-            content()
-        }
-    }
-}
+) = VaultSectionCard(title, modifier, supporting, content)
 
 @Composable
 internal fun MetricTile(
@@ -277,7 +223,7 @@ internal fun ValueBlock(
     }
 }
 
-private val InventoryCardShape = RoundedCornerShape(15.dp)
+private val InventoryCardShape = RoundedCornerShape(14.dp)
 
 @Composable
 internal fun InventoryListRow(
@@ -327,13 +273,13 @@ internal fun InventoryListRow(
                 ) {
                     val colors = MaterialTheme.colorScheme
                     listOf(
-                        Triple(R.string.inventory_quick_inbound, Icons.Outlined.Add, onInbound) to
+                        Triple(R.string.inventory_quick_inbound, R.drawable.v2_plus, onInbound) to
                             Pair(colors.primaryContainer, colors.onPrimaryContainer),
-                        Triple(R.string.inventory_quick_outbound, Icons.Outlined.Remove, onOutbound) to
+                        Triple(R.string.inventory_quick_outbound, R.drawable.v2_minus, onOutbound) to
                             Pair(colors.secondaryContainer, colors.onSecondaryContainer),
-                        Triple(R.string.inventory_quick_transfer, Icons.Outlined.SwapHoriz, onTransfer) to
+                        Triple(R.string.inventory_quick_transfer, R.drawable.v2_arrow_left_right, onTransfer) to
                             Pair(colors.tertiaryContainer, colors.onTertiaryContainer),
-                        Triple(R.string.action_delete, Icons.Outlined.Delete, onDelete) to
+                        Triple(R.string.action_delete, R.drawable.v2_trash2, onDelete) to
                             Pair(colors.errorContainer, colors.onErrorContainer),
                     ).forEachIndexed { index, (action, palette) ->
                         val (label, icon, callback) = action
@@ -349,7 +295,7 @@ internal fun InventoryListRow(
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(icon, contentDescription = null, tint = palette.second)
+                                Icon(painterResource(icon), contentDescription = null, tint = palette.second, modifier = Modifier.size(20.dp))
                                 Text(stringResource(label), color = palette.second,
                                     style = MaterialTheme.typography.labelSmall)
                             }
@@ -420,7 +366,6 @@ internal fun InventoryFlatListRowContent(
     val cardSelected = !compact && selected && selectionMode
     val narrow = !compact && LocalConfiguration.current.screenWidthDp <= 340
     val rowCaption = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
-    val thumbWidth = if (narrow) 34.dp else 42.dp
     var menuExpanded by remember(item.id) { mutableStateOf(false) }
     val quantityDescription = stringResource(R.string.inventory_usage_remaining) + ": " + item.quantity
     val locationName = displayLocationName(item.inStockLocationIds.firstOrNull() ?: item.location,
@@ -446,17 +391,16 @@ internal fun InventoryFlatListRowContent(
     ) {
         Column {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 80.dp else 92.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 74.dp else 76.dp)
                     .padding(start = if (compact) 0.dp else if (narrow) 7.dp else 9.dp)
-                    .padding(vertical = 8.dp)
+                    .padding(vertical = 5.dp)
                     .then(if (compact) Modifier.testTag("inventory_tablet_row") else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(if (compact || narrow) 8.dp else 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ProductThumbnail(sku = item.sku, imageUrl = item.productImageUrl,
-                    description = item.description, imageSize = thumbWidth,
-                    imageHeight = if (narrow) 44.dp else 49.dp, compactPlaceholder = true,
-                    cornerRadius = if (narrow) 9.dp else 11.dp, crop = true)
+                    description = item.description, imageSize = 48.dp,
+                    compactPlaceholder = true, cornerRadius = 10.dp, crop = true)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(item.name, style = MaterialTheme.typography.titleSmall.copy(fontSize = if (narrow) 14.sp else 15.sp, lineHeight = 19.sp),
                         fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -484,11 +428,9 @@ internal fun InventoryFlatListRowContent(
                             color = colors.onSurfaceVariant)
                     }
                 }
-                Column(Modifier.widthIn(min = if (narrow) 53.dp else 60.dp, max = if (narrow) 64.dp else 78.dp), horizontalAlignment = Alignment.End,
+                Column(Modifier.widthIn(max = if (narrow) 64.dp else 75.dp), horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.inventory_usage_remaining), style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End)
-                    Text(item.quantity.toString(), style = MaterialTheme.typography.headlineSmall.copy(fontSize = if (narrow) 21.sp else 23.sp, lineHeight = 27.sp),
+                    Text(item.quantity.toString(), style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 23.sp, fontFeatureSettings = "tnum"),
                         color = if (!compact && !item.isLowStock) colors.primary else colors.onSurface,
                         fontWeight = if (compact) FontWeight.Medium else FontWeight.SemiBold,
                         modifier = Modifier.testTag("inventory_row_quantity_${item.id}")
@@ -522,27 +464,22 @@ internal fun InventoryFlatListRowContent(
                             modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (menuExpanded) {
-                        androidx.compose.ui.window.Dialog(
-                            onDismissRequest = { menuExpanded = false },
-                            properties = androidx.compose.ui.window.DialogProperties(
-                                usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
-                            ),
-                        ) {
-                            VaultMenuPage(
-                                title = stringResource(R.string.v2_component_actions),
-                                intro = "${item.name} · ${item.sku}",
-                                actions = actions.map { action ->
-                                    action.copy(invoke = { menuExpanded = false; action.invoke() })
-                                },
-                                onBack = { menuExpanded = false },
-                            )
-                        }
+                        ComponentQuickActionSheet(
+                            title = item.name, summary = "${item.sku} · $quantityDescription",
+                            actions = actions, onDismiss = { menuExpanded = false },
+                        )
                     }
                 }
             }
             if (compact) HorizontalDivider(color = colors.outlineVariant)
         }
     }
+}
+
+private data class InventoryThumbnailKey(val sku: String, val url: String?, val photoKey: String?, val revision: Long)
+
+private val inventoryThumbnails = object : android.util.LruCache<InventoryThumbnailKey, android.graphics.Bitmap>(10 * 1024 * 1024) {
+    override fun sizeOf(key: InventoryThumbnailKey, value: android.graphics.Bitmap): Int = value.allocationByteCount
 }
 
 internal enum class ProductThumbnailStatus { Loading, Available, Pending, Missing }
@@ -565,32 +502,43 @@ internal fun ProductThumbnail(
     val context = LocalContext.current
     val imageStore = remember(context) { PublicProductImageStore.get(context) }
     val localStore = remember(context) { InventoryImageStore(context) }
-    var bitmap by remember(sku, imageUrl, description) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var loading by remember(sku, imageUrl, description) { mutableStateOf(true) }
     val photoRevision by InventoryImageStore.revision.collectAsState()
-    LaunchedEffect(sku, imageUrl, description, photoRevision) {
-        loading = true
-        bitmap = runCatching {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val localKey = remember(description, localStore) { localStore.key(description) }
+    val cacheKey = InventoryThumbnailKey(sku, imageUrl, localKey, if (localKey == null) 0L else photoRevision.toLong())
+    var bitmap by remember(cacheKey) { mutableStateOf(inventoryThumbnails.get(cacheKey)) }
+    var loading by remember(cacheKey) { mutableStateOf(bitmap == null) }
+    LaunchedEffect(cacheKey) {
+        inventoryThumbnails.get(cacheKey)?.let { cached ->
+            bitmap = cached
+            loading = false
+            return@LaunchedEffect
+        }
+        try {
+            val loaded = if (localKey == null) imageStore.load(sku, imageUrl) else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 localStore.resolve(description)?.let { bytes ->
                     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                     var sample = 1
                     while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) sample *= 2
-                    android.graphics.BitmapFactory.decodeByteArray(
-                        bytes, 0, bytes.size,
-                        android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
-                    )
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                        android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
                 }
-            } ?: if (localStore.key(description) == null) imageStore.load(sku, imageUrl) else null
-        }.getOrNull()
-        loading = false
+            }
+            if (loaded != null) inventoryThumbnails.put(cacheKey, loaded)
+            bitmap = loaded
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            bitmap = null
+        } finally {
+            loading = false
+        }
     }
 
     val status = when {
         loading -> ProductThumbnailStatus.Loading
         bitmap != null -> ProductThumbnailStatus.Available
-        localStore.key(description) != null -> ProductThumbnailStatus.Pending
+        localKey != null -> ProductThumbnailStatus.Pending
         else -> ProductThumbnailStatus.Missing
     }
     androidx.compose.runtime.SideEffect { onStatusChanged?.invoke(status) }
@@ -614,7 +562,7 @@ internal fun ProductThumbnail(
         } else if (compactPlaceholder) {
             val descriptionText = when {
                 loading -> stringResource(R.string.product_image_loading)
-                localStore.key(description) != null -> stringResource(R.string.inventory_photo_pending_sync)
+                localKey != null -> stringResource(R.string.inventory_photo_pending_sync)
                 else -> stringResource(R.string.product_image_unavailable)
             }
             Column(
@@ -634,8 +582,8 @@ internal fun ProductThumbnail(
                 Text(
                     text = if (loading) {
                         androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.product_image_loading)
-                    } else if (localStore.key(description) != null) {
-                        "照片待下载 / 请同步"
+                    } else if (localKey != null) {
+                        stringResource(R.string.inventory_photo_pending_sync)
                     } else {
                         androidx.compose.ui.res.stringResource(com.componentvault.android.R.string.product_image_unavailable)
                     },

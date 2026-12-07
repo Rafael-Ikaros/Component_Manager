@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Folder, FolderPlus, Trash2 } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useAuth } from "@/hooks/use-auth";
 import { useI18n } from "@/lib/i18n";
+import { useUiPreferences } from "@/lib/ui-preferences";
 import { deleteJson, postJson, putJson } from "@/lib/api";
 
 type WarehouseGroup = {
@@ -30,7 +31,12 @@ const ROOTS = [
 
 export function WarehouseTreeManager({ writable }: { writable: boolean }) {
   const { t, locale } = useI18n();
+  const { filamentInventoryEnabled } = useUiPreferences();
   const { session } = useAuth();
+  const visibleRoots = useMemo(
+    () => (filamentInventoryEnabled ? ROOTS : ROOTS.filter((root) => root.id !== "filament-warehouse-root")),
+    [filamentInventoryEnabled],
+  );
   const componentGroups = useAdminResource<{ items: WarehouseGroup[] }>("/admin-api/inventory/groups?inventory_type=component");
   const miscGroups = useAdminResource<{ items: WarehouseGroup[] }>("/admin-api/inventory/groups?inventory_type=misc");
   const [name, setName] = useState("");
@@ -68,7 +74,16 @@ export function WarehouseTreeManager({ writable }: { writable: boolean }) {
     return root ? t(root.label) : group.name;
   }
 
-  const parents = groups.filter((group) => rootOf(group) !== null && depthOf(group) < 2);
+  const parents = groups.filter((group) => {
+    const rootId = rootOf(group);
+    return rootId !== null && visibleRoots.some((root) => root.id === rootId) && depthOf(group) < 2;
+  });
+
+  useEffect(() => {
+    if (parents.length > 0 && !parents.some((group) => group.id === parentId)) {
+      setParentId(ROOTS[0].id);
+    }
+  }, [parentId, parents]);
 
   async function reload() {
     await Promise.all([componentGroups.reload(), miscGroups.reload()]);
@@ -127,7 +142,9 @@ export function WarehouseTreeManager({ writable }: { writable: boolean }) {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">{t("总仓库包含三个固定分支。元件按“种类 → 封装”管理，耗材按“品牌 → 种类”管理，其他零件按“一级分类 → 二级分类”管理。")}</p>
+      <p className="text-sm text-muted-foreground">{t(filamentInventoryEnabled
+        ? "总仓库包含三个固定分支。元件按“种类 → 封装”管理，耗材按“品牌 → 种类”管理，其他零件按“一级分类 → 二级分类”管理。"
+        : "元件按“种类 → 封装”管理，其他零件按“一级分类 → 二级分类”管理。")}</p>
       {(error || componentGroups.error || miscGroups.error) ? <Alert variant="destructive"><AlertDescription>{error || componentGroups.error || miscGroups.error}</AlertDescription></Alert> : null}
       {message ? <Alert><AlertDescription>{message}</AlertDescription></Alert> : null}
       {writable ? <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={addGroup}>
@@ -139,7 +156,7 @@ export function WarehouseTreeManager({ writable }: { writable: boolean }) {
       </form> : <p className="text-sm text-muted-foreground">{t("当前只能查看分类。")}</p>}
       <div className="space-y-3">
         <div className="rounded-lg border bg-muted/30 px-3 py-2 font-semibold">{t("总仓库")}</div>
-        {ROOTS.map((root) => {
+        {visibleRoots.map((root) => {
           const rootGroup = groups.find((group) => group.id === root.id);
           return <div key={root.id} className="space-y-1">
             <div className="flex min-h-11 items-center gap-2 rounded-md border bg-card px-3">

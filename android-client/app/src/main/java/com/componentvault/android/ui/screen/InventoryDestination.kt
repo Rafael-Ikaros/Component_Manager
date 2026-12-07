@@ -22,3 +22,19 @@ internal enum class InventoryDestination(
     Movements(R.string.destination_movements, Icons.Outlined.SwapHoriz),
     Settings(R.string.destination_settings, Icons.Outlined.Settings),
 }
+
+internal enum class InventorySubTab(val destination: InventoryDestination, @StringRes val label: Int) {
+    Components(InventoryDestination.Inventory, R.string.navigation_component),
+    Filament(InventoryDestination.FilamentInventory, R.string.navigation_filament),
+    Parts(InventoryDestination.PartsInventory, R.string.navigation_parts),
+}
+
+internal val InventoryDestination.inventorySubTab: InventorySubTab?
+    get() = InventorySubTab.entries.firstOrNull { it.destination == this }
+
+internal val InventoryDestination.primaryDestination: InventoryDestination
+    get() = if (inventorySubTab == null) this else InventoryDestination.Inventory
+
+internal val primaryInventoryDestinations = listOf(
+    InventoryDestination.Overview, InventoryDestination.Inventory, InventoryDestination.Movements, InventoryDestination.Settings,
+)

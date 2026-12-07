@@ -28,6 +28,7 @@ internal class InventoryStateProjector(
 ) {
     private val allocationsByComponent by lazy { allocations.groupBy { it.componentId } }
     private val activeComponents by lazy { components.filterNot { it.deleted } }
+    private val lowStockComponentCount by lazy { activeComponents.count { it.isLowStock } }
     private val availableLocationIds by lazy {
         val activeComponentIds = activeComponents.mapTo(mutableSetOf()) { it.id }
         (locations.filterNot { it.deleted }.map { it.id } + activeComponents.map { it.location } +
@@ -35,7 +36,24 @@ internal class InventoryStateProjector(
             .filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() }
     }
 
-    private fun availablePackages(category: String?): List<String> = activeComponents
+    private val searchIndexes by lazy { activeComponents.associate { it.id to InventorySearch.index(it) } }
+    private val projectedItems by lazy { activeComponents.associate { it.id to listItem(it) } }
+    private val categories by lazy {
+        if (warehouseFilter.hasTree) {
+            (warehouseFilter.categories + if (activeComponents.any { it.id !in warehouseFilter.categoryByComponentId })
+                listOf("待分配分类") else emptyList()).distinct().sortedBy { it.lowercase() }
+        } else CategoryFilterSemantics.options(components.map { it.category })
+    }
+    private val packageOptions = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    fun prepare() {
+        searchIndexes.size
+        projectedItems.size
+        categories.size
+        availableLocationIds.size
+    }
+
+    private fun availablePackages(category: String?): List<String> = packageOptions.computeIfAbsent(category.orEmpty()) { activeComponents
         .asSequence()
         .filter { matchesCategory(it, category) }
         .map { it.packageName.trim() }
@@ -43,6 +61,7 @@ internal class InventoryStateProjector(
         .distinctBy { it.lowercase() }
         .sortedBy { it.lowercase() }
         .toList()
+    }
 
     fun changeCategory(current: InventoryFiltersUiState, category: String?): InventoryFiltersUiState {
         val selectedPackage = current.packageName?.takeIf { selected ->
@@ -88,16 +107,14 @@ internal class InventoryStateProjector(
         val filtered = filter(filters)
         val selected = filtered.firstOrNull { it.id == selectedComponentId }
         return InventoryScreenUiState(
-            totalComponentCount = components.count { !it.deleted },
+            totalComponentCount = activeComponents.size,
+            lowStockComponentCount = lowStockComponentCount,
             filters = filters,
-            availableCategories = if (warehouseFilter.hasTree) {
-                (warehouseFilter.categories + if (components.any { !it.deleted && it.id !in warehouseFilter.categoryByComponentId }) listOf("待分配分类") else emptyList())
-                    .distinct().sortedBy { it.lowercase() }
-            } else CategoryFilterSemantics.options(components.map { it.category }),
+            availableCategories = categories,
             availableLocations = availableLocationIds,
             availablePackages = availablePackages(filters.category),
             list = InventoryListUiState(
-                items = filtered.map(::listItem),
+                items = filtered.map { projectedItems.getValue(it.id) },
                 selectedComponentId = selected?.id,
             ),
             detail = detail(selected),
@@ -134,9 +151,9 @@ internal class InventoryStateProjector(
     }
 
     private fun filter(filters: InventoryFiltersUiState): List<ComponentRecord> {
+        val query = InventorySearch.prepare(filters.query)
         val filtered = activeComponents.filter { component ->
             val matchesLowStock = filters.stockFilter != InventoryStockFilter.LowStock || component.isLowStock
-            val matchesQuery = InventorySearch.matches(component, filters.query)
             val componentAllocations = allocationsByComponent[component.id].orEmpty()
             val matchesLocation = filters.locationId.isNullOrBlank() ||
                 (component.quantity == 0 && component.location == filters.locationId) ||
@@ -147,7 +164,8 @@ internal class InventoryStateProjector(
                 }
             val matchesPackage = filters.packageName.isNullOrBlank() ||
                 component.packageName.trim().equals(filters.packageName, ignoreCase = true)
-            matchesLowStock && matchesQuery && matchesCategory(component, filters.category) && matchesLocation && matchesPackage
+            matchesLowStock && matchesLocation && matchesPackage && matchesCategory(component, filters.category) &&
+                (query.terms.isEmpty() || InventorySearch.matches(searchIndexes.getValue(component.id), query))
         }
         return when (filters.sort) {
             InventorySortOption.UpdatedNewest -> filtered.sortedWith(

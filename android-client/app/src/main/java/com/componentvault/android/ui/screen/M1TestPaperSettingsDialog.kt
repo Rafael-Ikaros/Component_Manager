@@ -15,7 +15,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -182,7 +181,7 @@ private fun DecimalField(
     signed: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    VaultFormField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },

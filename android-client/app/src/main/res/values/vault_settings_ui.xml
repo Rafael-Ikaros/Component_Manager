@@ -1,0 +1,6 @@
+<resources>
+    <string name="settings_appearance_combined">Appearance and theme</string>
+    <string name="settings_appearance_preview">Preview</string>
+    <string name="settings_filament_tools_title">Filament inventory &amp; 3D print tools</string>
+    <string name="settings_filament_tools_hint">Show filament spools, RFID batch import, and 3D print quote tools; turning off keeps existing data</string>
+</resources>

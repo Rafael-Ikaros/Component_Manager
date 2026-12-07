@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_clear_search">清除搜索</string>
+    <string name="vault_clear_filter">清除该筛选</string>
+    <string name="vault_clear_all_filters">清除筛选</string>
+    <string name="vault_warehouse_segment">%1$s (%2$d)</string>
+    <string name="vault_inventory_tools">库存工具</string>
+    <string name="vault_total_stock_types">库存品种</string>
+    <string name="vault_warehouse_groups">仓库分类</string>
+    <string name="vault_scan_lookup">扫码查料</string>
+    <string name="vault_scan_movement">扫码出入库</string>
+    <string name="vault_bom_pick">BOM 配料</string>
+    <string name="typed_inventory_item_actions">更多操作</string>
+    <string name="vault_inventory_tab">库存</string>
+    <string name="vault_component_quantity">元件总数量</string>
+</resources>

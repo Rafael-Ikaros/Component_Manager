@@ -29,17 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -237,15 +234,10 @@ internal fun FilamentRfidBatchImportScreen(
         ) {
             Scaffold(
                 topBar = {
-                    TopAppBar(
-                        title = {
-                            Column {
-                                Text(text.get(R.string.feature_batch_rfid_import_370))
-                                Text(text.get(R.string.feature_scan_spools_skip_duplicates_import_together_371), style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        },
-                        navigationIcon = { TextButton(onClick = onDismiss, enabled = !importing) { Text(text.get(R.string.feature_back_155)) } },
+                    VaultCompactTopBar(
+                        title = text.get(R.string.feature_batch_rfid_import_370),
+                        subtitle = text.get(R.string.feature_scan_spools_skip_duplicates_import_together_371),
+                        onBack = { if (!importing) onDismiss() },
                         actions = {
                             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                                 Text(text.get(R.string.feature_value_spools_scanned_372, drafts.size), modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -297,7 +289,7 @@ internal fun FilamentRfidBatchImportScreen(
                     Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Card(
+                    VaultCard(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     ) {
@@ -413,7 +405,7 @@ private fun FilamentRfidBatchRow(
     onRemove: () -> Unit,
 ) {
     val text = rememberFeatureText()
-    Card(
+    VaultCard(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
@@ -469,18 +461,18 @@ private fun FilamentRfidBatchEditDialog(
         text = {
             Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text("RFID UID：${draft.tagUid}", style = MaterialTheme.typography.labelSmall)
-                OutlinedTextField(brand, { brand = it }, label = { Text(text.get(R.string.feature_brand_158)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(material, { material = it }, label = { Text(text.get(R.string.feature_material_type_399)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(colorName, { colorName = it }, label = { Text(text.get(R.string.feature_color_name_82)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(colorHex, { colorHex = it }, label = { Text(text.get(R.string.feature_primary_hex_color_400)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(colorStops, { colorStops = it }, label = { Text(text.get(R.string.feature_multicolor_hex_comma_separated_optional_401)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(initialWeight, { initialWeight = it }, label = { Text(text.get(R.string.feature_initial_net_weight_g_89)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(remainingWeight, { remainingWeight = it }, label = { Text(text.get(R.string.feature_remaining_weight_g_90)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(diameter, { diameter = it }, label = { Text(text.get(R.string.feature_diameter_mm_91)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(sku, { sku = it }, label = { Text(text.get(R.string.feature_filament_id_165)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(spoolWeight, { spoolWeight = it }, label = { Text(text.get(R.string.feature_empty_spool_weight_g_optional_93)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(minStock, { minStock = it }, label = { Text(text.get(R.string.feature_minimum_remaining_weight_g_94)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(note, { note = it }, label = { Text(text.get(R.string.feature_note_166)) }, modifier = Modifier.fillMaxWidth())
+                VaultFormField(brand, { brand = it }, label = { Text(text.get(R.string.feature_brand_158)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(material, { material = it }, label = { Text(text.get(R.string.feature_material_type_399)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(colorName, { colorName = it }, label = { Text(text.get(R.string.feature_color_name_82)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(colorHex, { colorHex = it }, label = { Text(text.get(R.string.feature_primary_hex_color_400)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(colorStops, { colorStops = it }, label = { Text(text.get(R.string.feature_multicolor_hex_comma_separated_optional_401)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(initialWeight, { initialWeight = it }, label = { Text(text.get(R.string.feature_initial_net_weight_g_89)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(remainingWeight, { remainingWeight = it }, label = { Text(text.get(R.string.feature_remaining_weight_g_90)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(diameter, { diameter = it }, label = { Text(text.get(R.string.feature_diameter_mm_91)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(sku, { sku = it }, label = { Text(text.get(R.string.feature_filament_id_165)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(spoolWeight, { spoolWeight = it }, label = { Text(text.get(R.string.feature_empty_spool_weight_g_optional_93)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(minStock, { minStock = it }, label = { Text(text.get(R.string.feature_minimum_remaining_weight_g_94)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                VaultFormField(note, { note = it }, label = { Text(text.get(R.string.feature_note_166)) }, modifier = Modifier.fillMaxWidth())
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         },

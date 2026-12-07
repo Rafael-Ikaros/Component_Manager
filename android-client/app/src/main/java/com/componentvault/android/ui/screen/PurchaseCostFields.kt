@@ -22,7 +22,7 @@ internal fun PurchaseCostFields(
         FilterChip(selected=!isUnit,onClick={onMode(false)},label={Text("购买总金额")})
         FilterChip(selected=isUnit,onClick={onMode(true)},label={Text("购买单价")})
     }
-    OutlinedTextField(text,onText,label={Text(if(isUnit) "购买单价（CNY）" else "购买总金额（CNY）")},supportingText={Text("留空成本未知；0 表示赠品。")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+    VaultFormField(text,onText,label={Text(if(isUnit) "购买单价（CNY）" else "购买总金额（CNY）")},supportingText={Text("留空成本未知；0 表示赠品。")},modifier=Modifier.fillMaxWidth(),singleLine=true)
     val number=text.toBigDecimalOrNull()
     if(showConversion && number!=null && quantity!=null && quantity>0) Text(if(isUnit) "折算总额（CNY）：${number.multiply(BigDecimal(quantity)).toPlainString()}" else "折算单价（CNY）：${number.divide(BigDecimal(quantity),16,RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()}")
 }

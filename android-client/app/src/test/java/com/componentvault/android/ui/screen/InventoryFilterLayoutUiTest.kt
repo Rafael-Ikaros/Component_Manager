@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
+import com.componentvault.android.model.InventoryFiltersUiState
 import com.componentvault.android.model.InventoryScreenUiState
 import com.componentvault.android.model.InventorySortOption
 import com.componentvault.android.model.StorageLocationRecord
@@ -34,7 +35,7 @@ class InventoryFilterLayoutUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun narrowPaneAtLargeFontShowsReachablePanelAndIndependentRemovableFilters() {
+    fun narrowPaneAtLargeFontKeepsTheDirectFiltersInOneScrollableRow() {
         val context: Application = RuntimeEnvironment.getApplication()
         val state = mutableStateOf(InventoryScreenUiState(
             availableLocations = listOf("A01", "B01"),
@@ -56,6 +57,7 @@ class InventoryFilterLayoutUiTest {
                                 onLocationChange = { state.value = state.value.copy(filters = state.value.filters.copy(locationId = it)) },
                                 onPackageChange = { state.value = state.value.copy(filters = state.value.filters.copy(packageName = it)) },
                                 onSortChange = {},
+                                onClearFilters = { state.value = state.value.copy(filters = InventoryFiltersUiState()) },
                             )
                         }
                     }
@@ -73,26 +75,31 @@ class InventoryFilterLayoutUiTest {
             .performTouchInput { click(Offset(width * 0.06f, center.y)) }
             .assertIsFocused()
 
-        compose.onNodeWithTag("inventory_filter_location").assertDoesNotExist()
-        compose.onNodeWithTag("inventory_filter_panel_button").assertIsDisplayed().performClick()
-        compose.onNodeWithTag("inventory_filter_panel").assertIsDisplayed()
-        compose.onNodeWithTag("inventory_filter_location").performClick()
+        val bar = compose.onNodeWithTag("inventory_filter_bar")
+        compose.onNodeWithTag("inventory_filter_panel_button").assertDoesNotExist()
+        val barBounds = bar.getUnclippedBoundsInRoot()
+        listOf("category", "location", "package", "sort").forEach { filter ->
+            val chip = compose.onNodeWithTag("inventory_filter_${filter}").performScrollTo().assertIsDisplayed()
+            val bounds = chip.getUnclippedBoundsInRoot()
+            assertTrue(bounds.top >= barBounds.top && bounds.bottom <= barBounds.bottom)
+        }
+        compose.onNodeWithTag("inventory_filter_location").performScrollTo().performClick()
         compose.onNodeWithText("Drawer (A01)").performClick()
-        compose.onNodeWithTag("inventory_filter_package").performClick()
+        compose.onNodeWithTag("inventory_filter_package").performScrollTo().performClick()
         compose.onNodeWithText("0603").performClick()
-        compose.onNodeWithText(context.getString(R.string.inventory_ui_filters_done)).performClick()
-        compose.onNodeWithTag("inventory_filter_panel").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals("A01", state.value.filters.locationId)
             assertEquals("0603", state.value.filters.packageName)
         }
-        compose.onNodeWithTag("inventory_remove_location").assertIsDisplayed()
-        compose.onNodeWithTag("inventory_remove_package").assertIsDisplayed().performClick()
-        compose.onNodeWithTag("inventory_remove_package").assertDoesNotExist()
+        compose.onNodeWithTag("inventory_filter_package").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.filter_package_all)).performClick()
         compose.runOnIdle {
             assertEquals("A01", state.value.filters.locationId)
             assertEquals(null, state.value.filters.packageName)
         }
+        compose.onNodeWithText(context.getString(R.string.vault_clear_all_filters))
+            .performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(null, state.value.filters.locationId) }
     }
 
     @Test
@@ -124,7 +131,7 @@ class InventoryFilterLayoutUiTest {
         openCategory()
         compose.onAllNodesWithText(context.getString(R.string.filter_category_all)).onLast().performClick()
         compose.runOnIdle { assertEquals(null, state.value.filters.category) }
-        compose.onNodeWithTag("inventory_filter_sort").performClick()
+        compose.onNodeWithTag("inventory_filter_sort").performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.sort_name)).performClick()
         compose.runOnIdle { assertEquals(InventorySortOption.Name, state.value.filters.sort) }
     }
