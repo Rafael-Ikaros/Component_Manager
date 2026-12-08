@@ -35,6 +35,53 @@ class ComponentLocationEditTest {
     }
 
     @Test
+    fun newManualComponentUsesSelectedPhysicalLocationAndRemembersIt() = runBlocking {
+        val location = "manual-bin"
+        addLocation(location, "Manual bin")
+        val result = repository.saveComponent(manualDraft("MANUAL-LOCATION", " $location "), useSelectedLocation = true)
+
+        assertTrue(result.isSuccess, result.message)
+        val component = repository.loadComponents().single()
+        assertEquals(location, component.location)
+        assertEquals(mapOf(location to 10), allocations(component.id))
+        assertEquals(location, repository.loadAppPreferences().lastImportLocation)
+    }
+
+    @Test
+    fun invalidExplicitManualLocationRejectsSaveAndPreservesRememberedLocation() = runBlocking {
+        val previousLocation = "previous-bin"
+        addLocation(previousLocation, "Previous bin")
+        repository.rememberLastImportLocation(previousLocation)
+        val result = repository.saveComponent(manualDraft("MANUAL-INVALID", "missing-bin"), useSelectedLocation = true)
+
+        assertFalse(result.isSuccess)
+        assertTrue(repository.loadComponents().isEmpty())
+        assertEquals(previousLocation, repository.loadAppPreferences().lastImportLocation)
+    }
+
+    @Test
+    fun directManualSaveUsesActiveLocationAndFallsBackForUnknownLegacyName() = runBlocking {
+        val location = "manual-bin"
+        addLocation(location, "Manual bin")
+        assertTrue(repository.saveComponent(manualDraft("MANUAL-DIRECT", location)).isSuccess)
+        assertTrue(repository.saveComponent(manualDraft("MANUAL-LEGACY", "old location name")).isSuccess)
+
+        val components = repository.loadComponents().associateBy { it.sku }
+        val direct = components.getValue("MANUAL-DIRECT")
+        val legacy = components.getValue("MANUAL-LEGACY")
+        assertEquals(location, direct.location)
+        assertEquals(mapOf(location to 10), allocations(direct.id))
+        assertTrue(legacy.location.isNotBlank() && legacy.location != "old location name")
+        assertEquals(mapOf(legacy.location to 10), allocations(legacy.id))
+        assertEquals(location, repository.loadAppPreferences().lastImportLocation)
+    }
+
+    private fun manualDraft(sku: String, location: String) = ComponentDraft(
+        sku = sku, name = "Part", category = "IC", packageName = "SOT-23",
+        location = location, description = "", quantity = 10, minStock = 0,
+    )
+
+    @Test
     fun changingPackageClassificationKeepsPhysicalAllocationsAndHistory() = runBlocking {
         val draft = ComponentDraft(
             sku = "LOCATION-EDIT", name = "Part", category = "IC", packageName = "SOT-23",

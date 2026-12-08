@@ -76,6 +76,7 @@ internal fun ComponentEditorSurface(
     editingId: String? = existing?.id,
     expectedUpdatedAt: String? = existing?.updatedAt,
     photoFirst: Boolean = false,
+    suggestedImportLocation: String = "",
 ) {
     val strings = vaultStrings()
     val isEditing = editingId != null
@@ -108,6 +109,13 @@ internal fun ComponentEditorSurface(
     fun valuationUnit(text: String): String? = com.componentvault.android.data.InventoryCost.text(com.componentvault.android.data.InventoryCost.decimal(text)?.let { if (valuationIsTotal) it.divide(java.math.BigDecimal(quantityText.toInt()), 16, java.math.RoundingMode.HALF_EVEN) else it })
     var valuationText by rememberSaveable(stateKey) { mutableStateOf((initialDraft?.purchaseAmount ?: initialDraft?.valuationUnitCost).orEmpty()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var selectedLocation by rememberSaveable(stateKey) {
+        mutableStateOf(
+            initialDraft?.location?.takeIf(String::isNotBlank)
+                ?: suggestedImportLocation.takeIf { id -> storageLocations.any { it.id == id && !it.deleted } }
+                .orEmpty(),
+        )
+    }
 
     val componentKinds = availableCategories.filterNot { it == "待分配分类" }.distinct()
     val packageLocations = remember(category, storageLocations) {
@@ -148,7 +156,7 @@ internal fun ComponentEditorSurface(
                 name = name,
                 category = category,
                 packageName = packageName,
-                location = resolvedLocation.orEmpty(),
+                location = if (isEditing) resolvedLocation.orEmpty() else selectedLocation,
                 description = description,
                 quantityText = quantityText,
                 minStockText = minStockText,
@@ -174,7 +182,7 @@ internal fun ComponentEditorSurface(
                 name = name,
                 category = category,
                 packageName = packageName,
-                location = resolvedLocation.orEmpty(),
+                location = if (isEditing) resolvedLocation.orEmpty() else selectedLocation,
                 description = description,
                 quantityText = quantityText,
                 minStockText = minStockText,
@@ -279,12 +287,28 @@ internal fun ComponentEditorSurface(
         }
         item {
             SettingsFormSection(title = strings.forms.componentStorageTitle) {
-                Text(
-                    resolvedLocation?.let { selectedId ->
-                        "自动入库位置：${storageLocations.firstOrNull { it.id == selectedId }?.name.orEmpty()}"
-                    } ?: "入库位置根据上方元件种类和封装自动匹配。",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                if (isEditing) {
+                    ValueBlock(
+                        label = stringResource(R.string.filter_location_label),
+                        value = displayLocationName(existing?.location.orEmpty(), storageLocations, strings.common.labelNotConfigured),
+                    )
+                    Text(
+                        stringResource(R.string.manual_storage_edit_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Box(Modifier.fillMaxWidth().testTag("component_editor_location")) {
+                        GeneralImportLocationPicker(selectedLocation, { selectedLocation = it }, storageLocations)
+                    }
+                    val automaticLocation = storageLocations.firstOrNull { it.id == resolvedLocation }?.name
+                    val hint = when {
+                        selectedLocation.isNotBlank() -> stringResource(R.string.manual_storage_selected_hint)
+                        automaticLocation != null -> stringResource(R.string.manual_storage_auto_preview, automaticLocation)
+                        else -> stringResource(R.string.manual_storage_auto_hint)
+                    }
+                    Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (!photoFirst) ComponentPhotoEditor(description, { description = it }, session = photoSession)
                 if (!compactEdit) {
                     SettingsTextField(
@@ -527,6 +551,7 @@ internal fun MovementEntryFields(
     sourceQuantities: Map<String, Int> = emptyMap(),
     stockError: String? = null,
     sourceMessage: String? = null,
+    onQuantityChange: (String) -> Unit = { onStateChange(state.copy(quantityText = it, errorMessage = null)) },
 ) {
     val strings = vaultStrings()
     SettingsFormSection(title = strings.forms.movementEntryTitle) {
@@ -552,14 +577,15 @@ internal fun MovementEntryFields(
         }
         QuantityInputField(
             value = state.quantityText,
-            onValueChange = {
-                onStateChange(state.copy(quantityText = it, errorMessage = null))
-            },
+            onValueChange = onQuantityChange,
             modifier = Modifier.fillMaxWidth(),
             label = strings.common.fieldQuantity,
             minimum = if (state.movementType == "adjustment") Int.MIN_VALUE else 1,
             skipZero = state.movementType == "adjustment",
         )
+        if (state.movementType == "transfer") {
+            TransferQuantityShortcuts(sourceQuantities[state.locationId] ?: 0, onQuantityChange)
+        }
         (state.errorMessage ?: stockError)?.takeIf { it.isNotBlank() }?.let { message ->
             Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
@@ -596,6 +622,24 @@ internal fun MovementEntryFields(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TransferQuantityShortcuts(
+    available: Int,
+    onQuantityChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (available <= 0) return
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextButton(onClick = { onQuantityChange("1") }, modifier = Modifier.testTag("transfer_qty_one")) {
+            Text(stringResource(R.string.transfer_set_one))
+        }
+        TextButton(onClick = { onQuantityChange(available.toString()) }, modifier = Modifier.testTag("transfer_qty_all")) {
+            Text(stringResource(R.string.transfer_set_all, available))
+        }
     }
 }
 
@@ -667,6 +711,8 @@ internal fun MovementEditorSurface(
     allocations: List<ComponentAllocationRecord> = emptyList(),
 ) {
     var reviewing by rememberSaveable(selectedComponentId, initialMovementType) { mutableStateOf(false) }
+    var transferQuantityOverride by rememberSaveable(selectedComponentId, initialMovementType) { mutableStateOf<String?>(null) }
+    var reviewedTransferQuantity by rememberSaveable(selectedComponentId, initialMovementType) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val leave = {
         if (!saving) {
@@ -702,10 +748,15 @@ internal fun MovementEditorSurface(
         sourceLocations.firstOrNull { it.id == selectedComponent?.location }?.id
             ?: if (requiresStock) sourceLocations.maxByOrNull { quantities[it.id] ?: 0 }?.id.orEmpty() else ""
     }
-    val stateWithSource = editorState.copy(locationId = sourceId)
     val sourceIsValid = sourceLocations.any { it.id == sourceId }
     val available = quantities[sourceId] ?: 0
-    val quantity = editorState.quantityText.toIntOrNull()
+    val isTransfer = editorState.movementType == "transfer"
+    val effectiveQuantity = if (isTransfer) {
+        reviewedTransferQuantity.takeIf { reviewing } ?: transferQuantityOverride
+            ?: available.takeIf { it > 0 }?.toString().orEmpty()
+    } else editorState.quantityText
+    val stateWithSource = editorState.copy(locationId = sourceId, quantityText = effectiveQuantity)
+    val quantity = effectiveQuantity.toIntOrNull()
     val requested = when {
         quantity == null -> 0L
         requiresStock -> quantity.toLong()
@@ -743,9 +794,11 @@ internal fun MovementEditorSurface(
                 selectedComponentId = selectedComponent?.id,
                 state = stateWithSource,
             ).onSuccess { draft ->
-                editorState = stateWithSource.copy(errorMessage = null)
-                if (!reviewing) reviewing = true
-                else {
+                editorState = editorState.copy(locationId = sourceId, errorMessage = null)
+                if (!reviewing) {
+                    reviewedTransferQuantity = effectiveQuantity.takeIf { isTransfer }
+                    reviewing = true
+                } else {
                     saving = true
                     onSave(draft) { result ->
                         saving = false
@@ -776,7 +829,7 @@ internal fun MovementEditorSurface(
                     movementType = editorState.movementType,
                     location = from,
                     destination = to,
-                    quantity = editorState.quantityText,
+                    quantity = effectiveQuantity,
                     reason = editorState.reason,
                     note = editorState.note,
                     locationQuantity = available,
@@ -812,6 +865,7 @@ internal fun MovementEditorSurface(
                                 DropdownMenuItem(
                                     text = { Text("${component.name} (${component.sku})") },
                                     onClick = {
+                                        if (component.id != selectedComponent?.id) transferQuantityOverride = null
                                         chosenComponentId = component.id
                                         componentMenuExpanded = false
                                         editorState = editorState.copy(locationId = "", errorMessage = null)
@@ -826,7 +880,7 @@ internal fun MovementEditorSurface(
                         ValueBlock(label = strings.common.fieldSku, value = component.sku)
                         ValueBlock(label = strings.common.fieldCategory, value = localizedCategoryLabel(component.category))
                         ValueBlock(label = strings.common.fieldPackage, value = component.packageName)
-                        ValueBlock(label = strings.common.fieldLocation, value = displayLocationName(
+                        ValueBlock(label = stringResource(R.string.filter_location_label), value = displayLocationName(
                             component.location, storageLocations, strings.common.labelNotConfigured,
                         ))
                         ValueBlock(
@@ -853,7 +907,7 @@ internal fun MovementEditorSurface(
         item {
             MovementEntryFields(
                 state = stateWithSource,
-                onStateChange = { editorState = it },
+                onStateChange = { editorState = it.copy(quantityText = editorState.quantityText) },
                 storageLocations = activeLocations,
                 sourceLocations = sourceLocations,
                 sourceQuantities = if (requiresStock || editorState.movementType == "adjustment") {
@@ -861,6 +915,13 @@ internal fun MovementEditorSurface(
                 } else emptyMap(),
                 stockError = stockError,
                 sourceMessage = sourceMessage,
+                onQuantityChange = { value ->
+                    if (isTransfer) transferQuantityOverride = value
+                    editorState = editorState.copy(
+                        quantityText = if (isTransfer) editorState.quantityText else value,
+                        errorMessage = null,
+                    )
+                },
             )
         }
     }

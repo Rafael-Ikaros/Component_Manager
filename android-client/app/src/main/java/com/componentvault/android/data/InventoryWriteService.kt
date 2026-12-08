@@ -30,7 +30,10 @@ internal class InventoryWriteService(
     private val databaseHelper: InventoryDatabaseHelper,
     private val catalogService: InventoryImportCatalog,
 ) {
-    suspend fun saveComponent(draft: ComponentDraft): OperationResult = withContext(Dispatchers.IO) {
+    suspend fun saveComponent(
+        draft: ComponentDraft,
+        useSelectedLocation: Boolean = false,
+    ): OperationResult = withContext(Dispatchers.IO) {
         try {
             validateComponentDraft(draft)
             var componentId: String? = null
@@ -38,7 +41,7 @@ internal class InventoryWriteService(
             databaseHelper.writableDatabase.use { db ->
                 db.beginTransaction()
                 try {
-                    componentId = upsertComponent(db, draft)
+                    componentId = upsertComponent(db, draft, useSelectedLocation = useSelectedLocation)
                     InventoryClassificationService.classifyUnassigned(db, listOf(componentId!!))
                     db.setTransactionSuccessful()
                 } finally {
@@ -543,12 +546,15 @@ internal class InventoryWriteService(
                             line.quantity,
                         )
                     }
+                    val transferReason = text(
+                        if (lines.size == 1) R.string.movement_type_transfer else R.string.batch_transfer_reason,
+                    )
                     applyMovementDrafts(db, lines.map { line ->
                         MovementEntryDraft(
                             componentId = line.componentId,
                             movementType = "transfer",
                             quantity = line.quantity,
-                            reason = text(R.string.batch_transfer_reason),
+                            reason = transferReason,
                             note = "",
                             locationId = source,
                             destinationLocationId = destination,
@@ -569,6 +575,7 @@ internal class InventoryWriteService(
         db: SQLiteDatabase,
         draft: ComponentDraft,
         useImportLocation: Boolean = false,
+        useSelectedLocation: Boolean = false,
     ): String {
         val existingComponent = draft.id?.let { getComponentById(db, it) }
         if (draft.id != null) {
@@ -599,14 +606,20 @@ internal class InventoryWriteService(
             now = updatedAt,
             enqueueChanges = true,
         )
-        val requestedLocation = draft.location.trim().takeIf { useImportLocation && it.isNotBlank() }
-        val changeAllocation = existingComponent == null || draft.quantity != oldTotal ||
-            (requestedLocation != null && requestedLocation != existingComponent.location)
-        val locationId = requestedLocation?.also { id ->
-            check(db.rawQuery("SELECT 1 FROM storage_locations WHERE id=? AND deleted=0", arrayOf(id)).use { it.moveToFirst() }) {
+        val requestedLocation = draft.location.trim().takeIf { it.isNotBlank() }
+        val selectedLocation = requestedLocation?.takeIf { useImportLocation || existingComponent == null }?.let { id ->
+            val active = db.rawQuery(
+                "SELECT 1 FROM storage_locations WHERE id = ? AND deleted = 0",
+                arrayOf(id),
+            ).use { it.moveToFirst() }
+            check(active || !(useImportLocation || useSelectedLocation)) {
                 "所选导入库位已失效，请重新选择。"
             }
-        } ?: existingComponent?.location ?: packageLocationId
+            id.takeIf { active }
+        }
+        val locationId = selectedLocation ?: existingComponent?.location ?: packageLocationId
+        val changeAllocation = existingComponent == null || draft.quantity != oldTotal ||
+            locationId != existingComponent.location
         if (changeAllocation) {
             require(locationId.isNotBlank()) { "库存调整需要选择物理库位。" }
             ensureStorageLocation(db, locationId, updatedAt)

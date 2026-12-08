@@ -13,4 +13,11 @@
     <string name="typed_inventory_item_actions">更多操作</string>
     <string name="vault_inventory_tab">库存</string>
     <string name="vault_component_quantity">元件总数量</string>
+    <string name="transfer_set_one">设为 1</string>
+    <string name="transfer_set_all">全部 (%1$d)</string>
+    <string name="manual_storage_auto_action">按元件种类和封装自动分配</string>
+    <string name="manual_storage_selected_hint">入库至所选物理库位，元件仍按种类和封装归类。</string>
+    <string name="manual_storage_auto_hint">未选物理库位时，按元件种类和封装自动分配。</string>
+    <string name="manual_storage_auto_preview">未选物理库位时，自动分配至 %1$s。</string>
+    <string name="manual_storage_edit_hint">要调整物理库位，请使用「转移」。</string>
 </resources>

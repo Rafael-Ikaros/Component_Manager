@@ -210,7 +210,7 @@
     <string name="component_form_basic_title">Basic identification</string>
     <string name="component_form_basic_subtitle">Used for quick search and location lookup.</string>
     <string name="component_form_stock_title">Stock threshold</string>
-    <string name="component_form_storage_title">Package and notes</string>
+    <string name="component_form_storage_title">Storage and notes</string>
     <string name="movement_form_scope_title">Movement scope</string>
     <string name="movement_form_scope_subtitle">Select the component and movement type before entering quantity.</string>
     <string name="movement_form_entry_title">Movement details</string>

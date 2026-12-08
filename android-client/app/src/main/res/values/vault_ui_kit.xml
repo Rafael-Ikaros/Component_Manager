@@ -13,4 +13,11 @@
     <string name="typed_inventory_item_actions">More actions</string>
     <string name="vault_inventory_tab">Inventory</string>
     <string name="vault_component_quantity">Component quantity</string>
+    <string name="transfer_set_one">Set to 1</string>
+    <string name="transfer_set_all">All (%1$d)</string>
+    <string name="manual_storage_auto_action">Assign by component category and package</string>
+    <string name="manual_storage_selected_hint">Receive into the selected physical location. Category and package still classify the component.</string>
+    <string name="manual_storage_auto_hint">Leave the physical location blank to assign by component category and package.</string>
+    <string name="manual_storage_auto_preview">Leave the physical location blank to assign to %1$s.</string>
+    <string name="manual_storage_edit_hint">Use Transfer to move stock to a different physical location.</string>
 </resources>

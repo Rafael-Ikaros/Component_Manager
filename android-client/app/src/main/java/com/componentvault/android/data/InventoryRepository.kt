@@ -438,7 +438,17 @@ class InventoryRepository(
         preferences.edit().putString(KEY_LAST_IMPORT_LOCATION, location.trim()).apply()
     }
 
-    suspend fun saveComponent(draft: ComponentDraft): OperationResult = writeService.saveComponent(draft)
+    suspend fun saveComponent(draft: ComponentDraft, useSelectedLocation: Boolean = false): OperationResult {
+        val result = writeService.saveComponent(draft, useSelectedLocation)
+        val requestedLocation = draft.location.trim()
+        if (result.isSuccess && draft.id == null && requestedLocation.isNotEmpty()) {
+            // A direct caller may supply a legacy name and fall back to the package leaf.
+            if (useSelectedLocation || loadStorageLocations().any { it.id == requestedLocation }) {
+                rememberLastImportLocation(requestedLocation)
+            }
+        }
+        return result
+    }
 
     suspend fun saveImportedComponent(
         draft: ComponentDraft,

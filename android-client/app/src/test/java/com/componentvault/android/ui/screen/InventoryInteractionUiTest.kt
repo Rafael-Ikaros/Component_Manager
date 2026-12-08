@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
@@ -15,9 +17,11 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -32,6 +36,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipe
 import com.componentvault.android.R
+import com.componentvault.android.data.InventoryRepository
+import com.componentvault.android.model.StorageLocationSaveIntent
+import kotlinx.coroutines.runBlocking
 import com.componentvault.android.model.ComponentAllocationRecord
 import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.ComponentDraft
@@ -422,6 +429,53 @@ class InventoryInteractionUiTest {
     }
 
     @Test
+    fun manualTransferDefaultsToSourceStockUntilUserSetsQuantity() {
+        val part = ComponentRecord(item.id, item.sku, item.name, item.category, item.packageName,
+            "A", "", 23, 0, item.updatedAt, false)
+        val from = listOf(StorageLocationRecord("A", "Shelf A", ""), StorageLocationRecord("B", "Shelf B", ""))
+        setInventoryContent {
+            MaterialTheme {
+                MovementEditorSurface(
+                    components = listOf(part), selectedComponentId = part.id, layoutMode = compactMode,
+                    initialMovementType = "transfer", storageLocations = from,
+                    allocations = listOf(ComponentAllocationRecord(part.id, "A", "Shelf A", 4),
+                        ComponentAllocationRecord(part.id, "B", "Shelf B", 19)),
+                    onDismiss = {}, onSave = { _, _ -> error("This case does not submit a movement") },
+                )
+            }
+        }
+        val fields = compose.onNodeWithTag("component_editor_fields")
+        val quantity = compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.field_quantity)))
+        fun assertQuantity(value: String) {
+            fields.performScrollToNode(hasSetTextAction() and hasText(context.getString(R.string.field_quantity)))
+            quantity.assertTextContains(value)
+        }
+        fun changeSource(previous: String, previousStock: Int, next: String, nextStock: Int) {
+            val current = context.getString(R.string.movement_location_with_stock, previous, previousStock)
+            fields.performScrollToNode(hasText(current))
+            compose.onNodeWithText(current).performClick()
+            compose.onNodeWithText(context.getString(R.string.movement_location_with_stock, next, nextStock)).performClick()
+        }
+
+        assertQuantity("4")
+        changeSource("Shelf A", 4, "Shelf B", 19)
+        assertQuantity("19")
+
+        fields.performScrollToNode(hasTestTag("transfer_qty_one"))
+        compose.onNodeWithTag("transfer_qty_one").performClick()
+        assertQuantity("1")
+        changeSource("Shelf B", 19, "Shelf A", 4)
+        assertQuantity("1")
+
+        fields.performScrollToNode(hasTestTag("transfer_qty_all"))
+        compose.onNodeWithTag("transfer_qty_all").performClick()
+        assertQuantity("4")
+        quantity.performTextReplacement("2")
+        changeSource("Shelf A", 4, "Shelf B", 19)
+        assertQuantity("2")
+    }
+
+    @Test
     fun searchStaysInlineAndResultsRemainVisibleWhileTyping() {
         val query = mutableStateOf("")
         setInventoryContent {
@@ -517,6 +571,95 @@ class InventoryInteractionUiTest {
     }
 
     @Test
+    fun quickTransferQuantityFollowsSourceUntilExplicitlySet() {
+        setTransferInventory()
+        compose.onNodeWithTag("inventory_reveal_card").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("inventory_quick_transfer").performClick()
+        compose.onNodeWithText(context.getString(R.string.inventory_quick_transfer)).assertIsDisplayed()
+
+        val quantity = compose.onNode(inTransferFields() and hasSetTextAction())
+        val review = compose.onNodeWithText(context.getString(R.string.batch_transfer_review))
+        assertTransferQuantity("4")
+        changeTransferSource("Shelf A", "Shelf B")
+        assertTransferQuantity("6")
+
+        compose.onNodeWithTag("transfer_qty_all").performScrollTo().performClick()
+        changeTransferSource("Shelf B", "Shelf A")
+        assertTransferQuantity("6")
+        review.assertIsNotEnabled()
+
+        compose.onNodeWithTag("transfer_qty_one").performScrollTo().performClick()
+        changeTransferSource("Shelf A", "Shelf B")
+        assertTransferQuantity("1")
+        review.assertIsEnabled()
+
+        quantity.performScrollTo().performTextReplacement("")
+        changeTransferSource("Shelf B", "Shelf A")
+        assertTransferQuantity("")
+        review.assertIsNotEnabled()
+    }
+
+    @Test
+    fun batchTransferKeepsManualQuantityWhileUntouchedLineFollowsSource() {
+        val second = item.copy(id = "part-2", sku = "C-200", name = "Resistor")
+        setTransferInventory(listOf(item, second))
+        compose.onNodeWithText(context.getString(R.string.inventory_ui_select)).performClick()
+        compose.onNodeWithText(item.name).performScrollTo().performClick()
+        compose.onNodeWithText(second.name).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.batch_transfer_select)).performClick()
+        compose.onNodeWithText(context.getString(R.string.batch_transfer_title)).assertIsDisplayed()
+
+        compose.onNode(transferQuantity("4")).performScrollTo().performTextReplacement("3")
+        assertTransferQuantity("7")
+        changeTransferSource("Shelf A", "Shelf B")
+        assertTransferQuantity("3")
+        assertTransferQuantity("9")
+        compose.onNodeWithText(context.getString(R.string.batch_transfer_review)).assertIsEnabled()
+    }
+
+    private fun setTransferInventory(items: List<InventoryListItemUiState> = listOf(item)) {
+        val shelfA = StorageLocationRecord("A", "Shelf A", "")
+        val shelfB = StorageLocationRecord("B", "Shelf B", "")
+        setInventoryContent {
+            MaterialTheme {
+                InventoryContent(
+                    contentPadding = PaddingValues(),
+                    uiState = InventoryScreenUiState(
+                        list = InventoryListUiState(items = items),
+                        storageLocations = listOf(shelfA, shelfB),
+                        allocations = items.flatMapIndexed { index, part ->
+                            listOf(
+                                ComponentAllocationRecord(part.id, shelfA.id, shelfA.name, 4 + index * 3),
+                                ComponentAllocationRecord(part.id, shelfB.id, shelfB.name, 6 + index * 3),
+                            )
+                        },
+                    ),
+                    statusMessage = "", layoutMode = compactMode,
+                    onQueryChange = {}, onStockFilterChange = {}, onCategoryChange = {},
+                    onLocationChange = {}, onSortChange = {}, onSelectComponent = {},
+                    onOpenComponentDetail = {}, onImportComponent = {}, onGenerateLabel = {},
+                    onEditComponent = {}, onRequestDeleteComponent = {}, onRecordMovement = {},
+                    onBatchTransfer = { _, _, _, _ -> error("Review must not submit a transfer") },
+                )
+            }
+        }
+    }
+
+    private fun changeTransferSource(currentName: String, nextName: String) {
+        compose.onNode(inTransferFields() and hasText(currentName)).performScrollTo().performClick()
+        compose.onNode(hasAnyAncestor(isPopup()) and hasText(nextName, substring = true)).performClick()
+    }
+
+    private fun inTransferFields() = hasAnyAncestor(hasTestTag("component_editor_fields"))
+
+    private fun transferQuantity(value: String) = inTransferFields() and hasSetTextAction() and
+        SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(value))
+
+    private fun assertTransferQuantity(value: String) {
+        compose.onNode(transferQuantity(value)).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun transferReviewKeepsConfirmVisibleAndSubmitsReviewedLines() {
         var submitted = 0
         val locations = listOf(
@@ -539,6 +682,10 @@ class InventoryInteractionUiTest {
                 )
             }
         }
+        compose.onNodeWithTag("transfer_qty_one").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).assertTextContains("1")
+        compose.onNodeWithTag("transfer_qty_all").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).assertTextContains("10")
         compose.onNodeWithText(context.getString(R.string.batch_transfer_review)).performClick()
         compose.onNodeWithTag("transfer_confirm").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, submitted) }
@@ -620,6 +767,70 @@ class InventoryInteractionUiTest {
             assertEquals(packageBId, saved?.location)
         }
     }
+    @Test
+    fun newComponentPrefersRecentLocationAndSupportsSelectingAndClearingIt() {
+        val locations = seedManualLocations()
+        var saved: ComponentDraft? = null
+        setInventoryContent {
+            MaterialTheme {
+                ComponentEditorSurface(
+                    existing = null,
+                    initialDraft = ComponentDraft(sku = "MANUAL-1", name = "New part", category = "Widget",
+                        packageName = "0805", location = "", description = "", quantity = 2, minStock = 0),
+                    storageLocations = locations, suggestedImportLocation = "MANUAL-A",
+                    layoutMode = compactMode, onDismiss = {},
+                    onSave = { draft, _ -> saved = draft },
+                )
+            }
+        }
+        val fields = compose.onNodeWithTag("component_editor_fields")
+        fields.performScrollToNode(hasText("Physical shelf A"))
+        compose.onNodeWithText("Physical shelf A").performClick()
+        compose.onNodeWithText("Physical shelf B").performClick()
+        compose.onNodeWithText(context.getString(R.string.action_save)).performClick()
+        compose.runOnIdle { assertEquals("MANUAL-B", saved?.location) }
+
+        val automatic = context.getString(R.string.manual_storage_auto_action)
+        fields.performScrollToNode(hasText(automatic))
+        compose.onNodeWithText(automatic).performClick()
+        compose.onNodeWithText(context.getString(R.string.action_save)).performClick()
+        compose.runOnIdle { assertEquals("", saved?.location) }
+    }
+
+    @Test
+    fun newComponentKeepsLocationCarriedFromImportInsteadOfRecentLocation() {
+        val locations = seedManualLocations()
+        var saved: ComponentDraft? = null
+        setInventoryContent {
+            MaterialTheme {
+                ComponentEditorSurface(
+                    existing = null,
+                    initialDraft = ComponentDraft(sku = "IMPORT-DRAFT-1", name = "Imported draft", category = "Widget",
+                        packageName = "0805", location = "MANUAL-B", description = "", quantity = 2, minStock = 0),
+                    storageLocations = locations, suggestedImportLocation = "MANUAL-A",
+                    layoutMode = compactMode, onDismiss = {},
+                    onSave = { draft, _ -> saved = draft },
+                )
+            }
+        }
+        compose.onNodeWithTag("component_editor_fields").performScrollToNode(hasText("Physical shelf B"))
+        compose.onNodeWithText("Physical shelf B").assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.action_save)).performClick()
+        compose.runOnIdle { assertEquals("MANUAL-B", saved?.location) }
+    }
+
+    private fun seedManualLocations(): List<StorageLocationRecord> = runBlocking {
+        val repository = InventoryRepository(context)
+        val locations = listOf(
+            StorageLocationRecord("MANUAL-A", "Physical shelf A", item.updatedAt),
+            StorageLocationRecord("MANUAL-B", "Physical shelf B", item.updatedAt),
+        )
+        for (location in locations) {
+            assertTrue(repository.saveStorageLocation(location.id, location.name, StorageLocationSaveIntent.Create).isSuccess)
+        }
+        locations
+    }
+
     private val compactMode = InventoryLayoutMode(
         widthClass = InventoryWidthClass.Compact,
         supportsListDetail = false,

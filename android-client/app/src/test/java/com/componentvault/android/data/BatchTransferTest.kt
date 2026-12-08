@@ -48,6 +48,7 @@ class BatchTransferTest {
         assertEquals(0, allocation(second, sourceLocationId))
         assertEquals(3, allocation(second, destinationLocationId))
         assertEquals(2, scalar("SELECT COUNT(*) FROM stock_movements WHERE movement_type = 'transfer'"))
+        assertEquals(2, transferMovementCount(R.string.batch_transfer_reason))
         assertEquals(5, repository.loadComponents().first { it.id == first }.quantity)
     }
 
@@ -103,6 +104,7 @@ class BatchTransferTest {
         val sourceLocationId = componentLocation(component)
         val transfer = repository.transferComponentsBatch(sourceLocationId, destinationLocationId, listOf(line(component, 103)))
         assertTrue(transfer.isSuccess, transfer.message)
+        assertEquals(1, transferMovementCount(R.string.movement_type_transfer))
         assertEquals(sourceLocationId, repository.loadComponents().first { it.id == component }.location)
         val draft = MovementEntryDraft(
             componentId = component, movementType = "outbound", quantity = 2,
@@ -172,6 +174,11 @@ class BatchTransferTest {
     private fun allocation(componentId: String, locationId: String): Int = query(
         "SELECT COALESCE((SELECT quantity FROM component_allocations WHERE component_id = ? AND location_id = ?), 0)",
         arrayOf(componentId, locationId),
+    )
+
+    private fun transferMovementCount(reason: Int): Int = query(
+        "SELECT COUNT(*) FROM stock_movements WHERE movement_type = 'transfer' AND reason = ?",
+        arrayOf(context.getString(reason)),
     )
 
     private fun scalar(sql: String): Int = query(sql, emptyArray())

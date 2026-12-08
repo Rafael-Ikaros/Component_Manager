@@ -807,6 +807,7 @@ internal fun ComponentVaultApp(
             expectedUpdatedAt = componentEditorExpectedUpdatedAt,
             photoFirst = componentEditorPhotoFirst,
             initialDraft = componentEditorInitialDraft,
+            suggestedImportLocation = uiState.appPreferences.suggestedImportLocation,
             availableCategories = uiState.inventory.availableCategories,
             storageLocations = uiState.inventory.storageLocations,
             layoutMode = layoutMode,
@@ -930,6 +931,7 @@ internal fun ComponentEditorRoute(
     editingId: String? = existing?.id,
     expectedUpdatedAt: String? = existing?.updatedAt,
     photoFirst: Boolean = false,
+    suggestedImportLocation: String = "",
 ) {
     if (visible && !scannerVisible) {
         ComponentEditorSurface(
@@ -938,6 +940,7 @@ internal fun ComponentEditorRoute(
             expectedUpdatedAt = expectedUpdatedAt,
             photoFirst = photoFirst,
             initialDraft = initialDraft,
+            suggestedImportLocation = suggestedImportLocation,
             availableCategories = availableCategories,
             storageLocations = storageLocations,
             layoutMode = layoutMode,

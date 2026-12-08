@@ -64,7 +64,7 @@ internal fun GeneralImportLocationPicker(
         ImportLocationMenu(value, locations, onValueChange = onValueChange)
         if (value.isNotBlank()) {
             TextButton(onClick = { onValueChange("") }, modifier = Modifier.fillMaxWidth()) {
-                Text("按元件种类和封装自动分配")
+                Text(stringResource(R.string.manual_storage_auto_action))
             }
         }
         TextButton(onClick = {

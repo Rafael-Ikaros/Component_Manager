@@ -263,7 +263,10 @@ class InventoryViewModel(
     ) {
         viewModelScope.launch {
             uiState = uiState.copy(isBusy = true)
-            val result = repository.saveComponent(draft)
+            val result = repository.saveComponent(
+                draft,
+                useSelectedLocation = draft.id == null && draft.location.isNotBlank(),
+            )
             reloadState(
                 statusMessage = result.message,
                 preferredSelectedComponentId = result.entityId,

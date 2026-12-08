@@ -643,7 +643,7 @@ internal object PreviewComponentVaultStrings {
             componentBasicTitle = "\u57FA\u672C\u8BC6\u522B",
             componentBasicSubtitle = "\u7528\u4E8E\u5FEB\u901F\u641C\u7D22\u548C\u5B9A\u4F4D\u5143\u4EF6\u3002",
             componentStockTitle = "\u5E93\u5B58\u9608\u503C",
-            componentStorageTitle = "\u4ED3\u4F4D\u4E0E\u5907\u6CE8",
+            componentStorageTitle = "\u5E93\u4F4D\u4E0E\u5907\u6CE8",
             movementScopeTitle = "\u53D8\u52A8\u5BF9\u8C61",
             movementScopeSubtitle = "\u5148\u9009\u5143\u4EF6\u548C\u53D8\u52A8\u7C7B\u578B\uff0c\u518D\u5F55\u5165\u6570\u91CF\u3002",
             movementEntryTitle = "\u53D8\u52A8\u5185\u5BB9",

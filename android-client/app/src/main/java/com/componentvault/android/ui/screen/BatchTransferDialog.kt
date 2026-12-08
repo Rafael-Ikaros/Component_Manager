@@ -52,12 +52,8 @@ internal fun BatchTransferDialog(
     var destinationId by remember(items, locations) {
         mutableStateOf(locations.firstOrNull { it.id != sourceId }?.id.orEmpty())
     }
-    var quantities by remember(sourceId, items, allocations) {
-        mutableStateOf(items.associate { item ->
-            item.id to allocations.firstOrNull {
-                it.componentId == item.id && it.locationId == sourceId
-            }?.quantity?.takeIf { it > 0 }?.toString().orEmpty()
-        })
+    var quantityOverrides by remember(items, allocations) {
+        mutableStateOf(emptyMap<String, String>())
     }
     var reviewing by remember { mutableStateOf(false) }
     var reviewedLines by remember { mutableStateOf<List<BatchTransferLine>?>(null) }
@@ -69,6 +65,9 @@ internal fun BatchTransferDialog(
         item.id to (allocations.firstOrNull {
             it.componentId == item.id && it.locationId == sourceId
         }?.quantity ?: 0)
+    }
+    val quantities = availableById.mapValues { (itemId, available) ->
+        quantityOverrides[itemId] ?: available.takeIf { it > 0 }?.toString().orEmpty()
     }
     val valid = sourceId.isNotBlank() && destinationId.isNotBlank() && sourceId != destinationId &&
         items.isNotEmpty() && items.all { item ->
@@ -139,6 +138,10 @@ internal fun BatchTransferDialog(
                         selectedId = sourceId,
                         options = sourceOptions,
                         enabled = !busy,
+                        stockByLocation = if (singleItemMode && items.size == 1) {
+                            allocations.filter { it.componentId == items.single().id }
+                                .associate { it.locationId to it.quantity }
+                        } else emptyMap(),
                         onSelect = {
                             sourceId = it
                             if (destinationId == it) {
@@ -160,7 +163,7 @@ internal fun BatchTransferDialog(
                             QuantityInputField(
                                 value = quantities[item.id].orEmpty(),
                                 onValueChange = { value ->
-                                    if (value.all(Char::isDigit)) quantities = quantities + (item.id to value)
+                                    if (value.all(Char::isDigit)) quantityOverrides = quantityOverrides + (item.id to value)
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = stringResource(R.string.batch_transfer_quantity),
@@ -168,7 +171,14 @@ internal fun BatchTransferDialog(
                                 maximum = availableById.getValue(item.id),
                                 enabled = !busy,
                             )
-                            Text(stringResource(R.string.batch_transfer_available, availableById.getValue(item.id)),
+                            val available = availableById.getValue(item.id)
+                            if (available > 0) {
+                                TransferQuantityShortcuts(
+                                    available = available,
+                                    onQuantityChange = { value -> quantityOverrides = quantityOverrides + (item.id to value) },
+                                )
+                            }
+                            Text(stringResource(R.string.batch_transfer_available, available),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -214,6 +224,7 @@ private fun LocationPicker(
     options: List<StorageLocationRecord>,
     enabled: Boolean,
     onSelect: (String) -> Unit,
+    stockByLocation: Map<String, Int> = emptyMap(),
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -233,7 +244,11 @@ private fun LocationPicker(
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { location ->
                     DropdownMenuItem(
-                        text = { Text(location.name) },
+                        text = {
+                            val stock = stockByLocation[location.id]
+                            Text(if (stock == null) location.name else
+                                stringResource(R.string.movement_location_with_stock, location.name, stock))
+                        },
                         onClick = { onSelect(location.id); expanded = false },
                     )
                 }

@@ -194,7 +194,7 @@
     <string name="component_form_basic_title">基本识别</string>
     <string name="component_form_basic_subtitle">用于快速搜索和定位元件。</string>
     <string name="component_form_stock_title">库存阈值</string>
-    <string name="component_form_storage_title">封装与备注</string>
+    <string name="component_form_storage_title">库位与备注</string>
     <string name="movement_form_scope_title">变动对象</string>
     <string name="movement_form_scope_subtitle">先选元件和变动类型，再录入数量。</string>
     <string name="movement_form_entry_title">变动内容</string>
