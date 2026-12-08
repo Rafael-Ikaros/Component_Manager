@@ -17,6 +17,25 @@ bump: patch
 
 <!-- Add unreleased notes below this line. -->
 
+## [0.8.0-dev.11] - 2026-12-08
+
+本版为开发预发布（Android APK、Web 静态包与单容器 Docker `dev` 镜像），聚焦 Android 手工录入物理库位选择与两处「转移库存」默认最大数量体验统一；正式版与 Docker 正式渠道保持原版本。
+
+### 手工录入物理库位选择
+
+- **新增元件支持选仓与记忆最近库位**：`ComponentEditorSurface` 与 `GeneralImportLocationPicker` 支持手工录入时选择既有物理库位、表单内直接新建物理库位并自动选中、记忆并预选最近使用的入库库位（优先保留扫码转完整编辑器带入的库位），也可一键清除回退按「元件种类 / 封装」自动分配。
+- **数据校验与多库位编辑保护**：`InventoryWriteService.saveComponent()` 显式选定库位时校验目标物理库位有效性并落库至 `components` 与 `component_allocations`；编辑已有元件时库位栏保持只读并统一区块标题为「库位与备注 / Storage and notes」，引导通过「转移」调整分布，完整保留既有多库位库存。
+
+### 转移库存默认最大数与快捷交互统一
+
+- **双入口默认数量与快捷按钮统一**：列表快捷/批量转移（`BatchTransferDialog`）与详情页「转移」（`MovementEditorSurface`）统一默认填入当前来源库位的最大可用库存，并在数量栏下方提供「设为 1」与「全部 (N)」快捷按钮；未手动改数前切换来源库位自动跟随新来源最大库存，手填或点击快捷按钮后切换来源保持用户输入（超出新来源库存时禁用复核按钮）。
+- **展示与流水规范修复**：详情页转移摘要与预览正确区分「库位」与「封装」，列表单项快捷转移的来源下拉显示各库位可用库存；`transferComponentsBatch` 在单条元件转移时将 `stock_movements.reason` 记为「调拨 / Transfer」，多条批量转移继续记为「批量库位转移 / Batch location transfer」。
+
+### 验证
+
+- **Android 单测与 UI 测试**：JDK 21 下 5 组定向测试（`BatchJlcDatabaseTest` 16、`BatchTransferTest` 6、`ComponentLocationEditTest` 8、`BomImportSessionTest` 5、`InventoryInteractionUiTest` 21）共 `56/56` 全部通过，`:app:assembleDebug` 构建通过。
+- **小米 9 实机隔离验收**：已在 Xiaomi MI 9（Android 15，中文，隔离包 `com.componentvault.android.locqa1208`）完成全流程与补修后实机复测，界面交互与 SQLite 库存分配/调拨流水核对一致，测毕已卸载隔离包。
+
 ## [0.8.0-dev.10] - 2026-12-07
 
 本版为完整开发预发布（Android APK、Web 静态包与单容器 Docker `dev` 镜像），聚焦 Android UI 减负与风格统一、库存搜索卡顿彻底修复，以及 Android / Web 双端「耗材库存默认关闭」按需开关；正式版与 Docker 正式渠道保持原版本。
