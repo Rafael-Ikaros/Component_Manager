@@ -1,0 +1,10 @@
+<resources>
+    <string name="rfid_dual_waiting">Side A read. Flip this spool and scan side B.</string>
+    <string name="rfid_dual_hint">Bambu Lab dual-tag registration: side A read, side B waiting. The first scanned side is A; the other side is B.</string>
+    <string name="rfid_dual_keep_one">Keep one tag and scan the next spool</string>
+    <string name="rfid_dual_single_saved">One tag kept. You can scan the next spool.</string>
+    <string name="rfid_dual_mismatch">Side B does not match. Scan side B of the same spool.</string>
+    <string name="rfid_dual_slots">Side A ID: %1$s · Side B ID: %2$s</string>
+    <string name="rfid_dual_detail">Side A ID: %1$s\nSide B ID: %2$s</string>
+    <string name="rfid_dual_unregistered">Not registered</string>
+</resources>

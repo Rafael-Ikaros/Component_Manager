@@ -1,0 +1,10 @@
+<resources>
+    <string name="rfid_dual_waiting">A 面已读取，请翻转同一卷耗材，读取 B 面标签。</string>
+    <string name="rfid_dual_hint">拓竹双标签登记：A 面已读取，B 面待读取。首次扫描的一面为 A 面，另一面为 B 面。</string>
+    <string name="rfid_dual_keep_one">仅登记一个标签，继续下一卷</string>
+    <string name="rfid_dual_single_saved">已保留单标签，可以扫描下一卷。</string>
+    <string name="rfid_dual_mismatch">B 面标签资料不匹配，请确认扫描的是同一卷耗材的 B 面。</string>
+    <string name="rfid_dual_slots">A 面 ID：%1$s · B 面 ID：%2$s</string>
+    <string name="rfid_dual_detail">A 面 ID：%1$s\nB 面 ID：%2$s</string>
+    <string name="rfid_dual_unregistered">未登记</string>
+</resources>

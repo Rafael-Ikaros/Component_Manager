@@ -187,6 +187,7 @@ class FilamentPayload(BaseModel):
     color_name: str = Field(min_length=1, max_length=120)
     color_hex: str | None = None
     color_stops_json: str | None = None
+    rfid_tag_uids_json: str | None = None
     min_stock_g: str = "0"
     diameter_mm: str = "1.75"
     initial_weight_g: str
@@ -197,6 +198,12 @@ class FilamentPayload(BaseModel):
     group_id: str | None = None
     updated_at: datetime
     deleted: bool = False
+
+    @field_validator("rfid_tag_uids_json")
+    @classmethod
+    def validate_rfid_tags(cls, value):
+        from .filament_rfid import normalize_tags
+        return normalize_tags(value)
 
     @field_validator("color_stops_json")
     @classmethod

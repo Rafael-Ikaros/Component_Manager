@@ -55,7 +55,10 @@ internal class InventoryDirectionalTransfer(
         val warehouseChanged = InventoryPreferenceKeys.needsWarehouseReview(preferences, scope)
         return InventoryTransferReview(direction, counts.keys().asSequence().associateWith { counts.getInt(it) },
             target.getString("revision"), local.getString("revision"), identity.getString("server_id"),
-            identity.getString("account_id"), generation, scope, warehouseChanged)
+            identity.getString("account_id"), generation, scope, warehouseChanged,
+            automaticMergeAcknowledged = InventoryPreferenceKeys.hasAcknowledgedAutomaticMerge(
+                preferences, identity.getString("server_id"), identity.getString("account_id"), scope,
+            ))
     }
 
     suspend fun execute(review: InventoryTransferReview, mode: InventoryTransferMode): OperationResult {
@@ -139,6 +142,8 @@ internal class InventoryDirectionalTransfer(
                 preferences.edit().putString(InventoryPreferenceKeys.BOUND_SERVER_ID, review.serverId)
                     .putString(InventoryPreferenceKeys.BOUND_ACCOUNT_ID, review.accountId)
                     .putString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, review.inventoryScope)
+                    .putInt(InventoryPreferenceKeys.AUTOMATIC_MERGE_POLICY_VERSION,
+                        InventoryPreferenceKeys.CURRENT_AUTOMATIC_MERGE_POLICY_VERSION)
                     .remove(InventoryPreferenceKeys.SYNC_CURSOR)
                     .putInt(InventoryPreferenceKeys.INVENTORY_SUCCESS_GENERATION, review.configurationGeneration)
                     .putInt(InventoryPreferenceKeys.SYNC_RUN_GENERATION, review.configurationGeneration)
