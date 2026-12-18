@@ -3,6 +3,7 @@ package com.componentvault.android.data
 import android.content.SharedPreferences
 
 internal object InventoryPreferenceKeys {
+    const val PREFS_NAME = "component_vault_sync"
     const val DEVICE_ID = "device_id"
     const val SERVER_BASE_URL = "server_base_url"
     const val EXTERNAL_SERVER_BASE_URL = "external_server_base_url"

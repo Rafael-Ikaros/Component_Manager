@@ -4,6 +4,66 @@ from app.filament_rfid import normalize_tags
 from test_typed_inventory import _client, HEADERS
 
 
+def deliver(client, items, scope=None):
+    if scope is None:
+        scope = client.get("/auth/me", headers=HEADERS).json()["inventory_scope"]
+    return client.post("/sync/inventory/rfid-bindings", headers=HEADERS,
+                       json={"inventory_scope": scope, "items": items})
+
+
+def test_upgrade_delivery_is_additive_idempotent_and_never_replays_weights(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        assert client.get("/health").json()["filament_rfid_protocol"] == 1
+        assert client.post("/auth/ping", headers=HEADERS).json()["filament_rfid_protocol"] == 1
+        body = draft(client, ["AABBCCDD"])
+        body.pop("rfid_tag_uids_json")
+        body["remaining_weight_g"] = "500"
+        assert client.post("/admin-api/inventory/filaments", json=body, headers=HEADERS).status_code == 201
+        items = [{"id": body["id"], "rfid_tag_uids_json": '["AABBCCDD","11223344"]'}]
+        first = deliver(client, items)
+        assert first.status_code == 200, first.text
+        row = client.get("/admin-api/inventory/filaments/by-rfid/11223344", headers=HEADERS).json()
+        assert row["remaining_weight_g"] == "500"
+        revision = client.get("/sync/inventory/state", headers=HEADERS).json()["revision"]
+        second = deliver(client, items)
+        assert second.json()["accepted_ids"] == [body["id"]]
+        assert client.get("/sync/inventory/state", headers=HEADERS).json()["revision"] == revision
+        assert deliver(client, items, "wrong-scope").status_code == 409
+        assert client.post("/sync/inventory/rfid-bindings", json={"inventory_scope": "admin:0", "items": items}).status_code == 401
+
+
+def test_upgrade_conflict_rolls_back_batch_and_missing_spool_is_not_created(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        for uid, item_id in [("AABBCCDD", "one"), ("55667788", "two")]:
+            assert client.post("/admin-api/inventory/filaments", json=draft(client, [uid], item_id), headers=HEADERS).status_code == 201
+        items = [{"id": "one", "rfid_tag_uids_json": '["AABBCCDD","11223344"]'},
+                 {"id": "two", "rfid_tag_uids_json": '["55667788","11223344"]'}]
+        before = client.get("/sync/inventory/state", headers=HEADERS).json()["revision"]
+        assert deliver(client, items).status_code == 409
+        assert client.get("/sync/inventory/state", headers=HEADERS).json()["revision"] == before
+        assert client.get("/admin-api/inventory/filaments/by-rfid/11223344", headers=HEADERS).status_code == 404
+        assert deliver(client, items[:1]).status_code == 200
+        assert deliver(client, [{"id": "one", "rfid_tag_uids_json": '["AABBCCDD","99AABBCC"]'}]).status_code == 409
+        assert deliver(client, [{"id": "absent", "rfid_tag_uids_json": '["AABBCCDD","11223344"]'}]).json()["accepted_ids"] == []
+
+
+def test_binding_delivery_respects_account_permissions_and_warehouse_isolation(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        assert client.put("/admin-api/accounts/warehouse-access", headers=HEADERS, json={"shared": False}).status_code == 200
+        body = draft(client, ["AABBCCDD"])
+        assert client.post("/admin-api/inventory/filaments", json=body, headers=HEADERS).status_code == 201
+        item = {"id": body["id"], "rfid_tag_uids_json": '["AABBCCDD","11223344"]'}
+        for permissions, expected in [(["inventory.read"], 403), (["inventory.read", "inventory.write"], 200)]:
+            user = client.post("/admin-api/accounts", headers=HEADERS, json={"name": str(expected), "permissions": permissions}).json()
+            headers = {"Authorization": "Bearer " + user["api_token"], "X-Component-Vault-Account-Id": user["account_id"]}
+            scope = client.get("/auth/me", headers=headers).json()["inventory_scope"]
+            response = client.post("/sync/inventory/rfid-bindings", headers=headers, json={"inventory_scope": scope, "items": [item]})
+            assert response.status_code == expected, response.text
+            if expected == 200:
+                assert response.json()["accepted_ids"] == []
+        assert client.get("/admin-api/inventory/filaments/by-rfid/11223344", headers=HEADERS).status_code == 404
+
+
 def draft(client, tags, item_id="rfid-spool"):
     groups = client.get("/admin-api/inventory/groups?inventory_type=misc", headers=HEADERS).json()["items"]
     parent = next(g for g in groups if g["name"] == "Bambu Lab")

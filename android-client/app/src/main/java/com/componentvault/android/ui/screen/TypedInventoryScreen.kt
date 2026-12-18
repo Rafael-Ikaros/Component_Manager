@@ -1976,15 +1976,7 @@ private fun TypedInventoryDetailDialog(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            val identifiers = filament.tagUids.toList()
-                            val sku = filament.sku?.takeIf(String::isNotBlank)
-                            val identifier = if (identifiers.isNotEmpty() &&
-                                (filament.brand.equals("Bambu Lab", true) || identifiers.size > 1)) {
-                                val sides = text.get(R.string.rfid_dual_detail, identifiers.first(),
-                                    identifiers.getOrNull(1) ?: text.get(R.string.rfid_dual_unregistered))
-                                listOfNotNull(sku?.takeUnless { it.startsWith("RFID:", true) }, sides).joinToString("\n")
-                            } else sku
-                            identifier?.let { ValueBlock(label = text.get(R.string.feature_filament_id_165), value = it) }
+                            FilamentIdentifierBlock(filament.id, filament.brand, filament.sku, filament.tagUids.toList())
                             filament.note?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_note_166), value = it) }
                         } else if (part != null) {
                             PartImagePreview(part.imageMarker, Modifier.fillMaxWidth().height(160.dp))

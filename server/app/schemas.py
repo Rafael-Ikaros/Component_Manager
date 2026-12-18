@@ -27,6 +27,7 @@ class HealthResponse(BaseModel):
     bom_preset_protocol: int = 1
     photo_protocol: int = 1
     typed_inventory_protocol: int = 1
+    filament_rfid_protocol: int = 1
     version: str = BUILD_VERSION
     revision: str = BUILD_REVISION
 
@@ -40,6 +41,7 @@ class SyncTokenStatus(BaseModel):
     bom_preset_protocol: int = 1
     photo_protocol: int = 1
     typed_inventory_protocol: int = 1
+    filament_rfid_protocol: int = 1
 
 
 class StorageLocationPayload(BaseModel):

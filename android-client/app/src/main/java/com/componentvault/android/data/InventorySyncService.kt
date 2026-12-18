@@ -265,7 +265,12 @@ internal class InventorySyncService(
                 }
                 ensureSyncActive()
                 saveRunState("Running", "Inventory")
+                synchronized(syncConfigurationLock) {
+                    checkSyncConfigurationUnchanged(settings)
+                    FilamentRfidDeliveryState.observe(preferences, identity, endpoint.probe)
+                }
                 val pushPayload = buildPushPayload(settings.deviceId, reviewedComponentId)
+                FilamentRfidCompatibility.stripUpload(pushPayload.payload)
                 if (reviewedComponentId != null) {
                     val queued = pushPayload.queuedEntities.firstOrNull { it.entityType == "component" }
                     check(queued != null && queued.entityUpdatedAt == reviewedVersion) { text(R.string.sync_replay_pending_changed) }
@@ -312,6 +317,17 @@ internal class InventorySyncService(
                     }
                     saveRunState("Partial", "", message)
                     return@withContext OperationResult(true, message)
+                }
+                databaseHelper.readableDatabase.use { db ->
+                    FilamentRfidCompatibility.deliver(db, endpoint.probe, identity.optString("inventory_scope"), acknowledge = { accepted, attempted ->
+                        synchronized(syncConfigurationLock) {
+                            checkSyncConfigurationUnchanged(settings)
+                            FilamentRfidDeliveryState.acknowledge(preferences, accepted, attempted)
+                        }
+                    }) { payload ->
+                        ensureSyncActive()
+                        callJson(endpoint.configuration, "POST", "/sync/inventory/rfid-bindings", payload, accountId = accountId)
+                    }
                 }
                 val cursor = readStoredSyncCursor()
                 val pullResponse = callJson(
@@ -1099,6 +1115,12 @@ internal class InventorySyncService(
         val updatedAt = item.getString("updated_at")
         val existingAt = db.rawQuery("SELECT updated_at FROM $table WHERE $keyColumn = ?", arrayOf(key)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
         if (existingAt != null && !SyncProtocol.isRemoteAtLeastAsNew(existingAt, updatedAt)) return
+        if (table == "filament_inventory") {
+            val saved = db.rawQuery("SELECT rfid_tag_uids_json FROM filament_inventory WHERE id=?", arrayOf(key)).use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+            FilamentRfidCompatibility.preserveLocal(item, saved)
+        }
         val values = ContentValues()
         val columns = db.rawQuery("PRAGMA table_info($table)", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) } }
         columns.forEach { column ->

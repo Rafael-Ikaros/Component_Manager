@@ -17,7 +17,8 @@ class TypedInventorySchemaMigrationTest {
     private val context: Application get() = RuntimeEnvironment.getApplication()
 
     @Test
-    fun versionFifteenUpgradeAddsMinimumStockAndSeedsFilamentPresetsWithoutLosingExistingRows() = runBlocking {
+    // Robolectric includes the method name in its temp path; keep it short for Windows SQLite.
+    fun version15UpgradeKeepsRowsAndFilamentPresets() = runBlocking {
         context.deleteDatabase("component-vault.db")
         val schemaHelper = InventoryDatabaseHelper(context)
         try {
