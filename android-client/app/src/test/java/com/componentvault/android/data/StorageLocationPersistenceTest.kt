@@ -54,7 +54,8 @@ class StorageLocationPersistenceTest {
         assertEquals(locationBefore, location("BIN-A"))
         assertEquals(componentBefore, component("SKU-DUPLICATE"))
         assertEquals(5, allocationTotal("SKU-DUPLICATE"))
-        assertEquals(0, allocationAt("SKU-DUPLICATE", "BIN-A"))
+        // Classification must not move physical stock away from the selected bin.
+        assertEquals(5, allocationAt("SKU-DUPLICATE", "BIN-A"))
         assertEquals(componentBefore?.location, componentLocation("SKU-DUPLICATE"))
     }
 
@@ -90,10 +91,10 @@ class StorageLocationPersistenceTest {
 
         assertEquals("New name", location("BIN-A")?.name)
         assertEquals(false, location("BIN-A")?.deleted)
-        val packageLocation = componentLocation("SKU-1")
-        assertEquals(7, allocationAt("SKU-1", packageLocation))
+        val currentLocation = componentLocation("SKU-1")
+        assertEquals("BIN-A", currentLocation)
+        assertEquals(7, allocationAt("SKU-1", currentLocation))
         assertEquals(7, allocationTotal("SKU-1"))
-        assertEquals(0, allocationAt("SKU-1", "BIN-A"))
 
         assertFalse(repository.saveStorageLocation("MISSING", "No row", StorageLocationSaveIntent.Edit).isSuccess)
         assertEquals(0, scalar("SELECT COUNT(*) FROM storage_locations WHERE id = 'MISSING'"))
