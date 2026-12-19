@@ -76,6 +76,7 @@ class InventoryDirectionalTransferTest {
             scope = "account:1"
             assertFailsWith<IllegalStateException> { transfer.execute(review, InventoryTransferMode.Replace) }
             assertEquals(7, quantity(helper.readableDatabase, "local"))
+            assertFalse(preferences.contains(InventoryPreferenceKeys.AUTOMATIC_MERGE_POLICY_VERSION))
         }
     }
 
@@ -255,6 +256,8 @@ class InventoryDirectionalTransferTest {
                     })
                 val review = transfer.prepare(InventoryTransferDirection.Push)
                 assertTrue(review.hasData)
+                assertTrue(review.needsAutomaticMergeConfirmation)
+                assertFalse(preferences.contains(InventoryPreferenceKeys.AUTOMATIC_MERGE_POLICY_VERSION))
                 val responder = CompletableFuture.supplyAsync {
                     server.accept().use { socket ->
                         val input = socket.getInputStream()
@@ -282,6 +285,22 @@ class InventoryDirectionalTransferTest {
                 assertFalse(calls.any { it.contains("/sync/pull") })
                 assertEquals(4, quantity(helper.readableDatabase, "source"))
                 helper.readableDatabase.rawQuery("SELECT 1 FROM sync_queue WHERE entity_id='source'", null).use { assertFalse(it.moveToFirst()) }
+                assertEquals(InventoryPreferenceKeys.CURRENT_AUTOMATIC_MERGE_POLICY_VERSION,
+                    preferences.getInt(InventoryPreferenceKeys.AUTOMATIC_MERGE_POLICY_VERSION, 0))
+                assertTrue(InventoryPreferenceKeys.hasAcknowledgedAutomaticMerge(preferences, "server", "admin", ""))
+                assertFalse(InventoryPreferenceKeys.hasAcknowledgedAutomaticMerge(preferences, "another-server", "admin", ""))
+                assertFalse(InventoryPreferenceKeys.hasAcknowledgedAutomaticMerge(preferences, "server", "another-account", ""))
+                assertFalse(InventoryPreferenceKeys.hasAcknowledgedAutomaticMerge(preferences, "server", "admin", "shared:1"))
+                // A new transport instance, as after a cold start, reads the persisted acknowledgement.
+                val restarted = InventoryDirectionalTransfer(context, helper,
+                    context.getSharedPreferences("push-only-test", Context.MODE_PRIVATE), Any(), { settings },
+                    { _, _, path, _, _ ->
+                        if (path == "/auth/me") JSONObject().put("server_id", "server").put("account_id", "admin")
+                        else JSONObject().put("revision", "c".repeat(64)).put("counts", JSONObject().put("components", 2))
+                    })
+                val automaticReview = restarted.prepare(InventoryTransferDirection.Push)
+                assertFalse(automaticReview.needsAutomaticMergeConfirmation)
+                assertTrue(automaticReview.needsConfirmation)
             }
         }
     }

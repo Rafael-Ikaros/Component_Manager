@@ -192,6 +192,12 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             // already contain (for example) a manually-created Polymaker category.
             normalizeWarehouseTree(db, enqueueChanges = true)
         }
+        if (oldVersion < 19 && newVersion >= 19) {
+            val columns = db.rawQuery("PRAGMA table_info(filament_inventory)", null).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            if ("rfid_tag_uids_json" !in columns) db.execSQL("ALTER TABLE filament_inventory ADD COLUMN rfid_tag_uids_json TEXT")
+        }
     }
 
     private fun createOrderSourceIndex(db: SQLiteDatabase) {
@@ -323,7 +329,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         )""".trimIndent())
         db.execSQL("""CREATE TABLE IF NOT EXISTS filament_inventory (
             id TEXT PRIMARY KEY, material TEXT NOT NULL, brand TEXT NOT NULL, color_name TEXT NOT NULL,
-            color_hex TEXT, color_stops_json TEXT, diameter_mm TEXT NOT NULL DEFAULT '1.75', initial_weight_g TEXT NOT NULL,
+            color_hex TEXT, color_stops_json TEXT, rfid_tag_uids_json TEXT, diameter_mm TEXT NOT NULL DEFAULT '1.75', initial_weight_g TEXT NOT NULL,
             remaining_weight_g TEXT NOT NULL, min_stock_g TEXT NOT NULL DEFAULT '0', spool_weight_g TEXT, sku TEXT, note TEXT, group_id TEXT,
             updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
         )""".trimIndent())
@@ -868,6 +874,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
 
     private companion object {
         const val DATABASE_NAME = "component-vault.db"
-        const val DATABASE_VERSION = 18
+        const val DATABASE_VERSION = 19
     }
 }

@@ -78,7 +78,23 @@ internal data class FilamentRfidBatchDraft(
     val spoolWeight: String = "",
     val minStock: String = "0",
     val note: String = "",
+    val secondTagUid: String? = null,
+    val sourceTag: FilamentRfidData? = null,
 ) {
+    val tagUids: List<String> get() = listOfNotNull(tagUid, secondTagUid)
+    fun bindSecond(data: FilamentRfidData): FilamentRfidBatchDraft {
+        require((sourceTag?.brand ?: brand) == "Bambu Lab" && data.brand == (sourceTag?.brand ?: brand) &&
+            data.material == (sourceTag?.material ?: material) &&
+            data.colorHex.equals(sourceTag?.colorHex ?: colorHex, true) &&
+            data.diameterMm == (sourceTag?.diameterMm ?: diameter) &&
+            data.initialWeightGrams.toString() == (sourceTag?.initialWeightGrams?.toString() ?: initialWeight)) {
+            "B 面标签资料与 A 面不一致，请确认是同一卷耗材 / Side B differs from side A"
+        }
+        val uid = com.componentvault.android.data.FilamentRfidTags.normalize(data.tagUid)
+        require(!uid.equals(tagUid, true)) { "请翻面读取 B 面标签 / Scan side B" }
+        check(secondTagUid == null) { "Both RFID slots are already filled" }
+        return copy(secondTagUid = uid)
+    }
     companion object {
         fun from(data: FilamentRfidData): FilamentRfidBatchDraft = FilamentRfidBatchDraft(
             tagUid = data.tagUid.uppercase(Locale.ROOT),
@@ -93,6 +109,7 @@ internal data class FilamentRfidBatchDraft(
             diameter = data.diameterMm,
             sku = "RFID:${data.tagUid.uppercase(Locale.ROOT)}",
             note = "RFID UID: ${data.tagUid.uppercase(Locale.ROOT)} (${data.tagFamily})",
+            sourceTag = data,
         )
     }
 }
@@ -125,6 +142,7 @@ internal fun FilamentRfidBatchImportScreen(
     var scanningEnabled by remember { mutableStateOf(true) }
     var isReading by remember { mutableStateOf(false) }
     var drafts by remember { mutableStateOf<List<FilamentRfidBatchDraft>>(emptyList()) }
+    var pendingSecondTag by remember { mutableStateOf<String?>(null) }
     var status by remember(text) { mutableStateOf(text.get(R.string.feature_hold_the_spool_rfid_tag_near_the_nfc_reader_on_the_back_of_your_ph_354)) }
     var lastError by remember { mutableStateOf("") }
     var duplicateCount by remember { mutableIntStateOf(0) }
@@ -164,14 +182,30 @@ internal fun FilamentRfidBatchImportScreen(
                                     result.onSuccess { data ->
                                         val normalizedUid = data.tagUid.uppercase(Locale.ROOT)
                                         val currentUids = existingUids
-                                        if (normalizedUid in currentUids || drafts.any { it.tagUid.equals(normalizedUid, true) }) {
+                                        if (normalizedUid in currentUids || drafts.any { draft -> draft.tagUids.any { it.equals(normalizedUid, true) } }) {
                                             duplicateCount++
                                             status = text.get(R.string.feature_duplicate_tag_skipped_value_360, normalizedUid)
                                             gate.finish(uid, success = true)
                                         } else {
-                                            drafts = drafts + FilamentRfidBatchDraft.from(data)
-                                            status = text.get(R.string.feature_recognized_value_value_value_g_move_this_spool_away_and_scan_the_n_361, data.brand, data.material, data.initialWeightGrams)
-                                            gate.finish(uid, success = true)
+                                            val pending = drafts.firstOrNull { it.tagUid == pendingSecondTag }
+                                            val bound = runCatching { pending?.bindSecond(data) }
+                                            if (bound.isFailure) {
+                                                lastError = text.get(R.string.rfid_dual_mismatch)
+                                                status = lastError
+                                                gate.finish(uid, success = false)
+                                            } else {
+                                                if (pending != null) {
+                                                    drafts = drafts.map { if (it.tagUid == pending.tagUid) requireNotNull(bound.getOrNull()) else it }
+                                                    pendingSecondTag = null
+                                                } else {
+                                                    drafts = drafts + FilamentRfidBatchDraft.from(data)
+                                                    if (data.brand == "Bambu Lab") pendingSecondTag = normalizedUid
+                                                }
+                                                status = if (pendingSecondTag != null) text.get(R.string.rfid_dual_waiting)
+                                                    else text.get(R.string.feature_recognized_value_value_value_g_move_this_spool_away_and_scan_the_n_361, data.brand, data.material, data.initialWeightGrams)
+                                                lastError = ""
+                                                gate.finish(uid, success = true)
+                                            }
                                         }
                                     }.onFailure { error ->
                                         failedCount++
@@ -272,7 +306,7 @@ internal fun FilamentRfidBatchImportScreen(
                                         }
                                     }
                                 },
-                                enabled = drafts.isNotEmpty() && !importing && !isReading,
+                                enabled = drafts.isNotEmpty() && !importing && !isReading && pendingSecondTag == null,
                                 modifier = Modifier.weight(1.5f),
                             ) {
                                 Text(when {
@@ -333,6 +367,13 @@ internal fun FilamentRfidBatchImportScreen(
                         }
                     }
 
+                    if (pendingSecondTag != null) {
+                        Text(text.get(R.string.rfid_dual_hint),
+                            color = MaterialTheme.colorScheme.primary)
+                        TextButton(onClick = { pendingSecondTag = null; status = text.get(R.string.rfid_dual_single_saved) }) {
+                            Text(text.get(R.string.rfid_dual_keep_one))
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(text.get(R.string.feature_scanned_spools_389), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
@@ -359,7 +400,8 @@ internal fun FilamentRfidBatchImportScreen(
                                     onClick = { editing = draft },
                                     onRemove = {
                                         drafts = drafts.filterNot { it.tagUid == draft.tagUid }
-                                        gate.forget(draft.tagUid)
+                                        if (pendingSecondTag == draft.tagUid) pendingSecondTag = null
+                                        draft.tagUids.forEach(gate::forget)
                                     },
                                 )
                             }
@@ -389,6 +431,7 @@ internal fun FilamentRfidBatchImportScreen(
             confirmButton = {
                 TextButton(onClick = {
                     drafts = emptyList()
+                    pendingSecondTag = null
                     gate.clearSuccessful(existingTagUids)
                     confirmingClear = false
                 }) { Text(text.get(R.string.feature_clear_395)) }
@@ -424,7 +467,7 @@ private fun FilamentRfidBatchRow(
                 Text("${draft.brand} · ${draft.material}", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${draft.colorName} · ${draft.initialWeight}g · ${draft.remainingWeight}g · ${draft.diameter}mm",
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("UID ${draft.tagUid}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(text.get(R.string.rfid_dual_slots, draft.tagUid, draft.secondTagUid ?: "—"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -460,7 +503,7 @@ private fun FilamentRfidBatchEditDialog(
         title = { Text(text.get(R.string.feature_edit_filament_398)) },
         text = {
             Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("RFID UID：${draft.tagUid}", style = MaterialTheme.typography.labelSmall)
+                Text(text.get(R.string.rfid_dual_slots, draft.tagUid, draft.secondTagUid ?: "—"), style = MaterialTheme.typography.labelSmall)
                 VaultFormField(brand, { brand = it }, label = { Text(text.get(R.string.feature_brand_158)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 VaultFormField(material, { material = it }, label = { Text(text.get(R.string.feature_material_type_399)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 VaultFormField(colorName, { colorName = it }, label = { Text(text.get(R.string.feature_color_name_82)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)

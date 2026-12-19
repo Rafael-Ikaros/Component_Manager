@@ -991,7 +991,7 @@ class InventoryRepository(
     }
 
     private companion object {
-        const val PREFS_NAME = "component_vault_sync"
+        const val PREFS_NAME = InventoryPreferenceKeys.PREFS_NAME
         const val KEY_DEFAULT_IMPORT_LOCATION = "default_import_location"
         const val KEY_LAST_IMPORT_LOCATION = "last_import_location"
         const val KEY_REMEMBER_LAST_IMPORT_LOCATION = "remember_last_import_location"

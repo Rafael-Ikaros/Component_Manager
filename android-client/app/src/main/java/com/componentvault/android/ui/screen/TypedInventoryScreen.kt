@@ -128,6 +128,7 @@ private data class LocalFilament(
     val id: String, val material: String, val brand: String, val color: String,
     val colorHex: String?, val colorStops: List<String>, val remaining: String, val initial: String,
     val minimum: String, val diameter: String, val sku: String?, val spoolWeight: String?, val note: String?, val groupId: String?,
+    val tagUids: Set<String> = emptySet(),
 )
 
 private data class LocalMiscItem(
@@ -341,7 +342,7 @@ internal fun TypedInventoryScreen(
         val snapshot = withTypedInventoryDatabase(context) { db ->
             val loadedFilaments = mutableListOf<LocalFilament>()
             db.rawQuery(
-                "SELECT id,material,brand,color_name,color_hex,color_stops_json,remaining_weight_g,initial_weight_g,min_stock_g,diameter_mm,sku,spool_weight_g,note,group_id FROM filament_inventory WHERE deleted=0 ORDER BY brand,material,color_name",
+                "SELECT id,material,brand,color_name,color_hex,color_stops_json,remaining_weight_g,initial_weight_g,min_stock_g,diameter_mm,sku,spool_weight_g,note,group_id,rfid_tag_uids_json FROM filament_inventory WHERE deleted=0 ORDER BY brand,material,color_name",
                 null,
             ).use { c ->
                 while (c.moveToNext()) loadedFilaments += LocalFilament(
@@ -350,6 +351,7 @@ internal fun TypedInventoryScreen(
                         .getOrDefault(listOfNotNull(c.getString(4))),
                     c.getString(6), c.getString(7), c.getString(8) ?: "0", c.getString(9),
                     c.getString(10), c.getString(11), c.getString(12), c.getString(13),
+                    com.componentvault.android.data.FilamentRfidTags.read(c.getString(14), c.getString(10), c.getString(12)),
                 )
             }
             val loadedParts = mutableListOf<LocalMiscItem>()
@@ -516,10 +518,7 @@ internal fun TypedInventoryScreen(
         }
     }
     val existingRfidTagUids = remember(filaments) {
-        filaments.mapNotNull { item ->
-            item.sku?.takeIf { it.startsWith("RFID:", ignoreCase = true) }?.substringAfter(':')
-                ?: Regex("RFID UID:\\s*([0-9A-Fa-f]+)").find(item.note.orEmpty())?.groupValues?.getOrNull(1)
-        }.map { it.uppercase(Locale.ROOT) }.toSet()
+        filaments.flatMap { it.tagUids }.toSet()
     }
 
     Box(Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding).imePadding()) {
@@ -840,12 +839,9 @@ internal fun TypedInventoryScreen(
                     val batchUids = mutableSetOf<String>()
                     scannedDrafts.forEach { scanned ->
                         val uid = scanned.tagUid.trim().uppercase(Locale.ROOT)
-                        check(uid.isNotBlank() && batchUids.add(uid)) { text.get(R.string.feature_duplicate_rfid_uid_in_the_scan_list_value_31, uid) }
-                        val duplicate = db.rawQuery(
-                            "SELECT 1 FROM filament_inventory WHERE deleted=0 AND (UPPER(COALESCE(sku,''))=? OR UPPER(COALESCE(note,'')) LIKE ?) LIMIT 1",
-                            arrayOf("RFID:$uid", "%RFID UID: $uid%"),
-                        ).use { it.moveToFirst() }
-                        check(!duplicate) { text.get(R.string.feature_this_rfid_tag_already_exists_in_inventory_value_32, uid) }
+                        val uids = scanned.tagUids.map(com.componentvault.android.data.FilamentRfidTags::normalize)
+                        check(uids.all(batchUids::add)) { text.get(R.string.feature_duplicate_rfid_uid_in_the_scan_list_value_31, uid) }
+                        com.componentvault.android.data.FilamentRfidTags.ensureAvailable(db, uids)
 
                         val initial = scanned.initialWeight.toBigDecimalOrNull()
                             ?: error(text.get(R.string.feature_invalid_initial_net_weight_for_value_value_33, scanned.brand, scanned.material))
@@ -873,7 +869,7 @@ internal fun TypedInventoryScreen(
                             )
                         val itemId = "filament-${randomId()}"
                         val colorStops = scanned.colorStops.ifEmpty { listOf(scanned.colorHex) }
-                        val uidMarker = "RFID UID: $uid (${scanned.tagFamily})"
+                        val uidMarker = uids.joinToString("\n") { "RFID UID: $it (${scanned.tagFamily})" }
                         val userNote = scanned.note.trim().takeUnless { it.contains("RFID UID: $uid", ignoreCase = true) }
                         val note = listOf(uidMarker, userNote).filterNotNull().joinToString("\n")
                         db.insertOrThrow("filament_inventory", null, ContentValues().apply {
@@ -884,6 +880,7 @@ internal fun TypedInventoryScreen(
                             put("remaining_weight_g", remaining.stripTrailingZeros().toPlainString()); put("min_stock_g", scanned.minStock)
                             put("spool_weight_g", scanned.spoolWeight.takeIf(String::isNotBlank)); put("sku", scanned.sku.ifBlank { "RFID:$uid" })
                             put("note", note); put("group_id", materialId); put("updated_at", now); put("deleted", 0)
+                            put("rfid_tag_uids_json", JSONArray(uids).toString())
                         })
                         enqueueEntity(db, "filament", itemId, now)
                         if (remaining > BigDecimal.ZERO) {
@@ -1979,7 +1976,7 @@ private fun TypedInventoryDetailDialog(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            filament.sku?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_filament_id_165), value = it) }
+                            FilamentIdentifierBlock(filament.id, filament.brand, filament.sku, filament.tagUids.toList())
                             filament.note?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_note_166), value = it) }
                         } else if (part != null) {
                             PartImagePreview(part.imageMarker, Modifier.fillMaxWidth().height(160.dp))

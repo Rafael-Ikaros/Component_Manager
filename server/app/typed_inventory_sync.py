@@ -27,7 +27,7 @@ def _upsert(db: sqlite3.Connection, table: str, model, key_column: str, key_valu
     values = model.model_dump(mode="json")
     existing_columns = (
         "updated_at,image_url" if table == "misc_inventory" else
-        "updated_at,color_stops_json,min_stock_g" if table == "filament_inventory" else
+        "updated_at,color_stops_json,min_stock_g,rfid_tag_uids_json" if table == "filament_inventory" else
         "updated_at"
     )
     existing = db.execute(f"SELECT {existing_columns} FROM {table} WHERE {key_column}=?", (key_value,)).fetchone()
@@ -40,7 +40,7 @@ def _upsert(db: sqlite3.Connection, table: str, model, key_column: str, key_valu
         values["image_url"] = existing["image_url"]
     if table == "filament_inventory" and existing is not None:
         supplied_fields = getattr(model, "model_fields_set", set())
-        for column in ("color_stops_json", "min_stock_g"):
+        for column in ("color_stops_json", "min_stock_g", "rfid_tag_uids_json"):
             if column not in supplied_fields:
                 values[column] = existing[column]
     if "deleted" in values:
@@ -105,6 +105,8 @@ def save_typed_inventory_payload(db: sqlite3.Connection, payload: PushRequest) -
         if db.execute(f"SELECT 1 FROM {table} WHERE id=?", (item.item_id,)).fetchone() is None:
             raise ValueError("Inventory movement references a missing item.")
         accepted += int(_upsert(db, "typed_inventory_movements", item, "id", item.id))
+    from .filament_rfid import validate_bindings
+    validate_bindings(db)
     return accepted
 
 

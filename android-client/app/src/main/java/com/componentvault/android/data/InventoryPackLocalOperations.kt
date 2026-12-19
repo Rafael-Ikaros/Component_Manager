@@ -25,7 +25,7 @@ internal class InventoryPackLocalOperations(
     private val context: Context,
     private val database: InventoryDatabaseHelper,
 ) {
-    fun export(uri: Uri, inventoryOnly: Boolean = false) {
+    fun export(uri: Uri, inventoryOnly: Boolean = false, legacyRfidTransport: Boolean = false) {
         val db = database.readableDatabase
         if (!inventoryOnly) check(replayPendingSidecars(context, db)) { PENDING_SIDECARS_MESSAGE }
         val tables = linkedMapOf<String, ByteArray>()
@@ -43,7 +43,8 @@ internal class InventoryPackLocalOperations(
                 // legacy choice metadata is stored in a separate optional ZIP entry.
                 bomSnapshot.map { record -> JSONObject(record.toString()).apply { remove("_android_legacy_choices") }.let(::jsonObjectToMap) }
             } else readRows(db, table).map { row -> if (inventoryOnly && table == "components") row - "base_updated_at" else row }
-            tables[table] = canonicalJson(rows).toByteArray(Charsets.UTF_8)
+            val compatibleRows = if (legacyRfidTransport && table == "filament_inventory") rows.map { it - FilamentRfidCompatibility.FIELD } else rows
+            tables[table] = canonicalJson(compatibleRows).toByteArray(Charsets.UTF_8)
         }
 
         val photoStore = InventoryImageStore(context)
@@ -160,6 +161,7 @@ internal class InventoryPackLocalOperations(
             try {
                 if (expectedLocalRevision != null) check(InventoryDirectionalTransfer.localState(db).getString("revision") == expectedLocalRevision) { context.getString(com.componentvault.android.R.string.transfer_changed) }
                 val existingBrokenAllocations = brokenAllocationReferences(db)
+                val localRfid = if (inventoryOnly) FilamentRfidCompatibility.localBindings(db) else emptyMap()
                 if (mode == "replace") {
                     DELETE_ORDER.forEach { table -> db.delete(table, null, null) }
                     db.delete("sync_queue", null, null)
@@ -185,7 +187,10 @@ internal class InventoryPackLocalOperations(
                         }
                     }
                     rows.forEach { row ->
-                        val incoming = if (inventoryOnly && table == "components") row + ("base_updated_at" to row["updated_at"]) else row
+                        var incoming = if (inventoryOnly && table == "components") row + ("base_updated_at" to row["updated_at"]) else row
+                        if (inventoryOnly && table == "filament_inventory") {
+                            incoming = jsonObjectToMap(FilamentRfidCompatibility.preserveLocal(JSONObject(row), localRfid[row["id"].toString()]))
+                        }
                         upsert(db, table, incoming)
                         if (inventoryOnly) removeTransferredQueueEntry(db, table, row)
                     }

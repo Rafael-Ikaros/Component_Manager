@@ -27,6 +27,7 @@ internal class InventoryDirectionalTransfer(
     fun cancel() { connection?.disconnect() }
 
     private fun endpoint(): Pair<ResolvedSyncEndpoint<JSONObject>, JSONObject> {
+        val generation = preferences.getInt(InventoryPreferenceKeys.SYNC_CONFIG_GENERATION, 0)
         val endpoint = SyncEndpointResolver.resolve(configuration()) { settings, _ ->
             callJson(settings, "POST", "/auth/ping", null, null)
         }
@@ -37,6 +38,10 @@ internal class InventoryDirectionalTransfer(
         check(boundServer.isBlank() && boundAccount.isBlank() ||
             boundServer == identity.getString("server_id") && boundAccount == identity.getString("account_id")) {
             context.getString(R.string.sync_account_mismatch)
+        }
+        synchronized(configurationLock) {
+            check(preferences.getInt(InventoryPreferenceKeys.SYNC_CONFIG_GENERATION, 0) == generation)
+            FilamentRfidDeliveryState.observe(preferences, identity, endpoint.probe)
         }
         return endpoint to identity
     }
@@ -55,7 +60,10 @@ internal class InventoryDirectionalTransfer(
         val warehouseChanged = InventoryPreferenceKeys.needsWarehouseReview(preferences, scope)
         return InventoryTransferReview(direction, counts.keys().asSequence().associateWith { counts.getInt(it) },
             target.getString("revision"), local.getString("revision"), identity.getString("server_id"),
-            identity.getString("account_id"), generation, scope, warehouseChanged)
+            identity.getString("account_id"), generation, scope, warehouseChanged,
+            automaticMergeAcknowledged = InventoryPreferenceKeys.hasAcknowledgedAutomaticMerge(
+                preferences, identity.getString("server_id"), identity.getString("account_id"), scope,
+            ))
     }
 
     suspend fun execute(review: InventoryTransferReview, mode: InventoryTransferMode): OperationResult {
@@ -79,7 +87,7 @@ internal class InventoryDirectionalTransfer(
                         db.beginTransaction()
                         try {
                             check(localState(db).getString("revision") == review.localRevision) { context.getString(R.string.transfer_changed) }
-                            pack.export(Uri.fromFile(file), inventoryOnly = true)
+                            pack.export(Uri.fromFile(file), inventoryOnly = true, legacyRfidTransport = true)
                             db.rawQuery("SELECT entity_type,entity_id,entity_updated_at FROM sync_queue", null).use { cursor ->
                                 while (cursor.moveToNext()) queued += Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2))
                             }
@@ -92,6 +100,17 @@ internal class InventoryDirectionalTransfer(
                     "/sync/inventory/snapshot?mode=${mode.name.lowercase()}&expected_revision=${review.destinationRevision}",
                     review.accountId, file.readBytes()).toString(Charsets.UTF_8))
                 currentCoroutineContext().ensureActive()
+                checkCurrent(review)
+                database.readableDatabase.use { db ->
+                    FilamentRfidCompatibility.deliver(db, endpoint.probe, review.inventoryScope, acknowledge = { accepted, attempted ->
+                        synchronized(configurationLock) {
+                            checkCurrent(review)
+                            FilamentRfidDeliveryState.acknowledge(preferences, accepted, attempted)
+                        }
+                    }) { payload ->
+                        callJson(endpoint.configuration, "POST", "/sync/inventory/rfid-bindings", payload, review.accountId)
+                    }
+                }
                 synchronized(configurationLock) {
                     checkCurrent(review)
                     database.writableDatabase.use { db ->
@@ -139,6 +158,8 @@ internal class InventoryDirectionalTransfer(
                 preferences.edit().putString(InventoryPreferenceKeys.BOUND_SERVER_ID, review.serverId)
                     .putString(InventoryPreferenceKeys.BOUND_ACCOUNT_ID, review.accountId)
                     .putString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, review.inventoryScope)
+                    .putInt(InventoryPreferenceKeys.AUTOMATIC_MERGE_POLICY_VERSION,
+                        InventoryPreferenceKeys.CURRENT_AUTOMATIC_MERGE_POLICY_VERSION)
                     .remove(InventoryPreferenceKeys.SYNC_CURSOR)
                     .putInt(InventoryPreferenceKeys.INVENTORY_SUCCESS_GENERATION, review.configurationGeneration)
                     .putInt(InventoryPreferenceKeys.SYNC_RUN_GENERATION, review.configurationGeneration)

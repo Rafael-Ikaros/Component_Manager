@@ -328,6 +328,8 @@ def restore_pack(db: sqlite3.Connection, tables: dict[str, list[dict[str, object
                         rows = [{**row, "updated_at": restored_at} if "updated_at" in row else row for row in rows]
                     totals[table] = _upsert_rows(db, table, rows, update_revision=table in REVISION_TABLES, prefer_newer=mode == "merge" and table != "components")
                 _validate_managed_allocations(db, tables["components"], has_allocations)
+                from .filament_rfid import validate_bindings
+                validate_bindings(db)
             # Rebuild the unified warehouse taxonomy after legacy PACK data has been restored.
             # This only adds grouping metadata and leaves quantities and movement history intact.
             from .database import _migrate_sync_revisions, _normalize_component_group_tree

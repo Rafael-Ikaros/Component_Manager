@@ -1,0 +1,15 @@
+<resources>
+    <string name="rfid_dual_waiting">Side A read. Flip this spool and scan side B.</string>
+    <string name="rfid_dual_hint">Bambu Lab dual-tag registration: side A read, side B waiting. The first scanned side is A; the other side is B.</string>
+    <string name="rfid_dual_keep_one">Keep one tag and scan the next spool</string>
+    <string name="rfid_dual_single_saved">One tag kept. You can scan the next spool.</string>
+    <string name="rfid_dual_mismatch">Side B does not match. Scan side B of the same spool.</string>
+    <string name="rfid_dual_slots">Side A ID: %1$s · Side B ID: %2$s</string>
+    <string name="rfid_dual_detail">Side A ID: %1$s\nSide B ID: %2$s</string>
+    <string name="rfid_dual_unregistered">Not registered</string>
+    <string name="rfid_dual_side_a">Side A ID: %1$s</string>
+    <string name="rfid_dual_side_b">Side B ID: %1$s</string>
+    <string name="rfid_dual_legacy_hint">This server does not support dual tags. Side B is saved only on this device and has not been uploaded. Upgrade the server and sync again to complete the binding automatically. Other devices can currently identify this spool only by side A.</string>
+    <string name="rfid_dual_pending_hint">The server has not confirmed the side B binding. It is saved on this device. Sync again; if a tag conflict is reported, check the existing bindings first.</string>
+    <string name="rfid_dual_unknown_hint">Side B is saved on this device; its upload status is unconfirmed. Connect and sync. The binding will be completed automatically when the server supports dual tags.</string>
+</resources>
