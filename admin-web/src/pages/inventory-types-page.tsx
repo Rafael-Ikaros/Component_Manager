@@ -15,7 +15,7 @@ import { formatDateTime } from "@/lib/format";
 import { formatCount, translateServerText, useI18n, type MessageKey } from "@/lib/i18n";
 import { filamentBackground, filamentColors, localPhotoKey, remoteImageUrl } from "@/lib/inventory-media";
 import {
-  filamentClassification, filterOptions, inventoryLeaves, matchesInventoryQuery, typedInventoryAccess,
+  filamentClassification, filamentMovementName, filterOptions, inventoryLeaves, matchesInventoryQuery, typedInventoryAccess,
   type InventoryGroup, type InventoryLeaf,
 } from "@/lib/typed-inventory";
 import type { AdminSettingsResponse } from "@/lib/types";
@@ -32,7 +32,7 @@ type MiscItem = {
 type MovementType = "inbound" | "outbound" | "adjustment";
 type Movement = {
   id: string; item_id: string; item_name?: string | null; movement_type: MovementType;
-  quantity: string; unit: string; reason: string; happened_at: string;
+  quantity: string; unit: string; reason: string; note?: string | null; happened_at: string;
 };
 type InventoryType = "filament" | "misc";
 type InventoryDialog =
@@ -101,14 +101,15 @@ export function InventoryTypesPage({ initialTab = "filament" }: { initialTab?: I
   const activeBrand = brands.includes(brandFilter) ? brandFilter : "";
   const activeMaterial = materials.includes(materialFilter) ? materialFilter : "";
   const activeCategory = partCategories.has(categoryFilter) || (categoryFilter === unassignedFilter && hasUnassignedParts) ? categoryFilter : "";
-  const filamentsByBrand = new Map<string, Filament[]>();
+  const filamentsByBrand = new Map<string, (typeof classifiedFilaments)[number][]>();
   const partsByCategory = new Map<string, MiscItem[]>();
-  for (const { item, brand, material, path } of classifiedFilaments) {
+  for (const filament of classifiedFilaments) {
+    const { item, brand, material, path } = filament;
     if ((!activeBrand || brand === activeBrand) && (!activeMaterial || material === activeMaterial)
       && matchesInventoryQuery(query, brand, material, path, item.brand, item.material, item.color_name, item.sku, item.note)) {
       const rows = filamentsByBrand.get(brand);
-      if (rows) rows.push(item);
-      else filamentsByBrand.set(brand, [item]);
+      if (rows) rows.push(filament);
+      else filamentsByBrand.set(brand, [filament]);
     }
   }
   for (const { item, leaf } of classifiedParts) {
@@ -120,7 +121,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: { initialTab?: I
     }
   }
   const names = new Map<string, string>(isFilament
-    ? filamentRows.map((item) => [item.id, filamentName(item)])
+    ? classifiedFilaments.map(({ item, materialLabel }) => [item.id, filamentName(item, materialLabel)])
     : partRows.map((item) => [item.id, item.name]));
   const dialogVisible = dialog && (dialog.type === "archive" ? access.archive : dialog.type === "restore" ? access.restorePack : access.write);
 
@@ -295,14 +296,17 @@ export function InventoryTypesPage({ initialTab = "filament" }: { initialTab?: I
                     {(access.write || access.archive) && <TableHead>{t("操作")}</TableHead>}
                   </TableRow>
                 </TableHeader>
-                <TableBody>{items.map((item) => <TableRow key={item.id}>
+                <TableBody>{items.map(({ item, materialLabel }) => <TableRow key={item.id}>
                   <TableCell><div className="flex items-center gap-2">
                     <span aria-hidden="true" className="h-8 w-12 shrink-0 rounded-sm border border-black/20"
                       style={{ background: filamentBackground(item.color_stops_json, item.color_hex) }} />
                     <FilamentProgressGauge item={item} />
                     <span>{item.color_name}</span>
                   </div></TableCell>
-                  <TableCell>{filamentClassification(item, leaves).material} · {item.diameter_mm} mm</TableCell>
+                  <TableCell>
+                    <div className="font-medium">{materialLabel}</div>
+                    <div className="mt-0.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground">{item.diameter_mm} mm</div>
+                  </TableCell>
                   <TableCell className="tabular-nums">{filamentRemainingPercent(item)}</TableCell>
                   <TableCell className="tabular-nums">{item.initial_weight_g} g</TableCell>
                   {(access.write || access.archive) && <TableCell><div className="flex flex-wrap gap-1.5">
@@ -310,10 +314,10 @@ export function InventoryTypesPage({ initialTab = "filament" }: { initialTab?: I
                       <Button size="sm" variant="outline" className="min-h-11" disabled={busy}
                         onClick={(event) => openDialog({ type: "filament-editor", item }, event.currentTarget)}>{t("编辑")}</Button>
                       <Button size="sm" variant="outline" className="min-h-11" disabled={busy}
-                        onClick={(event) => openDialog({ type: "movement", id: item.id, name: filamentName(item), unit: "g", needsDestination: false }, event.currentTarget)}>{t("消耗")}</Button>
+                        onClick={(event) => openDialog({ type: "movement", id: item.id, name: filamentName(item, materialLabel), unit: "g", needsDestination: false }, event.currentTarget)}>{t("消耗")}</Button>
                     </>}
-                    {access.archive && <ArchiveButton disabled={busy} name={filamentName(item)}
-                      onClick={(event) => openDialog({ type: "archive", id: item.id, name: filamentName(item) }, event.currentTarget)} />}
+                    {access.archive && <ArchiveButton disabled={busy} name={filamentName(item, materialLabel)}
+                      onClick={(event) => openDialog({ type: "archive", id: item.id, name: filamentName(item, materialLabel) }, event.currentTarget)} />}
                   </div></TableCell>}
                 </TableRow>)}</TableBody>
               </Table>
@@ -368,8 +372,10 @@ export function InventoryTypesPage({ initialTab = "filament" }: { initialTab?: I
               </TableRow></TableHeader>
               <TableBody>{movements.data.items.map((item) => {
                 const reason = builtInMovementReasons.get(item.reason);
+                const currentName = names.get(item.item_id);
+                const name = isFilament ? filamentMovementName(item, currentName) : item.item_name || currentName;
                 return <TableRow key={item.id}>
-                  <TableCell>{item.item_name || names.get(item.item_id) || t("库存记录已不可用")}</TableCell>
+                  <TableCell>{name || t("库存记录已不可用")}</TableCell>
                   <TableCell>{t(movementLabels[item.movement_type] ?? "库存调整")}</TableCell>
                   <TableCell className="tabular-nums">{item.quantity} {item.unit}</TableCell>
                   <TableCell>{reason ? t(reason) : item.reason}</TableCell>
@@ -710,8 +716,8 @@ function PartPhoto({ value, name }: { value: string | null; name: string }) {
     </div>;
 }
 
-function filamentName(item: Filament): string {
-  return [item.brand, item.material, item.color_name].filter(Boolean).join(" · ");
+function filamentName(item: Filament, materialLabel: string): string {
+  return [item.brand, materialLabel, item.color_name].filter(Boolean).join(" · ");
 }
 
 function filamentRemainingPercent(item: Filament): string {

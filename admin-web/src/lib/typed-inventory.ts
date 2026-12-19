@@ -27,13 +27,53 @@ export function inventoryLeaves(groups: InventoryGroup[], rootId: string): Map<s
   return leaves;
 }
 
-export function filamentClassification(item: { brand: string; material: string; group_id: string | null }, leaves: Map<string, InventoryLeaf>) {
+function profileMaterial(profile: string, brand: string): string {
+  if (/^Bambu(?: Lab)?$/i.test(brand)) return profile.replace(/^Bambu(?:[ \t]+Lab)?[ \t]+/i, "");
+  const prefix = `${brand} `;
+  return brand && profile.toLowerCase().startsWith(prefix.toLowerCase())
+    ? profile.slice(prefix.length).trimStart()
+    : profile;
+}
+
+export function filamentClassification(
+  item: { brand: string; material: string; group_id: string | null; note?: string | null },
+  leaves: Map<string, InventoryLeaf>,
+) {
   const leaf = item.group_id ? leaves.get(item.group_id) : undefined;
+  const storedMaterial = item.material.trim();
+  const material = leaf?.name ?? storedMaterial;
+  const baseLabel = !storedMaterial || material.toLowerCase().startsWith(`${storedMaterial.toLowerCase()} `)
+    ? material
+    : storedMaterial;
+  const bambuProfile = item.note
+    ?.match(/^[ \t]*Bambu[ \t]+配置[ \t]*[:：][ \t]*([^\r\n]+)/im)?.[1]
+    ?.split(/A1[ \t]+自动建档/, 1)[0].trim();
+  const detailedMaterial = bambuProfile && profileMaterial(bambuProfile, item.brand.trim());
+  const materialLabel = baseLabel && detailedMaterial?.toLowerCase().startsWith(`${baseLabel.toLowerCase()} `)
+    ? detailedMaterial
+    : baseLabel;
   return {
     brand: leaf?.topName ?? item.brand.trim(),
-    material: leaf?.name ?? item.material.trim(),
+    material,
+    materialLabel,
     path: leaf?.path,
   };
+}
+
+export function filamentMovementName(
+  movement: { item_name?: string | null; note?: string | null }, currentName?: string,
+): string | null | undefined {
+  const printProfile = movement.note?.match(
+    /^[ \t]*(?:AMS[ \t]+\d+[ \t]+Tray[ \t]+\d+|External(?:[ \t]*Spool)?)[ \t]*·[ \t]*([^·\r\n]+)[ \t]*·[ \t]*(#[\da-f]{6})[ \t]*\r?$/im,
+  );
+  if (!printProfile) return currentName || movement.item_name;
+
+  const [, rawProfile, printColor] = printProfile;
+  const profile = rawProfile.trim();
+  const [brand, , ...colorParts] = movement.item_name?.split(" · ") ?? [];
+  const material = profileMaterial(profile, brand ?? "");
+  const recordedName = brand && material !== profile ? `${brand} · ${material}` : profile;
+  return `${recordedName} · ${colorParts.join(" · ") || printColor}`;
 }
 
 export function matchesInventoryQuery(query: string, ...fields: Array<string | null | undefined>): boolean {
