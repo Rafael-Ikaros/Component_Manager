@@ -407,6 +407,7 @@ class AdminStorageLocation(BaseModel):
     id: str
     name: str
     updated_at: datetime
+    kind: Literal["physical", "package", "needs_review"] = "physical"
 
 
 class AdminStorageLocationCreate(BaseModel):
@@ -443,6 +444,7 @@ class AdminComponentCreate(BaseModel):
     description: str | None = None
     min_stock: int = Field(default=0, ge=0, le=2147483647, strict=True)
     location_id: str = Field(min_length=1, max_length=120)
+    package_group_id: str | None = Field(default=None, min_length=1, max_length=120)
 
     @field_validator("request_id", "sku", "name", "category", "package_name")
     @classmethod
@@ -560,6 +562,7 @@ class AdminStockMovementCreate(BaseModel):
     reason: str = Field(min_length=1, max_length=160)
     note: str | None = None
     location_id: str | None = Field(default=None, min_length=1, max_length=120)
+    use_package_location: Literal[True] | None = None
 
     @field_validator("request_id", "reason")
     @classmethod

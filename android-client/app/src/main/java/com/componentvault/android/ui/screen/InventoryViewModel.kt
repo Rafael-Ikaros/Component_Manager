@@ -1015,7 +1015,7 @@ class InventoryViewModel(
             overview = inventoryProjector().overview(dashboardSnapshot),
             availableComponents = allComponentsCache,
             inventory = buildInventoryScreenUiState(
-                filters = restoredFilters,
+                filters = inventoryProjector().restrictLocationFilter(restoredFilters),
                 preferredSelectedComponentId = preferredSelectedComponentId,
             ),
             movements = buildMovementsUiState(
@@ -1060,14 +1060,15 @@ class InventoryViewModel(
     ) {
         filterJob?.cancel()
         val inventory = uiState.inventory
-        publishInventory(inventory.copy(filters = filters, packageClearedForCategory = packageClearedForCategory))
+        val snapshot = projector
+        val eligibleFilters = if (inventory.isLoaded) snapshot.restrictLocationFilter(filters) else filters
+        publishInventory(inventory.copy(filters = eligibleFilters, packageClearedForCategory = packageClearedForCategory))
         if (!inventory.isLoaded) return
 
-        val snapshot = projector
         filterJob = viewModelScope.launch {
             if (debounceQuery) delay(100)
-            val updated = withContext(Dispatchers.Default) { snapshot.inventory(filters, null) }
-            if (snapshot !== projector || uiState.inventory.filters != filters) return@launch
+            val updated = withContext(Dispatchers.Default) { snapshot.inventory(eligibleFilters, null) }
+            if (snapshot !== projector || uiState.inventory.filters != eligibleFilters) return@launch
 
             val current = uiState.inventory
             val selectedId = current.list.selectedComponentId?.takeIf { id ->

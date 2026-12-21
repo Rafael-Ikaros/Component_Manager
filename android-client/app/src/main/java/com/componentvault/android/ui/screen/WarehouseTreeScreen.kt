@@ -4,6 +4,8 @@ import com.componentvault.android.R
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,13 +15,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -32,10 +42,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import com.componentvault.android.data.InventoryDatabaseHelper
 import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.data.enqueueEntity
@@ -55,12 +76,42 @@ private data class WarehouseNode(
 )
 
 @Composable
+internal fun WarehouseManagementTabs(
+    treeSelected: Boolean,
+    enabled: Boolean,
+    onSelectTree: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState())
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        WarehouseTabPill(stringResource(R.string.warehouse_management_storage_tab), !treeSelected, enabled) {
+            onSelectTree(false)
+        }
+        WarehouseTabPill(stringResource(R.string.warehouse_management_tree_tab), treeSelected, enabled) {
+            onSelectTree(true)
+        }
+    }
+}
+
+@Composable
+private fun WarehouseTabPill(label: String, isSelected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val modifier = Modifier.heightIn(min = 48.dp).semantics { selected = isSelected }
+    if (isSelected) {
+        Button(onClick = onClick, modifier = modifier, enabled = enabled, shape = CircleShape) { Text(label) }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled, shape = CircleShape) { Text(label) }
+    }
+}
+
+@Composable
 internal fun WarehouseTreeScreen(
     onDismiss: () -> Unit,
     onPrintLabel: (String, String) -> Unit = { _, _ -> },
     onInventoryChanged: () -> Unit = {},
-    onManageStorageLocations: (() -> Unit)? = null,
     includeFilament: Boolean = false,
+    tabs: @Composable (Boolean) -> Unit = {},
 ) {
     val text = rememberFeatureText()
     val context = LocalContext.current
@@ -68,7 +119,8 @@ internal fun WarehouseTreeScreen(
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
     var groups by remember { mutableStateOf(emptyList<WarehouseNode>()) }
-    var expandedNodeIds by remember { mutableStateOf(emptySet<String>()) }
+    var expandedNodeIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val listState = rememberLazyListState()
     var editorVisible by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<WarehouseNode?>(null) }
     var name by remember { mutableStateOf("") }
@@ -140,19 +192,27 @@ internal fun WarehouseTreeScreen(
             scopedGroups.countDepth(node) in 0..1
     }
 
-    SecondaryPageScaffold(title = text.get(R.string.feature_warehouse_categories_415), onBack = onDismiss, navigationEnabled = !busy) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+    SettingsRouteScaffold(
+        title = text.get(R.string.feature_warehouse_categories_415),
+        onBack = onDismiss,
+        navigationEnabled = !busy,
+        headerTopPadding = 8.dp,
+        belowHeader = { tabs(!busy) },
+        headerActions = {
+            Button(
+                onClick = {
                     editing = null
                     name = ""
                     parentId = "lcsc-component-library"
                     editorVisible = true
-                }, enabled = !busy) { Text(text.get(R.string.feature_add_category_416)) }
-                onManageStorageLocations?.let { action ->
-                    OutlinedButton(onClick = action, enabled = !busy) { Text(text.get(R.string.feature_storage_locations_417)) }
-                }
-            }
+                },
+                enabled = !busy,
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = RoundedCornerShape(15.dp),
+            ) { Text(text.get(R.string.feature_add_category_416)) }
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
             operationMessage?.let {
                 Text(it, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp))
@@ -160,10 +220,11 @@ internal fun WarehouseTreeScreen(
             Spacer(Modifier.height(4.dp))
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                state = listState,
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val ordered = scopedGroups.visibleWarehouseTree(expandedNodeIds)
+                val ordered = scopedGroups.visibleWarehouseTree(expandedNodeIds.toSet())
                 items(ordered, key = { it.id }) { node ->
                     val depth = scopedGroups.countDepth(node)
                     val isRoot = node.id in visibleRootIds
@@ -172,16 +233,41 @@ internal fun WarehouseTreeScreen(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         VaultCard(Modifier.weight(1f)) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val hasChildren = groups.any { it.parentId == node.id }
-                                TextButton(
-                                    onClick = {
-                                        expandedNodeIds = if (node.id in expandedNodeIds) expandedNodeIds - node.id else expandedNodeIds + node.id
-                                    },
-                                    enabled = hasChildren,
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                ) { Text(if (!hasChildren) "·" else if (node.id in expandedNodeIds) "▾" else "▸") }
-                                Text(if (node.source == "builtin") text.displayGroupPath(node.name) else node.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            Row(
+                                Modifier.padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val hasChildren = scopedGroups.any { it.parentId == node.id }
+                                val expanded = node.id in expandedNodeIds
+                                val expandAction = stringResource(if (expanded) R.string.warehouse_tree_collapse else R.string.warehouse_tree_expand)
+                                val branchModifier = if (hasChildren) {
+                                    Modifier.clickable(enabled = !busy, role = Role.Button, onClickLabel = expandAction) {
+                                        expandedNodeIds = if (expanded) expandedNodeIds - node.id else expandedNodeIds + node.id
+                                    }
+                                } else Modifier
+                                Row(
+                                    Modifier.weight(1f).heightIn(min = 48.dp).then(branchModifier)
+                                        .padding(start = 4.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (hasChildren) {
+                                        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                                        Icon(
+                                            painterResource(if (expanded) R.drawable.v2_chevron_down else R.drawable.v2_chevron_right),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp).rotate(if (rtl && !expanded) 180f else 0f),
+                                        )
+                                    } else {
+                                        Spacer(Modifier.size(20.dp))
+                                    }
+                                    Text(
+                                        if (node.source == "builtin") text.displayGroupPath(node.name) else node.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 TextButton(
                                     onClick = {
                                         val path = groups.pathOf(node).joinToString(" / ")

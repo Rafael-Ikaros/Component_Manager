@@ -56,6 +56,7 @@ internal fun StorageLocationsScreen(
     onSave: (String, String, StorageLocationSaveIntent, (OperationResult) -> Unit) -> Unit,
     onDelete: (String, (OperationResult) -> Unit) -> Unit,
     onPrintLabel: (StorageLocationRecord) -> Unit = {},
+    tabs: @Composable (Boolean) -> Unit = {},
 ) {
     var editor by remember { mutableStateOf<LocationEditor?>(null) }
     var deleteTarget by remember { mutableStateOf<StorageLocationRecord?>(null) }
@@ -96,6 +97,8 @@ internal fun StorageLocationsScreen(
             caption = stringResource(R.string.v2_locations_count, locations.size),
             onBack = onDismiss,
             navigationEnabled = !busy,
+            headerTopPadding = 8.dp,
+            belowHeader = { tabs(!busy) },
             headerActions = {
                 Button(
                     onClick = { operationMessage = ""; editor = LocationEditor() },

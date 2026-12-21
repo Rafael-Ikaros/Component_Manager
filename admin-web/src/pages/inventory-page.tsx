@@ -145,6 +145,7 @@ export function InventoryPage() {
       enabled={inventoryEnabled}
       component={null}
       locations={locations.data ?? []}
+      onLocationsChanged={() => { void locations.reload(); }}
       onChanged={(value) => {
         if (value) {
           toolsDialog.current?.close();
@@ -152,6 +153,7 @@ export function InventoryPage() {
         }
         void reload();
         void detail.reload();
+        void locations.reload();
       }}
     />
     <OrderMetadataPanel enabled={inventoryEnabled} onChanged={() => { void reload(); void detail.reload(); }} />
@@ -375,6 +377,7 @@ export function InventoryPage() {
                     if (value) setSelectedId(value.id);
                     void reload();
                     void detail.reload();
+                    void locations.reload();
                   }}
                   onDeleted={() => {
                     setSelectedId(null);

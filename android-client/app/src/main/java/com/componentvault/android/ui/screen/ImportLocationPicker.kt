@@ -2,6 +2,7 @@ package com.componentvault.android.ui.screen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
@@ -25,6 +26,7 @@ import com.componentvault.android.model.StorageLocationRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -37,8 +39,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.componentvault.android.R
 import com.componentvault.android.data.InventoryRepository
+import com.componentvault.android.data.LocationQrCodec
 import com.componentvault.android.model.StorageLocationSaveIntent
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -46,33 +51,64 @@ import java.util.UUID
 /** Shows names while retaining the storage location ID in the draft. */
 @Composable
 internal fun GeneralImportLocationPicker(
-    value: String,
-    onValueChange: (String) -> Unit,
+    value: String?,
+    onValueChange: (String?) -> Unit,
     storageLocations: List<StorageLocationRecord>,
 ) {
     val context = LocalContext.current
     val repository = remember(context) { InventoryRepository(context) }
     val scope = rememberCoroutineScope()
-    var locations by remember(storageLocations) { mutableStateOf(storageLocations.filterNot(StorageLocationRecord::deleted)) }
-    LaunchedEffect(storageLocations) { locations = repository.loadStorageLocations().filterNot(StorageLocationRecord::deleted) }
+    var locations by remember(storageLocations) { mutableStateOf(storageLocations.filter(StorageLocationRecord::isSelectablePhysical)) }
+    LaunchedEffect(storageLocations) { locations = repository.loadStorageLocations().filter(StorageLocationRecord::isSelectablePhysical) }
     var creating by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ImportLocationMenu(value, locations, onValueChange = onValueChange)
-        if (value.isNotBlank()) {
-            TextButton(onClick = { onValueChange("") }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.manual_storage_auto_action))
+        if (value == "") {
+            Text(stringResource(R.string.manual_storage_auto_action))
+            TextButton(onClick = { onValueChange(null) }) {
+                Text(stringResource(R.string.manual_storage_physical_action))
+            }
+        } else {
+            ImportLocationMenu(value.orEmpty(), locations, onValueChange = onValueChange)
+            TextButton(onClick = { scanning = true; error = null }) {
+                Text(stringResource(R.string.manual_storage_scan_title))
+            }
+            if (!creating) error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = {
+                    name = ""
+                    error = null
+                    creating = true
+                }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.importer_create_location))
+                }
+                TextButton(onClick = { onValueChange("") }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.manual_storage_auto_action))
+                }
             }
         }
-        TextButton(onClick = {
-            name = ""
-            error = null
-            creating = true
-        }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.importer_create_location))
+    }
+
+    if (scanning) Dialog(
+        onDismissRequest = { scanning = false },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            JlcQrScannerSurface(
+                onDismiss = { scanning = false },
+                onScanResult = { raw ->
+                    scanning = false
+                    val id = LocationQrCodec.decode(raw)
+                    if (id != null && locations.any { it.id == id }) onValueChange(id)
+                    else error = context.getString(R.string.manual_storage_physical_required)
+                },
+                title = stringResource(R.string.manual_storage_scan_title),
+                scannerMode = JlcQrScannerMode.InventoryLookup,
+            )
         }
     }
 
@@ -104,7 +140,7 @@ internal fun GeneralImportLocationPicker(
                     val result = repository.saveStorageLocation(id, normalizedName, StorageLocationSaveIntent.Create)
                     busy = false
                     if (result.isSuccess) {
-                        locations = repository.loadStorageLocations().filterNot(StorageLocationRecord::deleted)
+                        locations = repository.loadStorageLocations().filter(StorageLocationRecord::isSelectablePhysical)
                         onValueChange(id)
                         creating = false
                     } else error = result.message

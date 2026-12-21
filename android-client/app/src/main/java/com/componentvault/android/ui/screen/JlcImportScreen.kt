@@ -129,7 +129,9 @@ internal fun JlcImportSurface(
     var brand by remember { mutableStateOf("") }
     var quantityText by remember { mutableStateOf("1") }
     var location by remember(appPreferences.suggestedImportLocation) {
-        mutableStateOf(appPreferences.suggestedImportLocation)
+        mutableStateOf(appPreferences.suggestedImportLocation.takeIf { id ->
+            storageLocations.any { it.id == id && it.isSelectablePhysical }
+        })
     }
     var availableLocations by remember(storageLocations) { mutableStateOf(storageLocations.filterNot { it.deleted }) }
     var minStockText by remember(appPreferences.defaultImportMinStock) {
@@ -207,6 +209,7 @@ internal fun JlcImportSurface(
                     .removePrefix("Warehouse location: ")
                     .removePrefix("仓位：")
                     .trim()
+                    .takeIf { id -> availableLocations.any { it.id == id && it.isSelectablePhysical } } ?: location
             }
             candidate.notes.firstOrNull {
                 it.startsWith("Minimum stock: ") || it.startsWith("最低库存：")
@@ -401,6 +404,11 @@ internal fun JlcImportSurface(
     }
 
     fun buildQuickSaveDraftOrNull(): ComponentDraft? {
+        val destination = location
+        if (destination == null) {
+            feedbackMessage = context.getString(R.string.manual_storage_physical_required)
+            return null
+        }
         val candidate = displayedCandidate
         if (candidate == null) {
             feedbackMessage = strings.importer.parseFirstError
@@ -425,9 +433,7 @@ internal fun JlcImportSurface(
         sku = LocalComponentSku.ensure(sku)
         return candidate.toComponentDraft(
             quantity = quantity,
-            location = location.ifBlank {
-                com.componentvault.android.data.WarehouseTreeRepository.resolveComponentLocation(category, packageName, availableLocations).orEmpty()
-            },
+            location = destination,
             minStock = minStock,
             skuOverride = sku,
             nameOverride = name,
@@ -454,7 +460,7 @@ internal fun JlcImportSurface(
         return candidate.toComponentDraft(
             quantity = quantityText.toIntOrNull()?.takeIf { it >= 0 }
                 ?: (candidate.suggestedQuantity ?: 0).coerceAtLeast(0),
-            location = location,
+            location = location.orEmpty(),
             minStock = minStockText.toIntOrNull()?.takeIf { it >= 0 }
                 ?: appPreferences.defaultImportMinStock.coerceAtLeast(0),
             skuOverride = sku,
@@ -472,7 +478,7 @@ internal fun JlcImportSurface(
         val minStock = minStockText.toIntOrNull()?.coerceAtLeast(0) ?: 0
         return candidate.toComponentDraft(
             quantity = quantity,
-            location = location,
+            location = location.orEmpty(),
             minStock = minStock,
             skuOverride = sku.ifBlank { candidate.sku },
             nameOverride = name.ifBlank { candidate.name.ifBlank { candidate.referenceDisplayName().orEmpty() } },
@@ -603,10 +609,22 @@ internal fun JlcImportSurface(
         onSave = {
             baseCandidate?.let { sourceCandidate ->
                 buildQuickSaveDraftOrNull()?.let { draft ->
-                    onSaveImportedComponent(draft, sourceCandidate) { result ->
-                        if (result.isSuccess && categoryEdited) {
-                            displayedCandidate?.let { categoryLearningStore.learn(it, draft.category) }
-                        } else if (!result.isSuccess) feedbackMessage = result.message
+                    coroutineScope.launch {
+                        val destination = try {
+                            draft.location.ifBlank {
+                                repository.ensureComponentPackageLocation(draft.category, draft.packageName)
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            feedbackMessage = error.message ?: strings.importer.exportGenericError
+                            return@launch
+                        }
+                        onSaveImportedComponent(draft.copy(location = destination), sourceCandidate) { result ->
+                            if (result.isSuccess && categoryEdited) {
+                                displayedCandidate?.let { categoryLearningStore.learn(it, draft.category) }
+                            } else if (!result.isSuccess) feedbackMessage = result.message
+                        }
                     }
                 }
             }
@@ -984,7 +1002,11 @@ internal fun JlcImportSurface(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                     GeneralImportLocationPicker(location, { location = it }, availableLocations)
-                    Text("未选库位时按元件种类和封装自动匹配；选择库位后仍保留仓库树分类。",
+                    Text(stringResource(when (location) {
+                        null -> R.string.manual_storage_physical_required
+                        "" -> R.string.manual_storage_auto_hint
+                        else -> R.string.manual_storage_selected_hint
+                    }),
                         style = MaterialTheme.typography.bodySmall)
                     SettingsTextField(
                         value = minStockText,

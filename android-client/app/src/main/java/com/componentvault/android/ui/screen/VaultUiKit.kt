@@ -77,12 +77,14 @@ internal fun VaultCompactTopBar(
     subtitle: String? = null,
     navigationEnabled: Boolean = true,
     horizontalPadding: Dp = 12.dp,
+    topPadding: Dp = 0.dp,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth().background(colors.background)
             .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+            .padding(top = topPadding)
             .heightIn(min = 56.dp).padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -116,13 +118,20 @@ internal fun VaultRouteScaffold(
     navigationEnabled: Boolean = true,
     bottomBar: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
+    belowTopBar: @Composable (() -> Unit)? = null,
+    topBarTopPadding: Dp = 0.dp,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     BackHandler { if (navigationEnabled) onBack() }
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { VaultCompactTopBar(title, onBack, subtitle, navigationEnabled, actions = actions) },
+        topBar = {
+            Column {
+                VaultCompactTopBar(title, onBack, subtitle, navigationEnabled, topPadding = topBarTopPadding, actions = actions)
+                belowTopBar?.invoke()
+            }
+        },
         bottomBar = bottomBar,
         content = content,
     )

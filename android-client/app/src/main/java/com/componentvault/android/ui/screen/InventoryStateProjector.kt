@@ -30,11 +30,18 @@ internal class InventoryStateProjector(
     private val activeComponents by lazy { components.filterNot { it.deleted } }
     private val lowStockComponentCount by lazy { activeComponents.count { it.isLowStock } }
     private val availableLocationIds by lazy {
-        val activeComponentIds = activeComponents.mapTo(mutableSetOf()) { it.id }
-        (locations.filterNot { it.deleted }.map { it.id } + activeComponents.map { it.location } +
-            allocations.filter { it.quantity > 0 && it.componentId in activeComponentIds }.map { it.locationId })
-            .filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() }
+        locations.asSequence()
+            .filter(StorageLocationRecord::isSelectablePhysical)
+            .map(StorageLocationRecord::id)
+            .filter(String::isNotBlank)
+            .distinct()
+            .sortedBy { it.lowercase() }
+            .toList()
     }
+
+    fun restrictLocationFilter(filters: InventoryFiltersUiState): InventoryFiltersUiState =
+        if (filters.locationId == null || filters.locationId in availableLocationIds) filters
+        else filters.copy(locationId = null)
 
     private val searchIndexes by lazy { activeComponents.associate { it.id to InventorySearch.index(it) } }
     private val projectedItems by lazy { activeComponents.associate { it.id to listItem(it) } }
@@ -72,7 +79,10 @@ internal class InventoryStateProjector(
 
     /** The old key stored package names and physical IDs in the same slot. */
     fun restoreLegacyLocation(current: InventoryFiltersUiState, legacyValue: String): InventoryFiltersUiState {
-        val isPhysicalLocation = legacyValue in availableLocationIds
+        // Pre-tree inventories stored free-text locations outside the location registry.
+        val isLegacyUnregisteredLocation = !warehouseFilter.hasTree &&
+            locations.none { it.id == legacyValue } && activeComponents.any { it.location == legacyValue }
+        val isPhysicalLocation = legacyValue in availableLocationIds || isLegacyUnregisteredLocation
         val isPackage = warehouseFilter.hasTree && availablePackages(null).any {
             it.equals(legacyValue, ignoreCase = true)
         }

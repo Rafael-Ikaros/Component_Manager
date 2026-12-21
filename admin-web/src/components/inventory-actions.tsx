@@ -22,6 +22,7 @@ interface InventoryActionsProps {
   component: AdminComponentDetail | null;
   locations: AdminStorageLocation[];
   onChanged: (component?: AdminComponentDetail) => void;
+  onLocationsChanged?: () => void;
   onDeleted?: () => void;
 }
 
@@ -32,7 +33,7 @@ const emptyComponent = {
   type_group_id: "", package_group_id: "",
 };
 
-export function InventoryActions({ scope, enabled, component, locations, onChanged, onDeleted }: InventoryActionsProps) {
+export function InventoryActions({ scope, enabled, component, locations, onChanged, onLocationsChanged, onDeleted }: InventoryActionsProps) {
   const { t, locale } = useI18n();
   const { identity, logout, session } = useAuth();
   const groupResource = useAdminResource<{ items: ComponentGroup[] }>("/admin-api/inventory/groups?inventory_type=component");
@@ -41,6 +42,11 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
   const navigate = useNavigate();
   const route = useLocation();
   const [createDraft, setCreateDraft] = useState(emptyComponent);
+  const [createLocation, setCreateLocation] = useState("");
+  const [createByPackage, setCreateByPackage] = useState(false);
+  const [locationDraft, setLocationDraft] = useState<{ id: string; name: string } | null>(null);
+  const [createdLocation, setCreatedLocation] = useState<AdminStorageLocation | null>(null);
+  const [inboundByPackage, setInboundByPackage] = useState(false);
   const packageGroups = groupRows.filter((group) => group.parent_id === createDraft.type_group_id);
   const [editDraft, setEditDraft] = useState(emptyComponent);
   const [movement, setMovement] = useState({ movement_type: "inbound", quantity: 1, reason: currentTranslation("库存操作"), note: "", location_id: "" });
@@ -73,6 +79,7 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
       min_stock: component.min_stock, type_group_id: "", package_group_id: "",
     });
     setMovement((value) => ({ ...value, location_id: "" }));
+    setInboundByPackage(false);
   }, [component]);
 
   useEffect(() => {
@@ -84,13 +91,17 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
     setRecoverableMovement(loadPendingRequest(key) ?? memoryPending.current.get(key) ?? null);
   }, [component, identity?.account_id, session]);
 
-  const movementLocations = useMemo(() => {
+  const physicalLocations = locations.filter((item) => item.kind === "physical");
+  if (createdLocation && !physicalLocations.some((item) => item.id === createdLocation.id)) {
+    physicalLocations.push(createdLocation);
+  }
+  const outboundLocations = useMemo(() => {
     if (!component?.inventory_managed) return [];
-    const assigned = locations.filter((item) => item.id === component.location);
-    if (assigned.length) return assigned;
     const quantities = new Map(component.allocations.map((item) => [item.location_id, item.quantity]));
     return locations.filter((item) => (quantities.get(item.id) ?? 0) > 0);
   }, [component, locations]);
+  const movementLocations = movement.movement_type === "inbound" ? physicalLocations : outboundLocations;
+  const movementLocation = movement.location_id || movementLocations.find((item) => item.id === component?.location)?.id || "";
 
   async function submit<T>(key: string, payload: object, request: (body: object) => Promise<T>, done: (value: T) => void) {
     if (!session) return;
@@ -142,13 +153,30 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
     const payload = {
       sku: createDraft.sku.trim(), name: createDraft.name.trim(), category: selectedType.name,
       package_name: selectedPackage.name, description: createDraft.description.trim() || null,
-      min_stock: Number(createDraft.min_stock), location_id: selectedPackage.id,
+      min_stock: Number(createDraft.min_stock), package_group_id: selectedPackage.id,
+      location_id: createByPackage ? selectedPackage.id : createLocation,
     };
     void submit<AdminComponentDetail>("create-component", payload, (body) => postJson(session!, "/admin-api/components", body), (value) => {
       setCreateDraft(emptyComponent);
+      setCreateLocation("");
+      setCreateByPackage(false);
       setCreatePanel(null);
       setNotice({ kind: "success", text: `${t("已创建")} ${value.sku}${t("，初始库存为 0。")}` });
       onChanged(value);
+    });
+  }
+
+  function createPhysicalLocation(event: FormEvent) {
+    event.preventDefault();
+    if (!locationDraft) return;
+    const payload = { id: locationDraft.id.trim(), name: locationDraft.name.trim() };
+    if (!payload.id || !payload.name) return;
+    void submit<AdminStorageLocation>("create-storage-location", payload, (body) => postJson(session!, "/admin-api/storage-locations", body), (value) => {
+      setCreatedLocation(value);
+      setCreateLocation(value.id);
+      setLocationDraft(null);
+      setNotice({ kind: "success", text: t("库位已创建，可以用于新元件和入库。") });
+      onLocationsChanged?.();
     });
   }
 
@@ -194,7 +222,9 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
       setNotice({ kind: "error", text: t("金额必须为非负数，最多8位小数。") });
       return;
     }
-    payload.location_id = component.inventory_managed ? (movement.location_id || component.location) : null;
+    const usePackageLocation = component.inventory_managed && movement.movement_type === "inbound" && inboundByPackage;
+    payload.location_id = component.inventory_managed && !usePackageLocation ? movementLocation : null;
+    if (usePackageLocation) payload.use_package_location = true;
     void submit<AdminComponentDetail>(`movement:${component.id}`, payload, (body) => postJson(session!, `/admin-api/components/${encodeURIComponent(component.id)}/movements`, body), (value) => {
       setNotice({ kind: "success", text: `${movement.movement_type === "inbound" ? t("入库") : t("出库")}${t("完成，当前库存")}${formatCount(value.quantity, locale)}${t("。")}` });
       setMovement((item) => ({ ...item, quantity: 1, note: "", location_id: "" }));
@@ -250,8 +280,17 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
             <Field label={t("封装")} labelFor={packageGroupFieldId}><select id={packageGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.package_group_id} onChange={(event) => setCreateDraft({ ...createDraft, package_group_id: event.target.value })} required disabled={!createDraft.type_group_id}><option value=""></option>{packageGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
             <TextField label={t("最低库存")} type="number" min="0" required value={String(createDraft.min_stock)} onChange={(value) => setCreateDraft({ ...createDraft, min_stock: Number(value) })} />
             <TextField label={t("说明（可选）")} value={createDraft.description} onChange={(value) => setCreateDraft({ ...createDraft, description: value })} />
+            <label className="flex items-center gap-2 sm:col-span-2"><input type="checkbox" checked={createByPackage} onChange={(event) => setCreateByPackage(event.target.checked)} />{t("按种类和封装入库")}</label>
+            {!createByPackage ? <LocationSelect label={t("物理库位")} required locations={physicalLocations} value={createLocation} onChange={setCreateLocation} /> : null}
+            {!createByPackage && !locationDraft ? <Button type="button" variant="outline" onClick={() => setLocationDraft({ id: "", name: "" })}>{t("新建实物库位")}</Button> : null}
             <Button className="min-h-11 sm:col-span-2" disabled={busy !== null || groupResource.loading || !packageGroups.length || !createDraft.package_group_id}>{busy === "create-component" ? t("正在保存…") : t("创建元器件")}</Button>
           </form>
+          {locationDraft && !createByPackage ? <form className="mt-4 grid gap-3 border-t pt-4 sm:grid-cols-2" onSubmit={createPhysicalLocation}>
+            <TextField label={t("库位编码")} maxLength={120} required value={locationDraft.id} onChange={(id) => setLocationDraft({ ...locationDraft, id })} />
+            <TextField label={t("库位名称")} maxLength={200} required value={locationDraft.name} onChange={(name) => setLocationDraft({ ...locationDraft, name })} />
+            <Button disabled={busy !== null}>{t("创建库位")}</Button>
+            <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setLocationDraft(null)}>{t("取消")}</Button>
+          </form> : null}
         </CardContent></Card> : null}
     </div>
   );
@@ -301,11 +340,12 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
               <p className="text-sm text-muted-foreground sm:col-span-2">{t("留空表示成本未知，明确填写0表示赠品。不含运费、PCB和加工费。")}</p>
               <p className="text-sm sm:col-span-2" aria-live="polite">{t("本次商品金额（CNY）")}: {(() => { try { return purchaseAmount(purchaseValue, movement.quantity, purchaseMode) ?? t("成本未知"); } catch { return t("请核对金额与数量"); } })()}</p>
             </> : null}
-            {component.inventory_managed ? <LocationSelect label={t("物理库位")} required locations={movementLocations} allocations={component.allocations} value={movement.location_id || component.location} onChange={(value) => setMovement({ ...movement, location_id: value })} /> : null}
+            {component.inventory_managed && movement.movement_type === "inbound" ? <label className="flex items-center gap-2 sm:col-span-2"><input type="checkbox" checked={inboundByPackage} onChange={(event) => setInboundByPackage(event.target.checked)} />{t("按种类和封装入库")}</label> : null}
+            {component.inventory_managed && (movement.movement_type === "outbound" || !inboundByPackage) ? <LocationSelect label={t(movement.movement_type === "inbound" ? "物理库位" : "库位")} required locations={movementLocations} allocations={component.allocations} value={movementLocation} onChange={(value) => setMovement({ ...movement, location_id: value })} /> : null}
             <TextField label={t("原因")} required value={movement.reason} onChange={(value) => setMovement({ ...movement, reason: value })} />
             <TextField label={t("备注（可选）")} className="sm:col-span-2" value={movement.note} onChange={(value) => setMovement({ ...movement, note: value })} />
             <p className="rounded-xl bg-white p-3 text-sm font-medium sm:col-span-2" aria-live="polite">{t("总库存预计：")}{formatCount(component.quantity, locale)} → {formatCount(projectedQuantity, locale)}</p>
-            <Button className="min-h-11 sm:col-span-2" disabled={busy !== null || recoverableMovement !== null || (component.inventory_managed && movementLocations.length === 0)}>{busy?.startsWith("movement:") ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}{recoverableMovement ? t("请先处理上次操作") : `${t("确认")}${movement.movement_type === "inbound" ? t("入库") : t("出库")}`}</Button>
+            <Button className="min-h-11 sm:col-span-2" disabled={busy !== null || recoverableMovement !== null || (component.inventory_managed && movementLocations.length === 0 && !(movement.movement_type === "inbound" && inboundByPackage))}>{busy?.startsWith("movement:") ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}{recoverableMovement ? t("请先处理上次操作") : `${t("确认")}${movement.movement_type === "inbound" ? t("入库") : t("出库")}`}</Button>
           </form>
         </CardContent></Card> : null}
     </div>
@@ -325,5 +365,14 @@ function LocationSelect({ label, locations, allocations = [], value, onChange, r
   const { t, locale } = useI18n();
   const quantities = new Map(allocations.map((item) => [item.location_id, item.quantity]));
   const id = useId();
-  return <Field label={label} labelFor={id}><select id={id} required={required} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={value} onChange={(event) => onChange(event.target.value)}><option value=""></option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name}{quantities.has(location.id) ? ` (${formatCount(quantities.get(location.id)!, locale)})` : ""}</option>)}</select></Field>;
+  const physical = locations.filter((location) => location.kind === "physical");
+  const packages = locations.filter((location) => location.kind === "package");
+  const historical = locations.filter((location) => location.kind === "needs_review" || !location.kind);
+  const option = (location: AdminStorageLocation) => <option key={location.id} value={location.id}>{location.name}{quantities.has(location.id) ? ` (${formatCount(quantities.get(location.id)!, locale)})` : ""}</option>;
+  return <Field label={label} labelFor={id}><select id={id} required={required} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={value} onChange={(event) => onChange(event.target.value)}>
+    <option value=""></option>
+    {physical.map(option)}
+    {packages.length > 0 ? <optgroup label={t("自动分类库位")}>{packages.map(option)}</optgroup> : null}
+    {historical.length > 0 ? <optgroup label={t("待核对库位")}>{historical.map(option)}</optgroup> : null}
+  </select></Field>;
 }

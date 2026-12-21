@@ -93,8 +93,8 @@ internal fun ComponentVaultApp(
     var importSurfaceVisible by rememberSaveable { mutableStateOf(false) }
     var bomImportVisible by rememberSaveable { mutableStateOf(false) }
     var bomImportInitialMode by rememberSaveable { mutableStateOf<BomImportMode?>(null) }
-    var physicalLocationsVisible by rememberSaveable { mutableStateOf(false) }
     var storageLocationsVisible by rememberSaveable { mutableStateOf(false) }
+    var warehouseTreeSelected by rememberSaveable { mutableStateOf(false) }
     var inventoryScannerVisible by rememberSaveable { mutableStateOf(false) }
     var inventoryScanMessage by remember { mutableStateOf<String?>(null) }
     var inventoryBackupVisible by rememberSaveable { mutableStateOf(false) }
@@ -155,7 +155,6 @@ internal fun ComponentVaultApp(
     }
 
     fun openSettingsRoute(section: SettingsSection? = null) {
-        physicalLocationsVisible = false
         destination = InventoryDestination.Settings
         compactDetailComponentId = null
         compactMovementDetailId = null
@@ -193,6 +192,8 @@ internal fun ComponentVaultApp(
             inventoryScanMessage = context.getString(R.string.location_qr_invalid)
         } else if (location == null) {
             inventoryScanMessage = context.getString(R.string.location_qr_unknown)
+        } else if (!location.isSelectablePhysical) {
+            inventoryScanMessage = context.getString(R.string.location_qr_not_physical)
         } else {
             destination = InventoryDestination.Inventory
             resetSecondaryRoutes()
@@ -454,43 +455,48 @@ internal fun ComponentVaultApp(
                 )
             }
 
-            physicalLocationsVisible -> {
-                shellStateHolder.SaveableStateProvider("physical-locations") {
-                    StorageLocationsScreen(
-                        locations = uiState.inventory.storageLocations,
-                        onDismiss = { physicalLocationsVisible = false },
-                        onSave = viewModel::saveStorageLocation,
-                        onDelete = viewModel::deleteStorageLocation,
-                        onPrintLabel = { location ->
-                            locationLabelTargetId = location.id
-                            physicalLocationsVisible = false
-                            storageLocationsVisible = false
-                            labelPrintSeed = null
-                            labelToolTemplate = LabelToolTemplate.Qr
-                            labelPrintFromToolPicker = false
-                            labelPrintVisible = true
-                        },
-                    )
+            storageLocationsVisible && !labelPrintVisible -> {
+                val tabs: @Composable (Boolean) -> Unit = { enabled ->
+                    WarehouseManagementTabs(warehouseTreeSelected, enabled) { warehouseTreeSelected = it }
                 }
-            }
-
-            storageLocationsVisible -> {
-                shellStateHolder.SaveableStateProvider("storage-locations") {
-                    WarehouseTreeScreen(
-                        onManageStorageLocations = { physicalLocationsVisible = true },
-                        onDismiss = { storageLocationsVisible = false },
-                        onInventoryChanged = viewModel::refresh,
-                        includeFilament = uiState.appPreferences.enableFilamentInventory,
-                        onPrintLabel = { groupId, path ->
-                            inventoryGroupLabelTitle = path
-                            inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
-                            storageLocationsVisible = false
-                            labelPrintSeed = null
-                            labelToolTemplate = LabelToolTemplate.Qr
-                            labelPrintFromToolPicker = false
-                            labelPrintVisible = true
-                        },
-                    )
+                val dismiss = {
+                    storageLocationsVisible = false
+                    warehouseTreeSelected = false
+                }
+                if (warehouseTreeSelected) {
+                    shellStateHolder.SaveableStateProvider("storage-locations") {
+                        WarehouseTreeScreen(
+                            onDismiss = dismiss,
+                            onInventoryChanged = viewModel::refresh,
+                            includeFilament = uiState.appPreferences.enableFilamentInventory,
+                            tabs = tabs,
+                            onPrintLabel = { groupId, path ->
+                                inventoryGroupLabelTitle = path
+                                inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
+                                labelPrintSeed = null
+                                labelToolTemplate = LabelToolTemplate.Qr
+                                labelPrintFromToolPicker = false
+                                labelPrintVisible = true
+                            },
+                        )
+                    }
+                } else {
+                    shellStateHolder.SaveableStateProvider("physical-locations") {
+                        StorageLocationsScreen(
+                            locations = uiState.inventory.storageLocations.filter { it.isSelectablePhysical },
+                            onDismiss = dismiss,
+                            onSave = viewModel::saveStorageLocation,
+                            onDelete = viewModel::deleteStorageLocation,
+                            tabs = tabs,
+                            onPrintLabel = { location ->
+                                locationLabelTargetId = location.id
+                                labelPrintSeed = null
+                                labelToolTemplate = LabelToolTemplate.Qr
+                                labelPrintFromToolPicker = false
+                                labelPrintVisible = true
+                            },
+                        )
+                    }
                 }
             }
 
@@ -540,7 +546,7 @@ internal fun ComponentVaultApp(
             )
 
             locationLabelPickerVisible && !labelPrintVisible -> LocationLabelPicker(
-                locations = uiState.inventory.storageLocations,
+                locations = uiState.inventory.storageLocations.filter { it.isSelectablePhysical },
                 onSelect = { location ->
                     locationLabelTargetId = location.id
                     labelPrintSeed = null
@@ -575,7 +581,6 @@ internal fun ComponentVaultApp(
                     labelPrintEntry = LabelPrintEntry.Default
                     labelPrintSeed = null
                     labelPrintComponentIds = emptyList()
-                    if (locationLabelTargetId != null && !locationLabelPickerVisible) storageLocationsVisible = true
                     locationLabelTargetId = null
                     inventoryGroupLabelTitle = null
                     inventoryGroupLabelPayload = null

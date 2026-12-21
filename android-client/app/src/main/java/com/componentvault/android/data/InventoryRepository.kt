@@ -26,6 +26,7 @@ import com.componentvault.android.model.MovementScanMatchStatus
 import com.componentvault.android.model.MovementScanResolutionUiState
 import com.componentvault.android.model.StockMovementRecord
 import com.componentvault.android.model.StorageLocationRecord
+import com.componentvault.android.model.StorageLocationKind
 import com.componentvault.android.model.StorageLocationSaveIntent
 import com.componentvault.android.model.ComponentAllocationRecord
 import com.componentvault.android.model.SyncConfiguration
@@ -456,7 +457,11 @@ class InventoryRepository(
         appPreferences: AppPreferences,
     ): OperationResult {
         val result = writeService.saveImportedComponent(draft, sourceCandidate, appPreferences)
-        if (result.isSuccess && draft.location.isNotBlank()) rememberLastImportLocation(draft.location)
+        if (result.isSuccess && draft.location.isNotBlank() &&
+            loadStorageLocations().any { it.id == draft.location && it.isSelectablePhysical }
+        ) {
+            rememberLastImportLocation(draft.location)
+        }
         return result
     }
 
@@ -496,13 +501,24 @@ class InventoryRepository(
         val helper = InventoryDatabaseHelper(appContext)
         try {
             helper.readableDatabase.rawQuery(
-                "SELECT id, name, updated_at, deleted FROM storage_locations WHERE deleted = 0 ORDER BY name, id",
+                """SELECT l.id, l.name, l.updated_at, l.deleted,
+                          COALESCE((
+                            SELECT CASE WHEN package.deleted = 0 AND kind.deleted = 0
+                                   THEN 'Package' ELSE 'NeedsReview' END
+                            FROM inventory_groups package
+                            JOIN inventory_groups kind ON kind.id = package.parent_id
+                            WHERE package.id = l.id AND package.inventory_type = 'component'
+                              AND kind.inventory_type = 'component' AND kind.parent_id = 'lcsc-component-library'
+                          ), CASE WHEN l.id LIKE 'component-package-%' OR l.id LIKE 'auto-package-%'
+                                  THEN 'NeedsReview' ELSE 'Physical' END)
+                   FROM storage_locations l WHERE l.deleted = 0 ORDER BY l.name, l.id""",
                 null,
             ).use { cursor ->
                 buildList {
                     while (cursor.moveToNext()) add(StorageLocationRecord(
                         id = cursor.getString(0), name = cursor.getString(1),
                         updatedAt = cursor.getString(2), deleted = cursor.getInt(3) == 1,
+                        kind = StorageLocationKind.valueOf(cursor.getString(4)),
                     ))
                 }
             }

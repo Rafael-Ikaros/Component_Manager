@@ -5,7 +5,16 @@ data class StorageLocationRecord(
     val name: String,
     val updatedAt: String,
     val deleted: Boolean = false,
-)
+    val kind: StorageLocationKind? = null,
+) {
+    val isSelectablePhysical: Boolean get() = !deleted && (kind == null || kind == StorageLocationKind.Physical)
+}
+
+enum class StorageLocationKind {
+    Physical,
+    Package,
+    NeedsReview,
+}
 
 enum class StorageLocationSaveIntent {
     Create,

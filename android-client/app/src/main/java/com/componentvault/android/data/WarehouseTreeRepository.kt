@@ -2,6 +2,7 @@ package com.componentvault.android.data
 
 import android.database.sqlite.SQLiteDatabase
 import com.componentvault.android.model.StorageLocationRecord
+import com.componentvault.android.model.StorageLocationKind
 import android.content.ContentValues
 import java.security.MessageDigest
 import java.util.Locale
@@ -208,6 +209,10 @@ internal object WarehouseTreeRepository {
             put("updated_at", now)
             put("deleted", 0)
         }, SQLiteDatabase.CONFLICT_IGNORE)
+        db.execSQL(
+            "UPDATE storage_locations SET name=?,updated_at=?,deleted=0 WHERE id=? AND deleted=1",
+            arrayOf("$categoryName / $packageLabel", now, leafId),
+        )
         if (enqueueChanges) {
             enqueueEntity(db, "inventory_group", kindId, now)
             enqueueEntity(db, "inventory_group", leafId, now)
@@ -270,7 +275,7 @@ internal object WarehouseTreeRepository {
         if (categoryText.isBlank() || packageText.isBlank()) return null
         val categoryKey = componentTypeKey(categoryText)
         return locations.asSequence()
-            .filterNot { it.deleted }
+            .filter { !it.deleted && (it.kind == null || it.kind == StorageLocationKind.Package) }
             .mapNotNull { location ->
                 val parts = location.name.split('/', limit = 2)
                 if (parts.size != 2) return@mapNotNull null

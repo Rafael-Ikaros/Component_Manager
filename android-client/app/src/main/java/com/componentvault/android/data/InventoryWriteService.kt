@@ -424,6 +424,14 @@ internal class InventoryWriteService(
                     when (intent) {
                         StorageLocationSaveIntent.Create -> {
                             check(existingDeleted == null) { "库位编号已存在。" }
+                            val groupIdExists = db.rawQuery(
+                                "SELECT 1 FROM inventory_groups WHERE id = ?", arrayOf(code),
+                            ).use { it.moveToFirst() }
+                            val reserved = code.startsWith("component-package-", ignoreCase = true) ||
+                                code.startsWith("auto-package-", ignoreCase = true)
+                            check(!groupIdExists && !reserved) {
+                                text(R.string.manual_storage_reserved_code)
+                            }
                             val inserted = db.insertOrThrow("storage_locations", null, ContentValues().apply {
                                 put("id", code)
                                 put("name", displayName)

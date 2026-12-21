@@ -7,6 +7,7 @@
     <string name="location_qr_label_description">%1$s · %2$s</string>
     <string name="location_qr_invalid">Invalid location QR. Reprint the label and scan again.</string>
     <string name="location_qr_unknown">This location is missing or deleted in the current local inventory. Check location management and try again.</string>
+    <string name="location_qr_not_physical">This code does not identify a physical location. Use the category or package filter to find classified components.</string>
     <string name="location_qr_component_unknown">This component is not in the current local inventory. Check its package in Import.</string>
     <string name="location_qr_unrecognized">No component or location QR was recognized. Try again.</string>
 </resources>

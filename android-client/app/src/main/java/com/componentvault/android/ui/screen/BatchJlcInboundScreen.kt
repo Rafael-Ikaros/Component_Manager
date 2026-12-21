@@ -120,7 +120,7 @@ internal fun BatchJlcInboundScreen(
     var confirmClear by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
     var importLocation by rememberSaveable(appPreferences.suggestedImportLocation) {
-        mutableStateOf(appPreferences.suggestedImportLocation)
+        mutableStateOf(appPreferences.suggestedImportLocation.takeIf(String::isNotBlank))
     }
     var processedCount by remember { mutableStateOf(0) }
     var processTotal by remember { mutableStateOf(0) }
@@ -214,6 +214,9 @@ internal fun BatchJlcInboundScreen(
         try {
             val storedDraft = withContext(Dispatchers.IO) { store.loadOrThrow() }
             locations = repository.loadStorageLocations()
+            if (!importLocation.isNullOrEmpty() && locations.none { it.id == importLocation && it.isSelectablePhysical }) {
+                importLocation = null
+            }
             val receipts = repository.loadBatchJlcReceipts(storedDraft.sessionId)
             val normalizedRows = storedDraft.rows.map { row ->
                 val committed = row.id in receipts || row.status == BatchJlcStatus.Committed
@@ -463,7 +466,9 @@ internal fun BatchJlcInboundScreen(
     val visibleRows = draft.rows.filter {
         it.status == if (page == BatchPage.Review) BatchJlcStatus.Ready else BatchJlcStatus.Pending
     }
-    val reviewSummary = planResult.getOrNull()?.groupBy { it.sku to it.location }.orEmpty()
+    val reviewSummary = planResult.getOrNull()?.groupBy {
+        it.sku to (importLocation?.takeIf(String::isNotBlank) ?: it.location)
+    }.orEmpty()
     val reviewSkuCount = reviewSummary.keys.map { it.first }.distinct().size
     val selectedQuantity = planResult.getOrNull()?.sumOf { it.quantity.toLong() }
 
@@ -473,10 +478,11 @@ internal fun BatchJlcInboundScreen(
     }
     fun commitSelected() {
         if (committing) return
+        val destination = importLocation ?: return
         committing = true
         scope.launch {
             try {
-                val result = repository.commitBatchJlc(draft.sessionId, selectedReady, importLocation.takeIf(String::isNotBlank))
+                val result = repository.commitBatchJlc(draft.sessionId, selectedReady, destination.takeIf(String::isNotBlank))
                 message = result.message
                 if (!result.isSuccess) notice = BatchNotice(result.message)
                 if (result.isSuccess) {
@@ -508,7 +514,7 @@ internal fun BatchJlcInboundScreen(
                 ) { Text(stringResource(R.string.batch_retry_pending)) }
                 BatchPage.Review -> Button(
                     onClick = ::commitSelected,
-                    enabled = selectedReady.isNotEmpty() && planResult.isSuccess && !busy && !saveFailed,
+                    enabled = importLocation != null && selectedReady.isNotEmpty() && planResult.isSuccess && !busy && !saveFailed,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(15.dp),
                 ) { Text(stringResource(if (selectedReady.any { it.id.startsWith("order-") }) R.string.lcsc_order_commit_action else R.string.batch_commit)) }
@@ -553,7 +559,7 @@ internal fun BatchJlcInboundScreen(
                 }
             }
             if (message.isNotBlank()) item { Text(message, color = MaterialTheme.colorScheme.primary) }
-            if (page == BatchPage.Review && importLocation.isNotBlank()) item {
+            if (page == BatchPage.Review && !importLocation.isNullOrBlank()) item {
                 Text("本次入库库位：${locations.firstOrNull { it.id == importLocation }?.name ?: importLocation}",
                     style = MaterialTheme.typography.bodyMedium)
             }
@@ -576,10 +582,9 @@ internal fun BatchJlcInboundScreen(
                     }
                 }
             }
-            if (page == BatchPage.Capture) item {
+            if (page == BatchPage.Capture || page == BatchPage.Review) item {
                 if (!busy) GeneralImportLocationPicker(importLocation, { importLocation = it }, locations)
                 else Text(locations.firstOrNull { it.id == importLocation }?.name.orEmpty())
-                Text("未选库位时按元件种类和封装自动分配。", style = MaterialTheme.typography.bodySmall)
             }
             when (page) {
                 BatchPage.Capture -> {

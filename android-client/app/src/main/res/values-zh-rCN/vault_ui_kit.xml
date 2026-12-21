@@ -16,8 +16,18 @@
     <string name="transfer_set_one">设为 1</string>
     <string name="transfer_set_all">全部 (%1$d)</string>
     <string name="manual_storage_auto_action">按元件种类和封装自动分配</string>
+    <string name="manual_storage_physical_action">选择实物库位</string>
+    <string name="manual_storage_physical_required">请选择实物库位，或切换到按种类和封装自动分配。</string>
+    <string name="manual_storage_package_label">自动分类库位 · %1$s</string>
+    <string name="manual_storage_review_label">待核对库位 · %1$s</string>
+    <string name="manual_storage_reserved_code">此编号保留给仓库分类使用。</string>
+    <string name="manual_storage_scan_title">扫描实物库位</string>
+    <string name="warehouse_management_storage_tab">存储仓位</string>
+    <string name="warehouse_management_tree_tab">仓库树</string>
+    <string name="warehouse_tree_expand">展开分类</string>
+    <string name="warehouse_tree_collapse">收起分类</string>
     <string name="manual_storage_selected_hint">入库至所选物理库位，元件仍按种类和封装归类。</string>
-    <string name="manual_storage_auto_hint">未选物理库位时，按元件种类和封装自动分配。</string>
+    <string name="manual_storage_auto_hint">库存将按元件种类和封装入库。</string>
     <string name="manual_storage_auto_preview">未选物理库位时，自动分配至 %1$s。</string>
     <string name="manual_storage_edit_hint">要调整物理库位，请使用「转移」。</string>
 </resources>
