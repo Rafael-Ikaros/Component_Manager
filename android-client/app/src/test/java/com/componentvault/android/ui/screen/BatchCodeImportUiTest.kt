@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -124,11 +125,7 @@ class BatchCodeImportUiTest {
         compose.onNodeWithTag("batch_codes_input").performScrollTo().performTextReplacement("C70565 2\nC70565 3")
         parse()
         val store = BatchJlcDraftStore(context)
-        // Observe the UI's completed save instead of repeatedly opening the file during its atomic rename.
-        compose.waitUntil(15_000) {
-            compose.onAllNodes(hasText(context.getString(R.string.batch_commit)) and isEnabled())
-                .fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForReviewedImport()
         val row = store.load().rows.single()
         assertEquals(BatchJlcStatus.Ready, row.status)
         assertEquals("5", row.quantityText)
@@ -201,8 +198,20 @@ class BatchCodeImportUiTest {
     }
 
     private fun waitForReviewedImport() {
+        val commit = hasText(context.getString(R.string.batch_commit))
+        compose.waitUntil(15_000) { compose.onAllNodes(commit).fetchSemanticsNodes().isNotEmpty() }
+        val list = compose.onNodeWithTag("batch_inbound_list")
+        list.performScrollToIndex(0)
+        // The selected review tab is enabled once processing and draft saving finish.
         compose.waitUntil(15_000) {
-            compose.onAllNodes(hasText(context.getString(R.string.batch_commit)) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(isSelected() and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(commit).assertIsNotEnabled()
+        val automatic = hasText(context.getString(R.string.manual_storage_auto_action))
+        list.performScrollToNode(automatic)
+        compose.onNode(automatic).performClick()
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(commit and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
