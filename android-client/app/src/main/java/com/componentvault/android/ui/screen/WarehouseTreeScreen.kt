@@ -7,7 +7,6 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,8 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -73,24 +73,28 @@ private data class WarehouseNode(
     val type: String,
     val source: String,
     val sortOrder: Int,
+    val isPartsLocation: Boolean,
 )
+
+internal enum class WarehouseManagementPage(val label: Int) {
+    Components(R.string.warehouse_management_storage_tab),
+    Parts(R.string.warehouse_management_parts_tab),
+    Tree(R.string.warehouse_management_tree_tab),
+}
 
 @Composable
 internal fun WarehouseManagementTabs(
-    treeSelected: Boolean,
+    selectedPage: WarehouseManagementPage,
     enabled: Boolean,
-    onSelectTree: (Boolean) -> Unit,
+    onSelectPage: (WarehouseManagementPage) -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState())
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        WarehouseTabPill(stringResource(R.string.warehouse_management_storage_tab), !treeSelected, enabled) {
-            onSelectTree(false)
-        }
-        WarehouseTabPill(stringResource(R.string.warehouse_management_tree_tab), treeSelected, enabled) {
-            onSelectTree(true)
+        WarehouseManagementPage.entries.forEach { page ->
+            WarehouseTabPill(stringResource(page.label), page == selectedPage, enabled) { onSelectPage(page) }
         }
     }
 }
@@ -124,8 +128,7 @@ internal fun WarehouseTreeScreen(
     var editorVisible by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<WarehouseNode?>(null) }
     var name by remember { mutableStateOf("") }
-    var parentId by remember { mutableStateOf("lcsc-component-library") }
-    var parentMenu by remember { mutableStateOf(false) }
+    var parentId by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<WarehouseNode?>(null) }
     var editActionsTarget by remember { mutableStateOf<WarehouseNode?>(null) }
     var operationMessage by remember { mutableStateOf<String?>(null) }
@@ -138,13 +141,15 @@ internal fun WarehouseTreeScreen(
         groups = withContext(Dispatchers.IO) {
             val rows = mutableListOf<WarehouseNode>()
             helper.readableDatabase.rawQuery(
-                "SELECT id,name,parent_id,inventory_type,source,sort_order FROM inventory_groups WHERE deleted=0 ORDER BY sort_order,name COLLATE NOCASE,id",
+                "SELECT id,name,parent_id,inventory_type,source,sort_order,source_key FROM inventory_groups " +
+                    "WHERE deleted=0 ORDER BY sort_order,name COLLATE NOCASE,id",
                 null,
             ).use { cursor ->
                 while (cursor.moveToNext()) rows += WarehouseNode(
                     cursor.getString(0), cursor.getString(1),
                     if (cursor.isNull(2)) null else cursor.getString(2),
                     cursor.getString(3), cursor.getString(4), cursor.getInt(5),
+                    cursor.getString(6)?.startsWith(WarehouseTreeRepository.PARTS_LOCATION_KEY_PREFIX) == true,
                 )
             }
             rows
@@ -185,12 +190,10 @@ internal fun WarehouseTreeScreen(
     }
     val scopedGroups = groups.filter { node -> groups.rootOf(node) in visibleRootIds }
 
-    // Preserve tree order for parent selection: root branches first, then their
-    // first-level children in sort_order order. Depth is expressed with indentation.
-    val availableParents = scopedGroups.orderedWarehouseTree().filter { node ->
-        scopedGroups.rootOf(node) in visibleRootIds &&
-            scopedGroups.countDepth(node) in 0..1
-    }
+    val availableParents = scopedGroups.filter { node ->
+        !node.isPartsLocation && (node.id in visibleRootIds || node.parentId in visibleRootIds)
+    }.sortedWith(compareBy<WarehouseNode> { it.sortOrder }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id })
+    val selectedParent = availableParents.firstOrNull { it.id == parentId }
 
     SettingsRouteScaffold(
         title = text.get(R.string.feature_warehouse_categories_415),
@@ -203,7 +206,7 @@ internal fun WarehouseTreeScreen(
                 onClick = {
                     editing = null
                     name = ""
-                    parentId = "lcsc-component-library"
+                    parentId = null
                     editorVisible = true
                 },
                 enabled = !busy,
@@ -298,24 +301,16 @@ internal fun WarehouseTreeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     VaultFormField(value = name, onValueChange = { name = it }, label = { Text(text.get(R.string.feature_category_name_123)) }, singleLine = true)
                     if (editing == null) {
-                        Box {
-                            OutlinedButton(onClick = { parentMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                                Text(groups.firstOrNull { it.id == parentId }?.let { text.get(R.string.feature_add_under_value_421, if (it.source == "builtin") text.displayGroupPath(it.name) else it.name) } ?: text.get(R.string.feature_select_parent_category_422))
-                            }
-                            DropdownMenu(expanded = parentMenu, onDismissRequest = { parentMenu = false }) {
-                                availableParents.forEach { parent ->
-                                    DropdownMenuItem(
-                                        text = { Text("${"　".repeat(groups.countDepth(parent))}${parent.name}") },
-                                        onClick = { parentId = parent.id; parentMenu = false },
-                                    )
-                                }
-                            }
-                        }
+                        WarehouseCategoryParentPicker(
+                            parents = availableParents,
+                            current = selectedParent,
+                            onSelect = { parentId = it },
+                        )
                     }
                 }
             },
             confirmButton = {
-                TextButton(enabled = name.isNotBlank() && !busy, onClick = {
+                TextButton(enabled = name.isNotBlank() && !busy && (editing != null || selectedParent != null), onClick = {
                     val newName = name.trim()
                     val now = utcNow()
                     val existing = editing
@@ -429,14 +424,16 @@ internal fun WarehouseTreeScreen(
                             enqueueEntity(db, "inventory_group", existing.id, now)
                         }
                     } else {
-                        val parent = groups.firstOrNull { it.id == parentId }
-                        if (parent == null) {
-                            operationMessage = text.get(R.string.feature_select_a_valid_parent_category_423)
-                            failed = true
-                        } else {
+                        selectedParent?.let { parent ->
                             val type = if (parent.type == "component") "component" else "misc"
                             val newId = "warehouse-${randomId()}"
                             mutate { db ->
+                                val activeParent = db.rawQuery(
+                                    "SELECT 1 FROM inventory_groups WHERE id=? AND deleted=0 AND COALESCE(parent_id,'')=? " +
+                                        "AND COALESCE(source_key,'') NOT LIKE 'parts-location:%'",
+                                    arrayOf(parent.id, parent.parentId.orEmpty()),
+                                ).use { it.moveToFirst() }
+                                check(activeParent) { text.get(R.string.feature_select_a_valid_parent_category_423) }
                                 db.insertOrThrow("inventory_groups", null, ContentValues().apply {
                                     put("id", newId); put("inventory_type", type); put("parent_id", parent.id)
                                     put("name", newName); put("source", "custom"); put("sort_order", 0)
@@ -491,18 +488,10 @@ internal fun WarehouseTreeScreen(
             text = { Text(text.get(R.string.feature_delete_value_categories_with_children_or_inventory_cannot_be_delet_428, node.name)) },
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {
-                    val now = utcNow()
                     mutate { db ->
-                        val usage = db.rawQuery(
-                            "SELECT (SELECT COUNT(*) FROM inventory_groups WHERE parent_id=? AND deleted=0) + " +
-                                "(SELECT COUNT(*) FROM component_group_assignments WHERE group_id=? AND deleted=0) + " +
-                                "(SELECT COUNT(*) FROM filament_inventory WHERE group_id=? AND deleted=0) + " +
-                                "(SELECT COUNT(*) FROM misc_inventory WHERE group_id=? AND deleted=0)",
-                            arrayOf(node.id, node.id, node.id, node.id),
-                        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-                        check(usage == 0) { text.get(R.string.feature_category_still_contains_children_or_inventory_reassign_them_first_429) }
-                        db.execSQL("UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?", arrayOf(now, node.id))
-                        enqueueEntity(db, "inventory_group", node.id, now)
+                        check(WarehouseTreeRepository.deleteUnusedGroup(db, node.id)) {
+                            text.get(R.string.feature_category_still_contains_children_or_inventory_reassign_them_first_429)
+                        }
                     }
                     deleteTarget = null
                 }) { Text(text.get(R.string.feature_delete_188)) }
@@ -544,19 +533,59 @@ private fun List<WarehouseNode>.pathOf(node: WarehouseNode): List<String> {
     return result
 }
 
-private fun List<WarehouseNode>.orderedWarehouseTree(): List<WarehouseNode> {
-    val roots = listOf("lcsc-component-library", "filament-warehouse-root", "misc-warehouse-root")
-    val result = mutableListOf<WarehouseNode>()
-    fun visit(parentId: String) {
-        filter { it.parentId == parentId }
-            .sortedWith(compareBy<WarehouseNode> { it.sortOrder }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id })
-            .forEach { child ->
-                result += child
-                visit(child.id)
+@Composable
+private fun WarehouseCategoryParentPicker(
+    parents: List<WarehouseNode>,
+    current: WarehouseNode?,
+    onSelect: (String?) -> Unit,
+) {
+    val text = rememberFeatureText()
+    val children = parents.filter { it.parentId == current?.id }
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            stringResource(R.string.warehouse_create_parent_heading),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (current != null) {
+            Text(
+                text.get(R.string.feature_add_under_value_421, text.displayGroupPath(parents.pathOf(current).joinToString(" / "))),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            TextButton(onClick = { onSelect(current.parentId) }) {
+                Text(stringResource(if (current.parentId == null) R.string.warehouse_create_back_to_roots
+                    else R.string.warehouse_create_back_to_parent))
             }
+        }
+        if (children.isNotEmpty()) {
+            HorizontalDivider()
+            key(current?.id) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
+                    items(children, key = { it.id }) { child ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                .testTag("warehouse_parent_${child.id}")
+                                .clickable(role = Role.Button) { onSelect(child.id) }
+                                .padding(vertical = 6.dp, horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (child.source == "builtin") text.displayGroupPath(child.name) else child.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (current == null) {
+                                Icon(painterResource(R.drawable.v2_chevron_right), null, Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+        }
     }
-    roots.forEach { id -> firstOrNull { it.id == id }?.let { root -> result += root; visit(root.id) } }
-    return result
 }
 
 private fun List<WarehouseNode>.visibleWarehouseTree(expanded: Set<String>): List<WarehouseNode> {

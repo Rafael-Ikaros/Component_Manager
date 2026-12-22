@@ -101,6 +101,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.componentvault.android.data.InventoryDatabaseHelper
 import com.componentvault.android.data.InventoryImageStore
+import com.componentvault.android.data.TYPED_MOVEMENT_KIND_SQL
 import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.data.enqueueEntity
 import com.componentvault.android.data.randomId
@@ -398,9 +399,9 @@ internal fun TypedInventoryScreen(
         val selectedType = if (detailFilament != null) "filament" else "misc"
         recentTypedMovements = if (selectedId.isNullOrBlank()) emptyList() else withTypedInventoryDatabase(context) { db ->
             db.rawQuery(
-                "SELECT id,movement_type,quantity,unit,reason,COALESCE(note,''),happened_at," +
+                "SELECT id,$TYPED_MOVEMENT_KIND_SQL,quantity,unit,reason,COALESCE(note,''),happened_at," +
                     "source_group_id,destination_group_id " +
-                    "FROM typed_inventory_movements WHERE inventory_type=? AND item_id=? AND deleted=0 " +
+                    "FROM typed_inventory_movements tm WHERE inventory_type=? AND item_id=? AND deleted=0 " +
                     "ORDER BY happened_at DESC,updated_at DESC LIMIT 8",
                 arrayOf(selectedType, selectedId),
             ).use { cursor -> buildList {
@@ -1254,7 +1255,11 @@ private fun TypedInventoryEditorDialog(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = selectedParentId.isNotBlank() && leafOptions.isNotEmpty(),
                         ) {
-                            Text(chosen?.leafName ?: if (isFilament) text.get(R.string.feature_select_material_72) else text.get(R.string.feature_select_second_level_category_73))
+                            Text(chosen?.leafName ?: when {
+                                isFilament -> text.get(R.string.feature_select_material_72)
+                                selectedParentId == rootId -> text.get(R.string.warehouse_management_parts_tab)
+                                else -> text.get(R.string.feature_select_second_level_category_73)
+                            })
                         }
                         DropdownMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }) {
                             leafOptions.forEach { option ->
@@ -1265,7 +1270,8 @@ private fun TypedInventoryEditorDialog(
                             }
                         }
                     }
-                    TextButton(onClick = { newGroupName = ""; creatingLevel = "child" }, enabled = parentOptions.isNotEmpty() && selectedParentId.isNotBlank()) {
+                    TextButton(onClick = { newGroupName = ""; creatingLevel = "child" },
+                        enabled = selectedParentId.isNotBlank() && selectedParentId != rootId) {
                         Text(if (isFilament) text.get(R.string.feature_new_material_74) else text.get(R.string.feature_new_second_level_75))
                     }
                 }
@@ -2007,6 +2013,7 @@ private fun TypedInventoryDetailDialog(
                                     Text(when (movement.movementType) {
                                         "inbound" -> text.get(R.string.feature_stock_in_150)
                                         "outbound" -> text.get(R.string.feature_stock_out_133)
+                                        "transfer" -> text.get(R.string.movement_type_transfer)
                                         else -> text.get(R.string.feature_stock_adjustment_181)
                                     }, style = MaterialTheme.typography.titleSmall)
                                     Text("${movement.quantity} ${text.displayUnit(movement.unit)}", style = MaterialTheme.typography.titleSmall)

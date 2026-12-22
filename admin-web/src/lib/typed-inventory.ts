@@ -1,6 +1,6 @@
 import type { AccountIdentity, AccountPermission } from "./types.ts";
 
-export type InventoryGroup = { id: string; parent_id: string | null; name: string };
+export type InventoryGroup = { id: string; parent_id: string | null; name: string; source_key?: string | null };
 export type InventoryLeaf = InventoryGroup & { topId: string; topName: string; path: string };
 
 export function typedInventoryAccess(identity: AccountIdentity | null, webWrites: boolean) {
@@ -20,7 +20,9 @@ export function inventoryLeaves(groups: InventoryGroup[], rootId: string): Map<s
   const leaves = new Map<string, InventoryLeaf>();
   for (const group of groups) {
     const parent = group.parent_id ? groupsById.get(group.parent_id) : undefined;
-    if (parent?.parent_id === rootId) {
+    if (parent?.id === "misc-warehouse-root" && parent.id === rootId && group.source_key?.startsWith("parts-location:")) {
+      leaves.set(group.id, { ...group, topId: parent.id, topName: parent.name, path: group.name });
+    } else if (parent?.parent_id === rootId) {
       leaves.set(group.id, { ...group, topId: parent.id, topName: parent.name, path: `${parent.name} / ${group.name}` });
     }
   }

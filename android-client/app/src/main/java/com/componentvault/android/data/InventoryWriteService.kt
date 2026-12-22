@@ -579,6 +579,55 @@ internal class InventoryWriteService(
         }
     }
 
+    /** Transfers component allocations out of the component ledger in a caller-owned transaction. */
+    internal fun transferComponentStockToParts(
+        db: SQLiteDatabase,
+        componentId: String,
+        sources: Map<String, Int>,
+    ) {
+        check(db.inTransaction())
+        require(sources.isNotEmpty())
+        val component = requireNotNull(getComponentById(db, componentId))
+        check(!component.deleted)
+        val hasAllocations = db.rawQuery(
+            "SELECT 1 FROM component_allocations WHERE component_id = ? LIMIT 1", arrayOf(componentId),
+        ).use { it.moveToFirst() }
+        if (!hasAllocations) {
+            check(sources.size == 1 && sources[component.location] == component.quantity)
+            setAllocationQuantity(db, componentId, component.location, component.quantity)
+        }
+        verifyAllocationTotal(db, componentId, component.quantity)
+
+        var transferred = 0
+        for ((location, quantity) in sources) {
+            val (remaining, totalTransferred) = StockAllocationMath.transfer(
+                allocationQuantity(db, componentId, location), transferred, quantity,
+            )
+            setAllocationQuantity(db, componentId, location, remaining)
+            transferred = totalTransferred
+        }
+        val remaining = component.quantity - transferred
+        verifyAllocationTotal(db, componentId, remaining)
+        val primary = if (remaining > 0 && allocationQuantity(db, componentId, component.location) == 0) {
+            db.rawQuery(
+                "SELECT location_id FROM component_allocations WHERE component_id = ? AND quantity > 0 " +
+                    "ORDER BY quantity DESC, location_id LIMIT 1",
+                arrayOf(componentId),
+            ).use { cursor -> check(cursor.moveToFirst()); cursor.getString(0) }
+        } else component.location
+        val now = utcNow()
+        db.update("components", ContentValues().apply {
+            put("quantity", remaining)
+            put("location", primary)
+            if (remaining == 0) {
+                put("deleted", 1)
+                putNull("inventory_unit_cost")
+            }
+            put("updated_at", now)
+        }, "id = ?", arrayOf(componentId))
+        enqueueEntity(db, "component", componentId, now)
+    }
+
     private fun upsertComponent(
         db: SQLiteDatabase,
         draft: ComponentDraft,

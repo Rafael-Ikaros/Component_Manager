@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Database outlines adapted from Lucide. License: res/raw/lucide_icon_license.txt -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:pathData="M8 25.2V10Q8 8 10 8H26.3 M22.5 4.2L26.3 8L22.5 11.8 M40 22.8V38Q40 40 38 40H21.7 M25.5 43.8L21.7 40L25.5 36.2"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.69"
+        android:scaleY="0.69"
+        android:translateX="25"
+        android:translateY="-1">
+        <path
+            android:pathData="M3 5a9 3.8 0 1 0 18 0A9 3.8 0 1 0 3 5Z M3 5v14a9 3.8 0 0 0 18 0V5 M3 12a9 3.8 0 0 0 18 0"
+            android:strokeColor="#FF000000"
+            android:strokeWidth="4.928"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.69"
+        android:scaleY="0.69"
+        android:translateX="-1"
+        android:translateY="25">
+        <path
+            android:pathData="M3 5a9 3.8 0 1 0 18 0A9 3.8 0 1 0 3 5Z M3 5v14a9 3.8 0 0 0 18 0V5 M3 12a9 3.8 0 0 0 18 0"
+            android:strokeColor="#FF000000"
+            android:strokeWidth="4.928"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

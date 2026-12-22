@@ -70,6 +70,7 @@ class InventoryRepository(
     private val syncService = InventorySyncService(appContext, databaseHelper, preferences, syncConfigurationLock)
     private val catalogService = InventoryImportCatalog(appContext, databaseHelper, preferences, syncService)
     private val writeService = InventoryWriteService(appContext, databaseHelper, catalogService)
+    internal val stockMigration = StockMigrationService(appContext, writeService)
 
     init {
         ensureDefaultSettings()
@@ -197,7 +198,8 @@ class InventoryRepository(
                     CASE WHEN tm.inventory_type='filament'
                         THEN COALESCE(f.brand,'') || ' ' || COALESCE(f.material,'') || ' ' || COALESCE(f.color_name,'')
                         ELSE COALESCE(m.name,'') END AS component_name,
-                    tm.movement_type, CAST(COALESCE(NULLIF(tm.quantity,''),'0') AS INTEGER) AS quantity,
+                    $TYPED_MOVEMENT_KIND_SQL AS movement_type,
+                    CAST(COALESCE(NULLIF(tm.quantity,''),'0') AS INTEGER) AS quantity,
                     tm.reason, COALESCE(tm.note,'') AS note, tm.happened_at, tm.updated_at, tm.deleted,
                     tm.source_group_id AS location_id, tm.destination_group_id AS destination_location_id,
                     NULL AS purchase_amount, NULL AS cost_amount, tm.inventory_type,
@@ -216,7 +218,13 @@ class InventoryRepository(
                     }
                 }
                 movement.copy(componentName = movement.componentName.trim().ifBlank { appContext.getString(if (movement.inventoryType == "filament") R.string.feature_filament_21 else R.string.feature_parts_23) },
-                    sourceWarehousePath = path(movement.locationId),
+                    sourceWarehousePath = if (movement.movementType == "transfer") {
+                        movement.locationId?.let { id ->
+                            db.rawQuery("SELECT name FROM storage_locations WHERE id=?", arrayOf(id)).use {
+                                if (it.moveToFirst()) it.getString(0) else id
+                            }
+                        }
+                    } else path(movement.locationId),
                     destinationWarehousePath = path(movement.destinationLocationId))
             }
             (componentItems + locatedTypedItems).sortedWith(
@@ -501,16 +509,7 @@ class InventoryRepository(
         val helper = InventoryDatabaseHelper(appContext)
         try {
             helper.readableDatabase.rawQuery(
-                """SELECT l.id, l.name, l.updated_at, l.deleted,
-                          COALESCE((
-                            SELECT CASE WHEN package.deleted = 0 AND kind.deleted = 0
-                                   THEN 'Package' ELSE 'NeedsReview' END
-                            FROM inventory_groups package
-                            JOIN inventory_groups kind ON kind.id = package.parent_id
-                            WHERE package.id = l.id AND package.inventory_type = 'component'
-                              AND kind.inventory_type = 'component' AND kind.parent_id = 'lcsc-component-library'
-                          ), CASE WHEN l.id LIKE 'component-package-%' OR l.id LIKE 'auto-package-%'
-                                  THEN 'NeedsReview' ELSE 'Physical' END)
+                """SELECT l.id, l.name, l.updated_at, l.deleted, ${WarehouseTreeRepository.STORAGE_LOCATION_KIND_SQL}
                    FROM storage_locations l WHERE l.deleted = 0 ORDER BY l.name, l.id""",
                 null,
             ).use { cursor ->

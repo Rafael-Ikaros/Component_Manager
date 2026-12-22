@@ -77,8 +77,15 @@ def _warehouse_root(db: sqlite3.Connection, group_id: str | None) -> tuple[str |
 
 def _require_leaf_group(db: sqlite3.Connection, group_id: str | None, root_id: str, label: str) -> None:
     root, depth = _warehouse_root(db, group_id)
+    if root == root_id == MISC_WAREHOUSE_ROOT_ID and depth == 1:
+        if db.execute(
+            "SELECT 1 FROM inventory_groups WHERE id=? AND inventory_type='misc' AND source_key LIKE 'parts-location:%'",
+            (group_id,),
+        ).fetchone():
+            return
     if root != root_id or depth != 2:
-        raise HTTPException(422, f"{label}必须选择对应仓库下的二级分类。")
+        message = "零件必须选择对应仓库下的零件仓位或二级分类。" if root_id == MISC_WAREHOUSE_ROOT_ID else f"{label}必须选择对应仓库下的二级分类。"
+        raise HTTPException(422, message)
 
 
 def _component_group_depth(db: sqlite3.Connection, group_id: str | None) -> int | None:

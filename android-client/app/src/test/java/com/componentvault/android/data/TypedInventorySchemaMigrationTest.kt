@@ -53,7 +53,7 @@ class TypedInventorySchemaMigrationTest {
         val upgradeHelper = InventoryDatabaseHelper(context)
         try {
             val db = upgradeHelper.writableDatabase
-            assertEquals(19, db.version)
+            assertEquals(22, db.version)
             val columns = db.rawQuery("PRAGMA table_info(misc_inventory)", null).use { cursor ->
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
             }

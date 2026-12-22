@@ -216,6 +216,7 @@ internal fun SettingsContent(
     onPushInventory: () -> Unit = {},
     onPullInventory: () -> Unit = {},
     onSyncBomPresets: () -> Unit = {},
+    onOpenStockMigration: (() -> Unit)? = null,
 ) {
     val strings = vaultStrings()
     val context = LocalContext.current
@@ -494,6 +495,7 @@ internal fun SettingsContent(
                             selectedSection = section.parent ?: section,
                             onSelectSection = onSelectSection,
                             onManageLocations = onManageLocations,
+                            onOpenStockMigration = onOpenStockMigration,
                             onBackupRestore = onBackupRestore,
                             onOpenLabelTools = onOpenLabelTools,
                             syncConfiguration = syncConfiguration,
@@ -522,6 +524,7 @@ internal fun SettingsContent(
                         selectedSection = null,
                         onSelectSection = onSelectSection,
                         onManageLocations = onManageLocations,
+                        onOpenStockMigration = onOpenStockMigration,
                         onBackupRestore = onBackupRestore,
                         onOpenLabelTools = onOpenLabelTools,
                         syncConfiguration = syncConfiguration,
@@ -578,6 +581,7 @@ private fun SettingsSectionList(
     onManageLocations: (() -> Unit)? = null,
     onBackupRestore: (() -> Unit)? = null,
     onOpenLabelTools: (() -> Unit)? = null,
+    onOpenStockMigration: (() -> Unit)? = null,
     compact: Boolean = false,
 ) {
     val strings = vaultStrings()
@@ -651,6 +655,18 @@ private fun SettingsSectionList(
                     title = stringResource(R.string.appearance_printing),
                     supporting = stringResource(R.string.appearance_printing_hint),
                     icon = R.drawable.v2_tags,
+                    selected = false,
+                    onClick = action,
+                    compact = compact,
+                    dense = true,
+                )
+            }
+            onOpenStockMigration?.let { action ->
+                SettingsRowDivider(compact)
+                SettingsSectionCard(
+                    title = stringResource(R.string.stock_migration_title),
+                    supporting = stringResource(R.string.stock_migration_settings_hint),
+                    icon = R.drawable.v2_stock_migration,
                     selected = false,
                     onClick = action,
                     compact = compact,

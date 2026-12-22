@@ -73,6 +73,7 @@ class InventoryViewModel(
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : AndroidViewModel(application) {
     private val repository = InventoryRepository(application)
+    internal val stockMigration get() = repository.stockMigration
     private val backupOperations = InventoryBackupOperations(application, repository)
     private var backupPreviewJob: Job? = null
     private val bomImportOperations = BomImportOperations(repository)

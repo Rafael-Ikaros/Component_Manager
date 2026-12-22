@@ -1,0 +1,25 @@
+<resources>
+    <string name="stock_migration_title">Inventory Migration Assistant</string>
+    <string name="stock_migration_settings_hint">Move stock from component locations to the parts warehouse</string>
+    <string name="stock_migration_upgrade_hint">If hardware or fasteners were stored in the component warehouse, you can move the stock from selected physical locations to the parts warehouse. You can also open this assistant from Settings later.</string>
+    <string name="stock_migration_open">Open assistant</string>
+    <string name="stock_migration_skip">Skip for now</string>
+    <string name="stock_migration_no_prompt">Don’t remind me again</string>
+    <string name="stock_migration_instructions">Select one or more physical component locations and review their contents. Confirming moves all stock in the selected locations. For mixed locations, move any components you want to keep to a different location first.</string>
+    <string name="stock_migration_destination">Parts destination</string>
+    <string name="stock_migration_destination_by_shelf">Use a parts location for each source location</string>
+    <string name="stock_migration_location_origin">From Migration Assistant</string>
+    <string name="stock_migration_empty">No physical component locations have stock to move.</string>
+    <string name="stock_migration_loading">Reading locations and stock…</string>
+    <string name="stock_migration_reload">Refresh preview</string>
+    <string name="stock_migration_review">Review migration (%1$d units)</string>
+    <string name="stock_migration_preview">Stock to be moved</string>
+    <string name="stock_migration_shelf_summary">%1$s · %2$d SKUs · %3$d units</string>
+    <string name="stock_migration_line">%1$s · %2$s × %3$d</string>
+    <string name="stock_migration_confirm_title">Confirm inventory migration</string>
+    <string name="stock_migration_confirm_message">Transfer %2$d units from %1$d component locations to %3$s? Fully transferred items leave the active component list. Transfer history and stock in other locations are preserved.</string>
+    <string name="stock_migration_confirm">Move stock</string>
+    <string name="stock_migration_finished">Moved %1$d units to the parts warehouse.</string>
+    <string name="stock_migration_stale">Stock or the destination changed. Refresh the preview and review it again.</string>
+    <string name="stock_migration_failed">Could not migrate the inventory.</string>
+</resources>

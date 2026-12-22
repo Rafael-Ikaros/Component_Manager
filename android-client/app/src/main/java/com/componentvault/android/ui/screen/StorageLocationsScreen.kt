@@ -1,10 +1,21 @@
 package com.componentvault.android.ui.screen
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,18 +33,17 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
 import com.componentvault.android.model.OperationResult
@@ -58,17 +69,50 @@ internal fun StorageLocationsScreen(
     onPrintLabel: (StorageLocationRecord) -> Unit = {},
     tabs: @Composable (Boolean) -> Unit = {},
 ) {
+    val byId = remember(locations) { locations.associateBy { it.id } }
+    WarehouseLocationsScreen(
+        locations = remember(locations) { locations.map { WarehouseLocationRow(it.id, it.name, it.id) } },
+        onDismiss = onDismiss,
+        onSave = onSave,
+        onDelete = onDelete,
+        onPrintLabel = { id -> byId[id]?.let(onPrintLabel) },
+        tabs = tabs,
+        allowCreate = true,
+    )
+}
+
+internal data class WarehouseLocationRow(
+    val id: String,
+    val name: String,
+    val supporting: String?,
+    val fromMigration: Boolean = false,
+)
+
+@Composable
+internal fun WarehouseLocationsScreen(
+    locations: List<WarehouseLocationRow>?,
+    onDismiss: () -> Unit,
+    onSave: (String, String, StorageLocationSaveIntent, (OperationResult) -> Unit) -> Unit,
+    onDelete: (String, (OperationResult) -> Unit) -> Unit,
+    onPrintLabel: (String) -> Unit,
+    tabs: @Composable (Boolean) -> Unit,
+    allowCreate: Boolean = false,
+) {
     var editor by remember { mutableStateOf<LocationEditor?>(null) }
-    var deleteTarget by remember { mutableStateOf<StorageLocationRecord?>(null) }
+    var deleteTarget by remember { mutableStateOf<WarehouseLocationRow?>(null) }
     var operationMessage by remember { mutableStateOf("") }
     var operationFailed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var revealedId by remember { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
 
     val listState = rememberLazyListState()
     val matchingLocations = remember(locations, search) {
         val query = search.trim()
-        locations.filter { it.name.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true) }
+        locations.orEmpty().filter {
+            it.name.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true) ||
+                it.supporting?.contains(query, ignoreCase = true) == true
+        }
     }
     val value = editor
     if (value != null) {
@@ -94,13 +138,13 @@ internal fun StorageLocationsScreen(
     } else {
         SettingsRouteScaffold(
             title = stringResource(R.string.locations_title),
-            caption = stringResource(R.string.v2_locations_count, locations.size),
+            caption = locations?.let { stringResource(R.string.v2_locations_count, it.size) },
             onBack = onDismiss,
             navigationEnabled = !busy,
             headerTopPadding = 8.dp,
             belowHeader = { tabs(!busy) },
             headerActions = {
-                Button(
+                if (allowCreate) Button(
                     onClick = { operationMessage = ""; editor = LocationEditor() },
                     enabled = !busy,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("locations_add"),
@@ -113,11 +157,12 @@ internal fun StorageLocationsScreen(
                     .padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (locations.isNotEmpty()) {
+                if (!locations.isNullOrEmpty()) {
                     SettingsTextField(
                         value = search,
                         onValueChange = {
                             search = it
+                            revealedId = null
                             listState.requestScrollToItem(0)
                         },
                         label = { Text(stringResource(R.string.v2_locations_search)) },
@@ -128,6 +173,7 @@ internal fun StorageLocationsScreen(
                             {
                                 IconButton(onClick = {
                                     search = ""
+                                    revealedId = null
                                     listState.requestScrollToItem(0)
                                 }, enabled = !busy) {
                                     Icon(painterResource(R.drawable.v2_x), stringResource(R.string.v2_locations_clear_search),
@@ -150,72 +196,46 @@ internal fun StorageLocationsScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("locations_list"),
                     state = listState,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (matchingLocations.isEmpty()) {
+                    if (locations != null && matchingLocations.isEmpty()) {
                         item {
                             Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    stringResource(if (locations.isEmpty()) R.string.locations_empty_title
-                                        else R.string.v2_locations_no_matches),
+                                    stringResource(when {
+                                        locations.isNotEmpty() -> R.string.v2_locations_no_matches
+                                        allowCreate -> R.string.locations_empty_title
+                                        else -> R.string.warehouse_management_parts_empty
+                                    }),
                                     style = MaterialTheme.typography.titleMedium,
                                 )
-                                if (locations.isEmpty()) {
+                                if (allowCreate && locations.isEmpty()) {
                                     Text(stringResource(R.string.locations_empty_description),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
-                    itemsIndexed(matchingLocations, key = { _, location -> location.id }) { index, location ->
-                        val top = if (index == 0) 24.dp else 0.dp
-                        val bottom = if (index == matchingLocations.lastIndex) 24.dp else 0.dp
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom),
-                            color = MaterialTheme.colorScheme.surface,
-                        ) {
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.weight(1f)) {
-                                        SettingsSectionCard(
-                                            title = location.name,
-                                            supporting = location.id,
-                                            icon = R.drawable.v2_map_pin,
-                                            selected = false,
-                                            onClick = {
-                                                operationMessage = ""
-                                                editor = LocationEditor(location.id, location.name, isEditing = true)
-                                            },
-                                            enabled = !busy,
-                                            modifier = Modifier.testTag("locations_edit_${location.id}"),
-                                        )
-                                    }
-                                    var actionsExpanded by remember(location.id) { mutableStateOf(false) }
-                                    Box(Modifier.padding(end = 6.dp)) {
-                                        IconButton(onClick = { actionsExpanded = true }, enabled = !busy) {
-                                            Icon(painterResource(R.drawable.v2_ellipsis_vertical),
-                                                stringResource(R.string.inventory_ui_more_actions), Modifier.size(18.dp))
-                                        }
-                                        DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.location_qr_print)) },
-                                                onClick = { actionsExpanded = false; onPrintLabel(location) },
-                                                modifier = Modifier.testTag("locations_print_${location.id}"),
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.action_delete)) },
-                                                onClick = { actionsExpanded = false; deleteTarget = location },
-                                                modifier = Modifier.testTag("locations_delete_${location.id}"),
-                                            )
-                                        }
-                                    }
-                                }
-                                if (index != matchingLocations.lastIndex) {
-                                    HorizontalDivider(Modifier.padding(start = 51.dp, end = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-                            }
-                        }
+                    items(matchingLocations, key = { it.id }) { location ->
+                        WarehouseLocationCard(
+                            location = location,
+                            enabled = !busy,
+                            revealed = revealedId == location.id,
+                            onReveal = { open ->
+                                if (open) revealedId = location.id
+                                else if (revealedId == location.id) revealedId = null
+                            },
+                            onEdit = {
+                                revealedId = null
+                                operationMessage = ""
+                                editor = LocationEditor(location.id, location.name, isEditing = true)
+                            },
+                            onPrint = { onPrintLabel(location.id) },
+                            onDelete = {
+                                revealedId = null
+                                deleteTarget = location
+                            },
+                        )
                     }
                 }
             }
@@ -247,6 +267,104 @@ internal fun StorageLocationsScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun WarehouseLocationCard(
+    location: WarehouseLocationRow,
+    enabled: Boolean,
+    revealed: Boolean,
+    onReveal: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onPrint: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val actionWidth = 88.dp
+    val revealWidth = with(LocalDensity.current) { actionWidth.toPx() }
+    val animation = remember { Animatable(0f) }
+    var draggingOffset by remember { mutableStateOf<Float?>(null) }
+    var settling by remember { mutableStateOf(false) }
+    val offset = draggingOffset ?: animation.value
+    val updateReveal by rememberUpdatedState(onReveal)
+    LaunchedEffect(revealed, settling, revealWidth) {
+        if (settling) {
+            draggingOffset?.let { animation.snapTo(it) }
+            draggingOffset = null
+            settling = false
+        } else {
+            animation.animateTo(if (revealed) -revealWidth else 0f)
+        }
+    }
+    val cornerRadius = 14.dp
+    val shape = RoundedCornerShape(cornerRadius)
+    val colors = MaterialTheme.colorScheme
+    val deleteLabel = stringResource(R.string.action_delete)
+    val label = rememberFeatureText().get(R.string.feature_label_418)
+
+    Box(
+        Modifier.fillMaxWidth().clip(shape)
+            .pointerInput(enabled, revealed, revealWidth) {
+                if (!enabled) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { draggingOffset = animation.value },
+                    onDragEnd = {
+                        val open = (draggingOffset ?: 0f) < -revealWidth / 2
+                        updateReveal(open)
+                        settling = true
+                    },
+                    onDragCancel = { settling = true },
+                ) { change, delta ->
+                    change.consume()
+                    draggingOffset = ((draggingOffset ?: 0f) + delta).coerceIn(-revealWidth, 0f)
+                }
+            },
+    ) {
+        if (offset.roundToInt() < 0) {
+            SwipeActionPane(width = actionWidth, seamDepth = cornerRadius, seamColor = colors.errorContainer) {
+                SwipeActionButton(
+                    label = R.string.action_delete,
+                    icon = R.drawable.v2_trash2,
+                    containerColor = colors.errorContainer,
+                    contentColor = colors.onErrorContainer,
+                    enabled = enabled && revealed,
+                    onClick = onDelete,
+                    modifier = Modifier.width(actionWidth).testTag("locations_delete_${location.id}"),
+                )
+            }
+        }
+        VaultCard(Modifier.fillMaxWidth().absoluteOffset { IntOffset(offset.roundToInt(), 0) }, shape = shape) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.weight(1f).heightIn(min = 56.dp).testTag("locations_edit_${location.id}")
+                        .clickable(enabled = enabled, onClick = onEdit)
+                        .semantics {
+                            if (enabled) customActions = listOf(CustomAccessibilityAction(deleteLabel) { onDelete(); true })
+                        }.padding(horizontal = 4.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(location.name, style = MaterialTheme.typography.bodyLarge)
+                        location.supporting?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                        if (location.fromMigration) Text(
+                            stringResource(R.string.stock_migration_location_origin),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(painterResource(R.drawable.v2_chevron_right), null, Modifier.size(16.dp))
+                }
+                TextButton(onClick = onPrint, enabled = enabled, modifier = Modifier.testTag("locations_print_${location.id}")) {
+                    Text(label)
+                }
+            }
+        }
     }
 }
 
