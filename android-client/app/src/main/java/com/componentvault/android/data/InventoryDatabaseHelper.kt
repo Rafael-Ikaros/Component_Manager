@@ -89,6 +89,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         createBatchJlcTables(db)
         createInventoryReplayHistory(db)
         createOrderSourceIndex(db)
+        createStockMigrationState(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -192,6 +193,97 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
             // already contain (for example) a manually-created Polymaker category.
             normalizeWarehouseTree(db, enqueueChanges = true)
         }
+        if (oldVersion < 19 && newVersion >= 19) {
+            val columns = db.rawQuery("PRAGMA table_info(filament_inventory)", null).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            if ("rfid_tag_uids_json" !in columns) db.execSQL("ALTER TABLE filament_inventory ADD COLUMN rfid_tag_uids_json TEXT")
+        }
+        if (oldVersion < 20 && newVersion >= 20) {
+            createStockMigrationState(db)
+            db.execSQL("INSERT OR IGNORE INTO stock_migration_prompt(id) VALUES (1)")
+        }
+        if (oldVersion == 20 && newVersion >= 21) retirePreviouslyMigratedComponents(db)
+        if (oldVersion in 20..21 && newVersion >= 22) flattenLegacyPartsLocations(db)
+    }
+
+    private fun flattenLegacyPartsLocations(db: SQLiteDatabase) {
+        val locations = db.rawQuery(
+            """SELECT leaf.id, parent.id,
+                      MIN(COALESCE(source.id, original.id))
+               FROM inventory_groups parent
+               JOIN inventory_groups leaf ON leaf.parent_id = parent.id AND leaf.deleted = 0
+               JOIN typed_inventory_movements t ON t.destination_group_id = leaf.id
+               LEFT JOIN storage_locations source ON source.id = t.source_group_id
+               LEFT JOIN stock_movements m ON t.movement_type = 'inbound' AND m.note = t.item_id
+                    AND m.movement_type = 'outbound' AND m.reason = t.reason
+               LEFT JOIN storage_locations original ON original.id = m.location_id
+               WHERE parent.parent_id = ? AND parent.deleted = 0
+                 AND parent.name IN ('历史库存迁移', 'Legacy inventory')
+                 AND leaf.inventory_type = 'misc' AND t.inventory_type = 'misc'
+                 AND t.movement_type IN ('adjustment','inbound')
+                 AND t.reason IN ('库存迁移助手','Inventory Migration Assistant')
+                 AND substr(leaf.name, -length(COALESCE(source.id, original.id) || ')') - 2)
+                     = ' (' || COALESCE(source.id, original.id) || ')'
+               GROUP BY leaf.id,parent.id""",
+            arrayOf(WarehouseTreeRepository.PARTS_ROOT_ID),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
+            }
+        }
+        if (locations.isEmpty()) return
+        val now = utcNow()
+        for ((id, _, sourceId) in locations) {
+            val key = WarehouseTreeRepository.PARTS_LOCATION_KEY_PREFIX + sourceId
+            db.execSQL(
+                "UPDATE inventory_groups SET parent_id=?,source_key=?,updated_at=? WHERE id=?",
+                arrayOf(WarehouseTreeRepository.PARTS_ROOT_ID, key, now, id),
+            )
+            enqueueEntity(db, "inventory_group", id, now)
+        }
+        for (parentId in locations.map { it.second }.distinct()) {
+            val statement = db.compileStatement(
+                """UPDATE inventory_groups SET deleted=1,updated_at=? WHERE id=?
+                   AND NOT EXISTS (SELECT 1 FROM inventory_groups child WHERE child.parent_id=inventory_groups.id AND child.deleted=0)
+                   AND NOT EXISTS (SELECT 1 FROM misc_inventory item WHERE item.group_id=inventory_groups.id AND item.deleted=0)""",
+            )
+            val retired = try {
+                statement.bindString(1, now)
+                statement.bindString(2, parentId)
+                statement.executeUpdateDelete()
+            } finally {
+                statement.close()
+            }
+            if (retired > 0) enqueueEntity(db, "inventory_group", parentId, now)
+        }
+    }
+
+    private fun retirePreviouslyMigratedComponents(db: SQLiteDatabase) {
+        // The first migration helper left fully moved items active at zero stock.
+        // Match its two linked movements and require the component to have had no later edits.
+        val ids = db.rawQuery(
+            """SELECT DISTINCT c.id FROM stock_movements m
+               JOIN components c ON c.id = m.component_id AND c.updated_at = m.updated_at
+               JOIN misc_inventory p ON p.id = m.note AND p.sku = c.sku
+               JOIN typed_inventory_movements t ON t.item_id = p.id AND t.reason = m.reason
+               WHERE m.deleted = 0 AND m.movement_type = 'outbound'
+                 AND m.reason IN ('库存迁移助手', 'Inventory Migration Assistant')
+                 AND t.inventory_type = 'misc' AND t.movement_type = 'inbound' AND t.deleted = 0
+                 AND c.deleted = 0 AND c.quantity = 0 AND NOT EXISTS (
+                   SELECT 1 FROM component_allocations a WHERE a.component_id = c.id AND a.quantity > 0
+               )""",
+            null,
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+        for (id in ids) {
+            val now = utcNow()
+            db.execSQL("UPDATE components SET deleted = 1, updated_at = ? WHERE id = ?", arrayOf(now, id))
+            enqueueEntity(db, "component", id, now)
+        }
+    }
+
+    private fun createStockMigrationState(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS stock_migration_prompt (id INTEGER PRIMARY KEY CHECK(id = 1))")
     }
 
     private fun createOrderSourceIndex(db: SQLiteDatabase) {
@@ -323,7 +415,7 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
         )""".trimIndent())
         db.execSQL("""CREATE TABLE IF NOT EXISTS filament_inventory (
             id TEXT PRIMARY KEY, material TEXT NOT NULL, brand TEXT NOT NULL, color_name TEXT NOT NULL,
-            color_hex TEXT, color_stops_json TEXT, diameter_mm TEXT NOT NULL DEFAULT '1.75', initial_weight_g TEXT NOT NULL,
+            color_hex TEXT, color_stops_json TEXT, rfid_tag_uids_json TEXT, diameter_mm TEXT NOT NULL DEFAULT '1.75', initial_weight_g TEXT NOT NULL,
             remaining_weight_g TEXT NOT NULL, min_stock_g TEXT NOT NULL DEFAULT '0', spool_weight_g TEXT, sku TEXT, note TEXT, group_id TEXT,
             updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
         )""".trimIndent())
@@ -868,6 +960,6 @@ class InventoryDatabaseHelper(private val appContext: Context) : SQLiteOpenHelpe
 
     private companion object {
         const val DATABASE_NAME = "component-vault.db"
-        const val DATABASE_VERSION = 18
+        const val DATABASE_VERSION = 22
     }
 }

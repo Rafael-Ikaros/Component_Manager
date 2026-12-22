@@ -7,6 +7,7 @@
     <string name="location_qr_label_description">%1$s · %2$s</string>
     <string name="location_qr_invalid">库位二维码无效，请重新打印标签后再扫描。</string>
     <string name="location_qr_unknown">该库位在当前本地库存中不存在或已删除。可在库位管理中核对后重试。</string>
+    <string name="location_qr_not_physical">此二维码不对应实物库位，请用分类或封装筛选查看元件。</string>
     <string name="location_qr_component_unknown">当前本地库存未找到该元件。可在导入页面核对包装信息。</string>
     <string name="location_qr_unrecognized">未识别到元件或库位二维码，请重试。</string>
 </resources>

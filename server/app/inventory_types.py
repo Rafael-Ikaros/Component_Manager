@@ -77,8 +77,15 @@ def _warehouse_root(db: sqlite3.Connection, group_id: str | None) -> tuple[str |
 
 def _require_leaf_group(db: sqlite3.Connection, group_id: str | None, root_id: str, label: str) -> None:
     root, depth = _warehouse_root(db, group_id)
+    if root == root_id == MISC_WAREHOUSE_ROOT_ID and depth == 1:
+        if db.execute(
+            "SELECT 1 FROM inventory_groups WHERE id=? AND inventory_type='misc' AND source_key LIKE 'parts-location:%'",
+            (group_id,),
+        ).fetchone():
+            return
     if root != root_id or depth != 2:
-        raise HTTPException(422, f"{label}必须选择对应仓库下的二级分类。")
+        message = "零件必须选择对应仓库下的零件仓位或二级分类。" if root_id == MISC_WAREHOUSE_ROOT_ID else f"{label}必须选择对应仓库下的二级分类。"
+        raise HTTPException(422, message)
 
 
 def _component_group_depth(db: sqlite3.Connection, group_id: str | None) -> int | None:
@@ -168,6 +175,7 @@ class FilamentDraft(BaseModel):
     color_name: str = Field(min_length=1, max_length=120)
     color_hex: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     color_stops_json: str | None = None
+    rfid_tag_uids_json: str | None = None
     min_stock_g: str = "0"
     diameter_mm: str = "1.75"
     initial_weight_g: str
@@ -183,6 +191,12 @@ class FilamentDraft(BaseModel):
         if not value:
             raise ValueError("This field is required.")
         return value
+
+    @field_validator("rfid_tag_uids_json")
+    @classmethod
+    def validate_rfid_tags(cls, value):
+        from .filament_rfid import normalize_tags
+        return normalize_tags(value)
 
     @field_validator("color_stops_json")
     @classmethod
@@ -676,6 +690,27 @@ def get_filaments(q: str | None = None, db: sqlite3.Connection = Depends(get_db)
     return {"items": [_row(r) for r in rows]}
 
 
+def _validate_filament_bindings(db):
+    from .filament_rfid import validate_bindings
+    try:
+        validate_bindings(db)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@router.get("/filaments/by-rfid/{uid}")
+def filament_by_rfid(uid: str, db: sqlite3.Connection = Depends(get_db)):
+    from .filament_rfid import normalize_tags, tag_uids
+    try:
+        normalized = json.loads(normalize_tags(json.dumps([uid])))[0]
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    for row in db.execute("SELECT * FROM filament_inventory WHERE deleted=0"):
+        if normalized in tag_uids(row):
+            return _row(row)
+    raise HTTPException(404, "RFID tag is not registered.")
+
+
 @router.post("/filaments", status_code=201)
 def create_filament(draft: FilamentDraft, settings: Settings = Depends(get_settings), db: sqlite3.Connection = Depends(get_db)):
     """Create one independent spool. Adding filament stock always means importing a new spool."""
@@ -687,6 +722,8 @@ def create_filament(draft: FilamentDraft, settings: Settings = Depends(get_setti
         _require_leaf_group(db, group_id, FILAMENT_WAREHOUSE_ROOT_ID, "3D 耗材")
         db.execute("""INSERT INTO filament_inventory(id,material,brand,color_name,color_hex,color_stops_json,diameter_mm,initial_weight_g,remaining_weight_g,min_stock_g,spool_weight_g,sku,note,group_id,updated_at,sync_revision)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (item_id,draft.material,draft.brand,draft.color_name,draft.color_hex,draft.color_stops_json,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.min_stock_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev))
+        db.execute("UPDATE filament_inventory SET rfid_tag_uids_json=? WHERE id=?", (draft.rfid_tag_uids_json, item_id))
+        _validate_filament_bindings(db)
         movement_id = f"move-{uuid4()}"
         db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)", (movement_id,"filament",item_id,"inbound",draft.remaining_weight_g,"g","导入耗材初始入库",now,now,rev))
     return _row(db.execute("SELECT * FROM filament_inventory WHERE id=?", (item_id,)).fetchone())
@@ -707,6 +744,9 @@ def update_filament(item_id: str, draft: FilamentDraft, settings: Settings = Dep
         db.execute("""UPDATE filament_inventory SET material=?,brand=?,color_name=?,color_hex=?,color_stops_json=?,diameter_mm=?,initial_weight_g=?,remaining_weight_g=?,min_stock_g=?,spool_weight_g=?,sku=?,note=?,group_id=?,updated_at=?,sync_revision=? WHERE id=?""",
             (draft.material,draft.brand,draft.color_name,draft.color_hex,draft.color_stops_json,draft.diameter_mm,draft.initial_weight_g,draft.remaining_weight_g,draft.min_stock_g,draft.spool_weight_g,draft.sku,draft.note,group_id,now,rev,item_id))
         difference = new_remaining - old_remaining
+        if "rfid_tag_uids_json" in draft.model_fields_set:
+            db.execute("UPDATE filament_inventory SET rfid_tag_uids_json=? WHERE id=?", (draft.rfid_tag_uids_json, item_id))
+        _validate_filament_bindings(db)
         if difference != 0:
             db.execute("INSERT INTO typed_inventory_movements(id,inventory_type,item_id,movement_type,quantity,unit,reason,happened_at,updated_at,sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (f"move-{uuid4()}","filament",item_id,"adjustment",format(difference.normalize(),"f"),"g","编辑耗材时调整余量",now,now,rev))

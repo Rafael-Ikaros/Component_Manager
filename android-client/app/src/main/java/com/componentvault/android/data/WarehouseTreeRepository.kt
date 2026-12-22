@@ -2,6 +2,7 @@ package com.componentvault.android.data
 
 import android.database.sqlite.SQLiteDatabase
 import com.componentvault.android.model.StorageLocationRecord
+import com.componentvault.android.model.StorageLocationKind
 import android.content.ContentValues
 import java.security.MessageDigest
 import java.util.Locale
@@ -13,6 +14,20 @@ internal object WarehouseTreeRepository {
     /** Kept as a stable sync/database ID. Its visible name is now 零件仓库. */
     const val PARTS_ROOT_ID = "misc-warehouse-root"
     const val MISC_ROOT_ID = PARTS_ROOT_ID
+    const val PARTS_LOCATION_KEY_PREFIX = "parts-location:"
+
+    // Used with storage_locations aliased as l. Include retired groups to keep their locations out of manual storage.
+    internal const val STORAGE_LOCATION_KIND_SQL = """
+        COALESCE((
+            SELECT CASE WHEN package.deleted = 0 AND kind.deleted = 0
+                        THEN 'Package' ELSE 'NeedsReview' END
+            FROM inventory_groups package
+            JOIN inventory_groups kind ON kind.id = package.parent_id
+            WHERE package.id = l.id AND package.inventory_type = 'component'
+              AND kind.inventory_type = 'component' AND kind.parent_id = 'lcsc-component-library'
+        ), CASE WHEN l.id LIKE 'component-package-%' OR l.id LIKE 'auto-package-%'
+                THEN 'NeedsReview' ELSE 'Physical' END)
+    """
 
     data class ComponentFilterSnapshot(
         val categories: List<String>,
@@ -30,62 +45,104 @@ internal object WarehouseTreeRepository {
         val path: String,
     )
 
-    /** Returns the first-level nodes directly below a typed inventory root. */
+    data class PartsLocation(val group: GroupOption, val fromMigration: Boolean)
+
+    /** Returns category parents and the parts root when it has direct locations. */
     fun parentOptions(db: SQLiteDatabase, rootId: String): List<Pair<String, String>> = db.rawQuery(
-        "SELECT id,name FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? AND deleted=0 " +
+        "SELECT id,name,sort_order FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? AND deleted=0 " +
+            "AND COALESCE(source_key,'') NOT LIKE 'parts-location:%' " +
+            "UNION ALL SELECT id,name,sort_order FROM inventory_groups root WHERE id=? AND deleted=0 AND EXISTS (" +
+            "SELECT 1 FROM inventory_groups WHERE parent_id=root.id AND deleted=0 AND source_key LIKE 'parts-location:%') " +
             "ORDER BY sort_order,name COLLATE NOCASE,id",
-        arrayOf(rootId),
+        arrayOf(rootId, rootId),
     ).use { cursor ->
         buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1)) }
     }
 
-    /** Returns only a configured second-level node. No category is ever created implicitly. */
-    fun isSelectableLeaf(db: SQLiteDatabase, rootId: String, groupId: String): Boolean =
-        db.rawQuery(
-            "SELECT 1 FROM inventory_groups leaf " +
-                "JOIN inventory_groups first_level ON first_level.id=leaf.parent_id " +
-                "WHERE leaf.id=? AND leaf.deleted=0 AND first_level.deleted=0 " +
-                "AND first_level.parent_id=? AND leaf.inventory_type='misc' AND first_level.inventory_type='misc'",
-            arrayOf(groupId, rootId),
-        ).use { it.moveToFirst() }
+    private const val GROUP_OPTIONS_SQL = """
+        SELECT leaf.id, parent.id AS group_parent, parent.name AS parent_name, leaf.name AS leaf_name,
+               COALESCE(root.id,parent.id) AS root_id, COALESCE(root.name,parent.name) AS root_name,
+               parent.sort_order AS parent_order, leaf.sort_order AS leaf_order,
+               (leaf.source_key LIKE 'parts-location:%' OR EXISTS (
+                   SELECT 1 FROM typed_inventory_movements tm
+                   WHERE tm.inventory_type='misc' AND tm.destination_group_id=leaf.id
+                     AND tm.reason IN ('库存迁移助手','Inventory Migration Assistant')
+                     AND tm.movement_type IN ('adjustment','inbound')
+               )) AS from_migration
+        FROM inventory_groups leaf
+        JOIN inventory_groups parent ON parent.id=leaf.parent_id AND parent.deleted=0 AND parent.inventory_type='misc'
+        LEFT JOIN inventory_groups root ON root.id=parent.parent_id AND root.deleted=0
+        WHERE leaf.deleted=0 AND leaf.inventory_type='misc'
+          AND (root.id IN ('misc-warehouse-root','filament-warehouse-root')
+               OR (parent.id='misc-warehouse-root' AND leaf.source_key LIKE 'parts-location:%'))
+    """
 
-    fun groupPath(db: SQLiteDatabase, groupId: String): GroupOption? = db.rawQuery(
-        "SELECT leaf.id,first_level.id,first_level.name,leaf.name,root.name " +
-            "FROM inventory_groups leaf " +
-            "JOIN inventory_groups first_level ON first_level.id=leaf.parent_id AND first_level.deleted=0 " +
-            "JOIN inventory_groups root ON root.id=first_level.parent_id AND root.deleted=0 " +
-            "WHERE leaf.id=? AND leaf.deleted=0 AND leaf.inventory_type='misc' AND first_level.inventory_type='misc'",
-        arrayOf(groupId),
-    ).use { cursor ->
-        if (!cursor.moveToFirst()) null else GroupOption(
-            id = cursor.getString(0),
-            parentId = cursor.getString(1),
-            firstLevelName = cursor.getString(2),
-            leafName = cursor.getString(3),
-            path = "${cursor.getString(4)} / ${cursor.getString(2)} / ${cursor.getString(3)}",
-        )
+    fun isSelectableLeaf(db: SQLiteDatabase, rootId: String, groupId: String): Boolean =
+        db.rawQuery("SELECT 1 FROM ($GROUP_OPTIONS_SQL) WHERE id=? AND root_id=?", arrayOf(groupId, rootId))
+            .use { it.moveToFirst() }
+
+    fun groupPath(db: SQLiteDatabase, groupId: String): GroupOption? =
+        readLocations(db, "id=?", groupId).firstOrNull()?.group
+
+    fun options(db: SQLiteDatabase, rootId: String): List<GroupOption> =
+        readLocations(db, "root_id=?", rootId).map { it.group }
+
+    fun partsLocations(db: SQLiteDatabase): List<PartsLocation> =
+        readLocations(db, "root_id=?", PARTS_ROOT_ID, includeOrigin = true)
+
+    fun renamePartsLocation(db: SQLiteDatabase, id: String, name: String) {
+        val now = utcNow()
+        db.execSQL("UPDATE inventory_groups SET name=?,updated_at=? WHERE id=?", arrayOf(name, now, id))
+        enqueueEntity(db, "inventory_group", id, now)
     }
 
-    fun options(db: SQLiteDatabase, rootId: String): List<GroupOption> = db.rawQuery(
-        "SELECT leaf.id,first_level.id,first_level.name,leaf.name,root.name " +
-            "FROM inventory_groups leaf " +
-            "JOIN inventory_groups first_level ON first_level.id=leaf.parent_id AND first_level.deleted=0 " +
-            "JOIN inventory_groups root ON root.id=first_level.parent_id AND root.deleted=0 " +
-            "WHERE root.id=? AND leaf.deleted=0 AND leaf.inventory_type='misc' " +
-            "AND first_level.inventory_type='misc' ORDER BY first_level.sort_order,first_level.name COLLATE NOCASE,leaf.sort_order,leaf.name COLLATE NOCASE",
-        arrayOf(rootId),
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) add(
-                GroupOption(
-                    id = cursor.getString(0),
-                    parentId = cursor.getString(1),
-                    firstLevelName = cursor.getString(2),
-                    leafName = cursor.getString(3),
-                    path = "${cursor.getString(4)} / ${cursor.getString(2)} / ${cursor.getString(3)}",
-                ),
-            )
+    fun deleteUnusedGroup(db: SQLiteDatabase, id: String): Boolean {
+        val now = utcNow()
+        val deleted = db.update("inventory_groups", ContentValues().apply {
+            put("deleted", 1)
+            put("updated_at", now)
+        }, """id=? AND deleted=0
+            AND NOT EXISTS (SELECT 1 FROM inventory_groups WHERE parent_id=? AND deleted=0)
+            AND NOT EXISTS (SELECT 1 FROM component_group_assignments WHERE group_id=? AND deleted=0)
+            AND NOT EXISTS (SELECT 1 FROM filament_inventory WHERE group_id=? AND deleted=0)
+            AND NOT EXISTS (SELECT 1 FROM misc_inventory WHERE group_id=? AND deleted=0)""",
+            Array(5) { id },
+        ) == 1
+        if (deleted) enqueueEntity(db, "inventory_group", id, now)
+        return deleted
+    }
+
+    private fun readLocations(
+        db: SQLiteDatabase,
+        predicate: String,
+        value: String,
+        includeOrigin: Boolean = false,
+    ): List<PartsLocation> =
+        db.rawQuery(
+            "SELECT id,group_parent,parent_name,leaf_name,root_id,root_name," +
+                (if (includeOrigin) "from_migration" else "0") + " FROM ($GROUP_OPTIONS_SQL) " +
+                "WHERE $predicate ORDER BY parent_order,parent_name COLLATE NOCASE,leaf_order,leaf_name COLLATE NOCASE,id",
+            arrayOf(value),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val parentId = cursor.getString(1)
+                    val parent = cursor.getString(2)
+                    val leaf = cursor.getString(3)
+                    val root = cursor.getString(5)
+                    val path = if (parentId == cursor.getString(4)) "$root / $leaf" else "$root / $parent / $leaf"
+                    add(PartsLocation(GroupOption(cursor.getString(0), parentId, parent, leaf, path), cursor.getInt(6) != 0))
+                }
+            }
         }
+
+    fun createMigratedPartsLocation(db: SQLiteDatabase, shelfId: String, name: String): String {
+        val key = PARTS_LOCATION_KEY_PREFIX + shelfId
+        val existing = db.rawQuery(
+            "SELECT id FROM inventory_groups WHERE parent_id=? AND source_key=? AND deleted=0 ORDER BY sort_order,id LIMIT 1",
+            arrayOf(PARTS_ROOT_ID, key),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        return existing ?: insertMiscGroup(db, PARTS_ROOT_ID, name, key)
     }
 
     /** Reads the component kind/package tree used by inventory filters. */
@@ -208,6 +265,10 @@ internal object WarehouseTreeRepository {
             put("updated_at", now)
             put("deleted", 0)
         }, SQLiteDatabase.CONFLICT_IGNORE)
+        db.execSQL(
+            "UPDATE storage_locations SET name=?,updated_at=?,deleted=0 WHERE id=? AND deleted=1",
+            arrayOf("$categoryName / $packageLabel", now, leafId),
+        )
         if (enqueueChanges) {
             enqueueEntity(db, "inventory_group", kindId, now)
             enqueueEntity(db, "inventory_group", leafId, now)
@@ -220,18 +281,23 @@ internal object WarehouseTreeRepository {
         val label = name.trim()
         require(label.isNotBlank()) { "分类名称不能为空。" }
         val parentParentId = db.rawQuery(
-            "SELECT parent_id,inventory_type,deleted FROM inventory_groups WHERE id=?",
+            "SELECT parent_id,inventory_type,deleted,source_key FROM inventory_groups WHERE id=?",
             arrayOf(parentId),
         ).use { cursor ->
             check(cursor.moveToFirst() && cursor.getInt(2) == 0 && cursor.getString(1) == "misc") { "所选上级分类已失效。" }
+            require(cursor.getString(3)?.startsWith(PARTS_LOCATION_KEY_PREFIX) != true)
             if (cursor.isNull(0)) null else cursor.getString(0)
         }
         require(parentId == rootId || parentParentId == rootId) { "仓库树最多支持一级分类和二级分类。" }
         val existing = db.rawQuery(
-            "SELECT id FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? AND deleted=0 AND name=? COLLATE NOCASE LIMIT 1",
+            "SELECT id FROM inventory_groups WHERE inventory_type='misc' AND parent_id=? AND deleted=0 " +
+                "AND COALESCE(source_key,'') NOT LIKE 'parts-location:%' AND name=? COLLATE NOCASE LIMIT 1",
             arrayOf(parentId, label),
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        if (existing != null) return existing
+        return existing ?: insertMiscGroup(db, parentId, label)
+    }
+
+    private fun insertMiscGroup(db: SQLiteDatabase, parentId: String, label: String, sourceKey: String? = null): String {
         val id = "warehouse-${randomId()}"
         val now = utcNow()
         db.insertOrThrow("inventory_groups", null, ContentValues().apply {
@@ -240,7 +306,7 @@ internal object WarehouseTreeRepository {
             put("parent_id", parentId)
             put("name", label)
             put("source", "custom")
-            putNull("source_key")
+            put("source_key", sourceKey)
             put("sort_order", nextSortOrder(db, parentId))
             put("updated_at", now)
             put("deleted", 0)
@@ -270,7 +336,7 @@ internal object WarehouseTreeRepository {
         if (categoryText.isBlank() || packageText.isBlank()) return null
         val categoryKey = componentTypeKey(categoryText)
         return locations.asSequence()
-            .filterNot { it.deleted }
+            .filter { !it.deleted && (it.kind == null || it.kind == StorageLocationKind.Package) }
             .mapNotNull { location ->
                 val parts = location.name.split('/', limit = 2)
                 if (parts.size != 2) return@mapNotNull null

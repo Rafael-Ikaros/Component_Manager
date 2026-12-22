@@ -364,6 +364,8 @@ def _migrate_typed_inventory(connection: sqlite3.Connection) -> None:
     ):
         connection.execute(statement)
     filament_columns = {row["name"] for row in connection.execute("PRAGMA table_info(filament_inventory)")}
+    if "rfid_tag_uids_json" not in filament_columns:
+        connection.execute("ALTER TABLE filament_inventory ADD COLUMN rfid_tag_uids_json TEXT")
     if "group_id" not in filament_columns:
         connection.execute("ALTER TABLE filament_inventory ADD COLUMN group_id TEXT")
     if "color_stops_json" not in filament_columns:

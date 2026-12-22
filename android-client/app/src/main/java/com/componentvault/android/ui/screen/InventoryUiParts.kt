@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.outlined.MoreVert
@@ -31,9 +30,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.AssistChip
@@ -64,11 +62,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.painterResource
@@ -223,7 +223,8 @@ internal fun ValueBlock(
     }
 }
 
-private val InventoryCardShape = RoundedCornerShape(14.dp)
+private val InventoryCardRadius = 14.dp
+private val InventoryCardShape = RoundedCornerShape(InventoryCardRadius)
 
 @Composable
 internal fun InventoryListRow(
@@ -265,46 +266,48 @@ internal fun InventoryListRow(
                 offsetPx = 0f
             }
             val shape = if (compact) RectangleShape else InventoryCardShape
-            Box(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.background)) {
-                if (offsetPx < 0f) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
-                    Row(
-                    modifier = Modifier.width(revealWidth).fillMaxHeight()
-                        .testTag("inventory_quick_actions"),
-                ) {
+            Box(Modifier.fillMaxWidth().clip(shape)) {
+                if (offsetPx < 0f) {
                     val colors = MaterialTheme.colorScheme
-                    listOf(
-                        Triple(R.string.inventory_quick_inbound, R.drawable.v2_plus, onInbound) to
-                            Pair(colors.primaryContainer, colors.onPrimaryContainer),
-                        Triple(R.string.inventory_quick_outbound, R.drawable.v2_minus, onOutbound) to
-                            Pair(colors.secondaryContainer, colors.onSecondaryContainer),
-                        Triple(R.string.inventory_quick_transfer, R.drawable.v2_arrow_left_right, onTransfer) to
-                            Pair(colors.tertiaryContainer, colors.onTertiaryContainer),
-                        Triple(R.string.action_delete, R.drawable.v2_trash2, onDelete) to
-                            Pair(colors.errorContainer, colors.onErrorContainer),
-                    ).forEachIndexed { index, (action, palette) ->
-                        val (label, icon, callback) = action
-                        Box(
-                            modifier = Modifier.width(buttonWidth).fillMaxHeight()
-                                .background(palette.first)
-                                .clickable(enabled = callback != null, role = Role.Button) {
-                                    close()
-                                    callback?.invoke()
-                                }
-                                .testTag(listOf("inventory_quick_inbound", "inventory_quick_outbound",
-                                    "inventory_quick_transfer", "inventory_quick_delete")[index]),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(painterResource(icon), contentDescription = null, tint = palette.second, modifier = Modifier.size(20.dp))
-                                Text(stringResource(label), color = palette.second,
-                                    style = MaterialTheme.typography.labelSmall)
-                            }
+                    val seamColor = if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
+                        colors.errorContainer
+                    } else {
+                        colors.primaryContainer
+                    }
+                    SwipeActionPane(
+                        width = revealWidth,
+                        seamDepth = if (compact) 0.dp else InventoryCardRadius,
+                        seamColor = seamColor,
+                        modifier = Modifier.testTag("inventory_quick_actions"),
+                    ) {
+                        listOf(
+                            Triple(R.string.inventory_quick_inbound, R.drawable.v2_plus, onInbound) to
+                                Pair(colors.primaryContainer, colors.onPrimaryContainer),
+                            Triple(R.string.inventory_quick_outbound, R.drawable.v2_minus, onOutbound) to
+                                Pair(colors.secondaryContainer, colors.onSecondaryContainer),
+                            Triple(R.string.inventory_quick_transfer, R.drawable.v2_arrow_left_right, onTransfer) to
+                                Pair(colors.tertiaryContainer, colors.onTertiaryContainer),
+                            Triple(R.string.action_delete, R.drawable.v2_trash2, onDelete) to
+                                Pair(colors.errorContainer, colors.onErrorContainer),
+                        ).forEachIndexed { index, (action, palette) ->
+                            val (label, icon, callback) = action
+                            SwipeActionButton(
+                                label = label,
+                                icon = icon,
+                                containerColor = palette.first,
+                                contentColor = palette.second,
+                                enabled = callback != null,
+                                onClick = { close(); callback?.invoke() },
+                                modifier = Modifier.weight(1f).testTag(listOf(
+                                    "inventory_quick_inbound", "inventory_quick_outbound",
+                                    "inventory_quick_transfer", "inventory_quick_delete",
+                                )[index]),
+                            )
                         }
                     }
                 }
-                }
                 InventoryListRowContent(item, selected,
-                    Modifier.offset { IntOffset(offsetPx.roundToInt(), 0) }
+                    Modifier.absoluteOffset { IntOffset(offsetPx.roundToInt(), 0) }
                         .draggable(
                             state = dragState,
                             orientation = Orientation.Horizontal,

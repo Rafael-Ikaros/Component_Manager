@@ -73,6 +73,7 @@ class InventoryViewModel(
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : AndroidViewModel(application) {
     private val repository = InventoryRepository(application)
+    internal val stockMigration get() = repository.stockMigration
     private val backupOperations = InventoryBackupOperations(application, repository)
     private var backupPreviewJob: Job? = null
     private val bomImportOperations = BomImportOperations(repository)
@@ -967,7 +968,7 @@ class InventoryViewModel(
         var message: String? = null
         try {
             val review = repository.prepareInventoryTransfer(com.componentvault.android.model.InventoryTransferDirection.Push)
-            if (review.needsConfirmation) uiState = uiState.copy(inventoryTransferReview = review)
+            if (review.needsAutomaticMergeConfirmation) uiState = uiState.copy(inventoryTransferReview = review)
             else message = repository.transferInventory(review, com.componentvault.android.model.InventoryTransferMode.Merge).message
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { message = error.message ?: getApplication<Application>().getString(R.string.sync_failed) }
@@ -1015,7 +1016,7 @@ class InventoryViewModel(
             overview = inventoryProjector().overview(dashboardSnapshot),
             availableComponents = allComponentsCache,
             inventory = buildInventoryScreenUiState(
-                filters = restoredFilters,
+                filters = inventoryProjector().restrictLocationFilter(restoredFilters),
                 preferredSelectedComponentId = preferredSelectedComponentId,
             ),
             movements = buildMovementsUiState(
@@ -1060,14 +1061,15 @@ class InventoryViewModel(
     ) {
         filterJob?.cancel()
         val inventory = uiState.inventory
-        publishInventory(inventory.copy(filters = filters, packageClearedForCategory = packageClearedForCategory))
+        val snapshot = projector
+        val eligibleFilters = if (inventory.isLoaded) snapshot.restrictLocationFilter(filters) else filters
+        publishInventory(inventory.copy(filters = eligibleFilters, packageClearedForCategory = packageClearedForCategory))
         if (!inventory.isLoaded) return
 
-        val snapshot = projector
         filterJob = viewModelScope.launch {
             if (debounceQuery) delay(100)
-            val updated = withContext(Dispatchers.Default) { snapshot.inventory(filters, null) }
-            if (snapshot !== projector || uiState.inventory.filters != filters) return@launch
+            val updated = withContext(Dispatchers.Default) { snapshot.inventory(eligibleFilters, null) }
+            if (snapshot !== projector || uiState.inventory.filters != eligibleFilters) return@launch
 
             val current = uiState.inventory
             val selectedId = current.list.selectedComponentId?.takeIf { id ->

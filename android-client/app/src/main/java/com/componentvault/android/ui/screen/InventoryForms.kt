@@ -62,6 +62,7 @@ import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.MovementEntryDraft
 import com.componentvault.android.model.OperationResult
 import com.componentvault.android.model.StorageLocationRecord
+import com.componentvault.android.model.StorageLocationKind
 
 @Composable
 internal fun ComponentEditorSurface(
@@ -109,18 +110,20 @@ internal fun ComponentEditorSurface(
     fun valuationUnit(text: String): String? = com.componentvault.android.data.InventoryCost.text(com.componentvault.android.data.InventoryCost.decimal(text)?.let { if (valuationIsTotal) it.divide(java.math.BigDecimal(quantityText.toInt()), 16, java.math.RoundingMode.HALF_EVEN) else it })
     var valuationText by rememberSaveable(stateKey) { mutableStateOf((initialDraft?.purchaseAmount ?: initialDraft?.valuationUnitCost).orEmpty()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val physicalLocationRequired = stringResource(R.string.manual_storage_physical_required)
     var selectedLocation by rememberSaveable(stateKey) {
         mutableStateOf(
-            initialDraft?.location?.takeIf(String::isNotBlank)
-                ?: suggestedImportLocation.takeIf { id -> storageLocations.any { it.id == id && !it.deleted } }
-                .orEmpty(),
+            (initialDraft?.location?.takeIf(String::isNotBlank) ?: suggestedImportLocation).takeIf { id ->
+                storageLocations.any { it.id == id && it.isSelectablePhysical }
+            },
         )
     }
 
     val componentKinds = availableCategories.filterNot { it == "待分配分类" }.distinct()
     val packageLocations = remember(category, storageLocations) {
         storageLocations.filter { location ->
-            !location.deleted && location.name.substringBefore(" / ", "") == category &&
+            !location.deleted && (location.kind == null || location.kind == StorageLocationKind.Package) &&
+                location.name.substringBefore(" / ", "") == category &&
                 location.name.contains(" / ")
         }.sortedBy { it.name.substringAfterLast(" / ").lowercase() }
     }
@@ -147,6 +150,10 @@ internal fun ComponentEditorSurface(
         },
         footerSaveLabel = strings.common.actionSave,
         onSave = {
+            if (!isEditing && selectedLocation == null) {
+                errorMessage = physicalLocationRequired
+                return@AdaptiveFormSurface
+            }
             sku = LocalComponentSku.ensure(sku)
             validateComponentDraft(
                 strings = strings,
@@ -156,7 +163,7 @@ internal fun ComponentEditorSurface(
                 name = name,
                 category = category,
                 packageName = packageName,
-                location = if (isEditing) resolvedLocation.orEmpty() else selectedLocation,
+                location = if (isEditing) resolvedLocation.orEmpty() else selectedLocation.orEmpty(),
                 description = description,
                 quantityText = quantityText,
                 minStockText = minStockText,
@@ -173,6 +180,10 @@ internal fun ComponentEditorSurface(
             }
         },
         onSecondarySave = {
+            if (!isEditing && selectedLocation == null) {
+                errorMessage = physicalLocationRequired
+                return@AdaptiveFormSurface
+            }
             sku = LocalComponentSku.ensure(sku)
             validateComponentDraft(
                 strings = strings,
@@ -182,7 +193,7 @@ internal fun ComponentEditorSurface(
                 name = name,
                 category = category,
                 packageName = packageName,
-                location = if (isEditing) resolvedLocation.orEmpty() else selectedLocation,
+                location = if (isEditing) resolvedLocation.orEmpty() else selectedLocation.orEmpty(),
                 description = description,
                 quantityText = quantityText,
                 minStockText = minStockText,
@@ -303,7 +314,8 @@ internal fun ComponentEditorSurface(
                     }
                     val automaticLocation = storageLocations.firstOrNull { it.id == resolvedLocation }?.name
                     val hint = when {
-                        selectedLocation.isNotBlank() -> stringResource(R.string.manual_storage_selected_hint)
+                        selectedLocation == null -> physicalLocationRequired
+                        !selectedLocation.isNullOrEmpty() -> stringResource(R.string.manual_storage_selected_hint)
                         automaticLocation != null -> stringResource(R.string.manual_storage_auto_preview, automaticLocation)
                         else -> stringResource(R.string.manual_storage_auto_hint)
                     }
@@ -657,8 +669,13 @@ internal fun MovementLocationSelector(
     val active = locations.filterNot(StorageLocationRecord::deleted)
     @Composable
     fun locationLabel(location: StorageLocationRecord): String {
-        val available = quantities[location.id] ?: return location.name
-        return stringResource(R.string.movement_location_with_stock, location.name, available)
+        val name = when (location.kind) {
+            StorageLocationKind.Package -> stringResource(R.string.manual_storage_package_label, location.name)
+            StorageLocationKind.NeedsReview -> stringResource(R.string.manual_storage_review_label, location.name)
+            else -> location.name
+        }
+        val available = quantities[location.id] ?: return name
+        return stringResource(R.string.movement_location_with_stock, name, available)
     }
     Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Box {
@@ -673,7 +690,7 @@ internal fun MovementLocationSelector(
             onDismissRequest = { expanded = false },
             modifier = Modifier.heightIn(max = 280.dp).widthIn(max = 320.dp),
         ) {
-            active.forEach { location ->
+            active.sortedBy { !it.isSelectablePhysical }.forEach { location ->
                 DropdownMenuItem(
                     text = { Text(locationLabel(location), maxLines = 2) },
                     onClick = { expanded = false; onSelect(location.id) },

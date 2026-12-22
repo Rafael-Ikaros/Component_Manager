@@ -120,6 +120,7 @@ export interface AdminStorageLocation {
   id: string;
   name: string;
   updated_at: string;
+  kind?: "physical" | "package" | "needs_review";
 }
 
 export interface AdminSyncResponse {

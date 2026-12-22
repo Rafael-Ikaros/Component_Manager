@@ -19,12 +19,27 @@ from ..schemas import (
     AdminStockMovementCreate,
     AdminStorageLocationCreate,
     AllocationPayload,
+    ComponentGroupAssignmentPayload,
     ComponentPayload,
     PushRequest,
     StockMovementPayload,
     StorageLocationPayload,
 )
 from ..storage import load_allocations
+
+_LOCATION_SELECT = """
+SELECT l.id, l.name, l.updated_at,
+       COALESCE((
+           SELECT CASE WHEN package.deleted = 0 AND kind.deleted = 0
+                       THEN 'package' ELSE 'needs_review' END
+           FROM inventory_groups package
+           JOIN inventory_groups kind ON kind.id = package.parent_id
+           WHERE package.id = l.id AND package.inventory_type = 'component'
+             AND kind.inventory_type = 'component' AND kind.parent_id = 'lcsc-component-library'
+       ), CASE WHEN l.id LIKE 'component-package-%' OR l.id LIKE 'auto-package-%'
+               THEN 'needs_review' ELSE 'physical' END) AS kind
+FROM storage_locations l WHERE l.deleted = 0
+"""
 
 
 class AdminOperationConflict(ValueError):
@@ -41,8 +56,7 @@ def list_storage_locations(
     return [
         dict(row)
         for row in connection.execute(
-            "SELECT id, name, updated_at FROM storage_locations "
-            "WHERE deleted = 0 ORDER BY name COLLATE NOCASE, id"
+            _LOCATION_SELECT + " ORDER BY l.name COLLATE NOCASE, l.id"
         )
     ]
 
@@ -60,6 +74,10 @@ def create_storage_location(
             )
             if retry_target is not None:
                 return _location(connection, retry_target)
+            if draft.id.lower().startswith(("component-package-", "auto-package-")) or connection.execute(
+                "SELECT 1 FROM inventory_groups WHERE id = ?", (draft.id,),
+            ).fetchone():
+                raise AdminOperationConflict("This location ID is reserved for warehouse classifications.")
             existing = connection.execute(
                 "SELECT id FROM storage_locations WHERE id = ?", (draft.id,)
             ).fetchone()
@@ -97,16 +115,14 @@ def _component_package_group(connection: sqlite3.Connection, group_id: str) -> t
     return (str(row["kind_name"]), str(row["package_name"])) if row is not None else None
 
 
-def _save_component_package_assignment(connection: sqlite3.Connection, component_id: str, group_id: str) -> None:
-    now = _now()
-    current = int(connection.execute("SELECT current_revision FROM sync_state WHERE id=1").fetchone()[0])
-    revision = current + 1
-    connection.execute("UPDATE sync_state SET current_revision=? WHERE id=1", (revision,))
+def _ensure_package_location(
+    connection: sqlite3.Connection, group_id: str, package_group: tuple[str, str],
+) -> None:
     connection.execute(
-        "INSERT INTO component_group_assignments(component_id,group_id,classification_method,confidence,updated_at,deleted,sync_revision) "
-        "VALUES(?,?,'manual',100,?,0,?) ON CONFLICT(component_id) DO UPDATE SET "
-        "group_id=excluded.group_id,classification_method='manual',confidence=100,updated_at=excluded.updated_at,deleted=0,sync_revision=excluded.sync_revision",
-        (component_id, group_id, now, revision),
+        "INSERT INTO storage_locations(id,name,updated_at,deleted) VALUES(?,?,?,0) "
+        "ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,deleted=0 "
+        "WHERE storage_locations.deleted=1",
+        (group_id, " / ".join(package_group), _now()),
     )
 
 
@@ -124,8 +140,16 @@ def create_component(
             )
             if retry_target is not None:
                 return _component(connection, retry_target)
+            group_id = draft.package_group_id or draft.location_id
+            package_group = _component_package_group(connection, group_id)
+            if draft.package_group_id is not None:
+                if package_group is None:
+                    raise AdminOperationConflict("The selected package classification is unavailable.")
+                if draft.location_id == group_id:
+                    _ensure_package_location(connection, group_id, package_group)
+                elif _location(connection, draft.location_id)["kind"] != "physical":
+                    raise AdminOperationConflict("Select a physical location or the assigned package location.")
             _active_location(connection, draft.location_id)
-            package_group = _component_package_group(connection, draft.location_id)
             component_id = f"web-{uuid4()}"
             now = _now_datetime()
             component = ComponentPayload(
@@ -150,11 +174,16 @@ def create_component(
                 PushRequest(
                     device_id="admin-web", cost_protocol=1,
                     inventory_protocol=1,
+                    typed_inventory_protocol=1,
                     components=[component],
+                    component_group_assignments=[
+                        ComponentGroupAssignmentPayload(
+                            component_id=component_id, group_id=group_id,
+                            classification_method="manual", confidence=100, updated_at=now,
+                        )
+                    ] if package_group is not None else [],
                 ),
             )
-            if package_group is not None:
-                _save_component_package_assignment(connection, component_id, draft.location_id)
             _save_receipt(
                 connection,
                 draft.request_id,
@@ -370,14 +399,27 @@ def record_stock_movement(
                 raise AdminOperationConflict("Inventory exceeds the supported quantity range.")
             managed = bool(row["inventory_managed"])
             allocations = load_allocations(connection, component_id) if managed else None
+            location_id = draft.location_id
+            if draft.use_package_location:
+                if not managed or draft.movement_type != "inbound" or location_id is not None:
+                    raise AdminOperationConflict("Package placement is only available for managed inbound stock.")
+                assignment = connection.execute(
+                    "SELECT group_id FROM component_group_assignments WHERE component_id=? AND deleted=0",
+                    (component_id,),
+                ).fetchone()
+                package_group = _component_package_group(connection, assignment["group_id"]) if assignment else None
+                if package_group is None:
+                    raise AdminOperationConflict("Assign an active package classification before using package placement.")
+                location_id = assignment["group_id"]
+                _ensure_package_location(connection, location_id, package_group)
             if managed:
-                if not draft.location_id:
+                if not location_id:
                     raise AdminOperationConflict(
                         "location_id is required for managed inventory."
                     )
-                _active_location(connection, draft.location_id)
-                allocations = _apply_delta(allocations or [], draft.location_id, delta)
-            elif draft.location_id is not None:
+                _active_location(connection, location_id)
+                allocations = _apply_delta(allocations or [], location_id, delta)
+            elif location_id is not None:
                 raise AdminOperationConflict(
                     "Legacy inventory uses its existing location; omit location_id."
                 )
@@ -410,7 +452,7 @@ def record_stock_movement(
                 note=draft.note,
                 happened_at=now,
                 updated_at=now,
-                location_id=draft.location_id if managed else None,
+                location_id=location_id if managed else None,
             )
             _save_payload(
                 connection,
@@ -533,6 +575,9 @@ def _save_receipt(
 
 def _canonical_payload(model: BaseModel) -> str:
     data = model.model_dump(mode="json")
+    for field in ("package_group_id", "use_package_location"):
+        if field in data and data[field] is None:
+            del data[field]
     return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
@@ -573,8 +618,7 @@ def _deleted_component(
 
 def _location(connection: sqlite3.Connection, location_id: str) -> dict[str, object]:
     row = connection.execute(
-        "SELECT id, name, updated_at FROM storage_locations "
-        "WHERE id = ? AND deleted = 0",
+        _LOCATION_SELECT + " AND l.id = ?",
         (location_id,),
     ).fetchone()
     if row is None:

@@ -631,10 +631,10 @@ private fun PackageClearedNotice() {
 }
 
 private fun inventoryFilterLocationName(id: String, locations: List<StorageLocationRecord>): String {
-    val name = locations.firstOrNull { !it.deleted && it.id == id }?.name?.trim()
+    val name = locations.firstOrNull { it.isSelectablePhysical && it.id == id }?.name?.trim()
         ?.takeIf { it.isNotBlank() } ?: return id
     return if (!name.equals(id, ignoreCase = true) &&
-        locations.count { !it.deleted && it.name.trim().equals(name, ignoreCase = true) } > 1
+        locations.count { it.isSelectablePhysical && it.name.trim().equals(name, ignoreCase = true) } > 1
     ) "$name ($id)" else name
 }
 
@@ -648,12 +648,12 @@ private fun InventoryDropdownFilters(
 ) {
     val strings = vaultStrings()
     val filters = uiState.filters
-    StringInventoryFilter(strings.inventory.filterCategoryLabel, strings.inventory.filterCategoryAll,
-        filters.category, uiState.availableCategories, { localizedCategoryLabel(it) }, onCategoryChange,
-        "inventory_filter_category")
     StringInventoryFilter(strings.inventory.filterLocationLabel, strings.inventory.filterLocationAll,
         filters.locationId, uiState.availableLocations, { inventoryFilterLocationName(it, uiState.storageLocations) },
         onLocationChange, "inventory_filter_location")
+    StringInventoryFilter(strings.inventory.filterCategoryLabel, strings.inventory.filterCategoryAll,
+        filters.category, uiState.availableCategories, { localizedCategoryLabel(it) }, onCategoryChange,
+        "inventory_filter_category")
     StringInventoryFilter(stringResource(R.string.filter_package_label), stringResource(R.string.filter_package_all),
         filters.packageName, uiState.availablePackages, { it }, onPackageChange, "inventory_filter_package")
     VaultDropdownFilterChip(

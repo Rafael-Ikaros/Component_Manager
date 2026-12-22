@@ -26,6 +26,7 @@ import com.componentvault.android.model.MovementScanMatchStatus
 import com.componentvault.android.model.MovementScanResolutionUiState
 import com.componentvault.android.model.StockMovementRecord
 import com.componentvault.android.model.StorageLocationRecord
+import com.componentvault.android.model.StorageLocationKind
 import com.componentvault.android.model.StorageLocationSaveIntent
 import com.componentvault.android.model.ComponentAllocationRecord
 import com.componentvault.android.model.SyncConfiguration
@@ -69,6 +70,7 @@ class InventoryRepository(
     private val syncService = InventorySyncService(appContext, databaseHelper, preferences, syncConfigurationLock)
     private val catalogService = InventoryImportCatalog(appContext, databaseHelper, preferences, syncService)
     private val writeService = InventoryWriteService(appContext, databaseHelper, catalogService)
+    internal val stockMigration = StockMigrationService(appContext, writeService)
 
     init {
         ensureDefaultSettings()
@@ -196,7 +198,8 @@ class InventoryRepository(
                     CASE WHEN tm.inventory_type='filament'
                         THEN COALESCE(f.brand,'') || ' ' || COALESCE(f.material,'') || ' ' || COALESCE(f.color_name,'')
                         ELSE COALESCE(m.name,'') END AS component_name,
-                    tm.movement_type, CAST(COALESCE(NULLIF(tm.quantity,''),'0') AS INTEGER) AS quantity,
+                    $TYPED_MOVEMENT_KIND_SQL AS movement_type,
+                    CAST(COALESCE(NULLIF(tm.quantity,''),'0') AS INTEGER) AS quantity,
                     tm.reason, COALESCE(tm.note,'') AS note, tm.happened_at, tm.updated_at, tm.deleted,
                     tm.source_group_id AS location_id, tm.destination_group_id AS destination_location_id,
                     NULL AS purchase_amount, NULL AS cost_amount, tm.inventory_type,
@@ -215,7 +218,13 @@ class InventoryRepository(
                     }
                 }
                 movement.copy(componentName = movement.componentName.trim().ifBlank { appContext.getString(if (movement.inventoryType == "filament") R.string.feature_filament_21 else R.string.feature_parts_23) },
-                    sourceWarehousePath = path(movement.locationId),
+                    sourceWarehousePath = if (movement.movementType == "transfer") {
+                        movement.locationId?.let { id ->
+                            db.rawQuery("SELECT name FROM storage_locations WHERE id=?", arrayOf(id)).use {
+                                if (it.moveToFirst()) it.getString(0) else id
+                            }
+                        }
+                    } else path(movement.locationId),
                     destinationWarehousePath = path(movement.destinationLocationId))
             }
             (componentItems + locatedTypedItems).sortedWith(
@@ -456,7 +465,11 @@ class InventoryRepository(
         appPreferences: AppPreferences,
     ): OperationResult {
         val result = writeService.saveImportedComponent(draft, sourceCandidate, appPreferences)
-        if (result.isSuccess && draft.location.isNotBlank()) rememberLastImportLocation(draft.location)
+        if (result.isSuccess && draft.location.isNotBlank() &&
+            loadStorageLocations().any { it.id == draft.location && it.isSelectablePhysical }
+        ) {
+            rememberLastImportLocation(draft.location)
+        }
         return result
     }
 
@@ -496,13 +509,15 @@ class InventoryRepository(
         val helper = InventoryDatabaseHelper(appContext)
         try {
             helper.readableDatabase.rawQuery(
-                "SELECT id, name, updated_at, deleted FROM storage_locations WHERE deleted = 0 ORDER BY name, id",
+                """SELECT l.id, l.name, l.updated_at, l.deleted, ${WarehouseTreeRepository.STORAGE_LOCATION_KIND_SQL}
+                   FROM storage_locations l WHERE l.deleted = 0 ORDER BY l.name, l.id""",
                 null,
             ).use { cursor ->
                 buildList {
                     while (cursor.moveToNext()) add(StorageLocationRecord(
                         id = cursor.getString(0), name = cursor.getString(1),
                         updatedAt = cursor.getString(2), deleted = cursor.getInt(3) == 1,
+                        kind = StorageLocationKind.valueOf(cursor.getString(4)),
                     ))
                 }
             }
@@ -991,7 +1006,7 @@ class InventoryRepository(
     }
 
     private companion object {
-        const val PREFS_NAME = "component_vault_sync"
+        const val PREFS_NAME = InventoryPreferenceKeys.PREFS_NAME
         const val KEY_DEFAULT_IMPORT_LOCATION = "default_import_location"
         const val KEY_LAST_IMPORT_LOCATION = "last_import_location"
         const val KEY_REMEMBER_LAST_IMPORT_LOCATION = "remember_last_import_location"

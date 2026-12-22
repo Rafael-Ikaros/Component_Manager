@@ -8,9 +8,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.Saver
@@ -29,6 +31,8 @@ import com.componentvault.android.model.InventoryStockFilter
 import com.componentvault.android.model.OperationResult
 import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.model.toLabelSeed
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private val LabelSeedSaver = Saver<ComponentLabelSeed?, String>(
@@ -52,6 +56,7 @@ internal fun ComponentVaultApp(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val shellStateHolder = rememberSaveableStateHolder()
     val componentSaveCoordinator = remember(viewModel) {
         ComponentSaveCoordinator(
@@ -93,11 +98,16 @@ internal fun ComponentVaultApp(
     var importSurfaceVisible by rememberSaveable { mutableStateOf(false) }
     var bomImportVisible by rememberSaveable { mutableStateOf(false) }
     var bomImportInitialMode by rememberSaveable { mutableStateOf<BomImportMode?>(null) }
-    var physicalLocationsVisible by rememberSaveable { mutableStateOf(false) }
     var storageLocationsVisible by rememberSaveable { mutableStateOf(false) }
+    var warehouseManagementPage by key("warehouse-management-page") {
+        rememberSaveable { mutableStateOf(WarehouseManagementPage.Components) }
+    }
     var inventoryScannerVisible by rememberSaveable { mutableStateOf(false) }
     var inventoryScanMessage by remember { mutableStateOf<String?>(null) }
     var inventoryBackupVisible by rememberSaveable { mutableStateOf(false) }
+    var stockMigrationVisible by rememberSaveable { mutableStateOf(false) }
+    var stockMigrationOffer by rememberSaveable { mutableStateOf(false) }
+    var stockMigrationOfferChecked by rememberSaveable { mutableStateOf(false) }
     var syncConflictReviewVisible by rememberSaveable { mutableStateOf(false) }
     var batchJlcVisible by rememberSaveable { mutableStateOf(false) }
     var deleteTargetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -116,6 +126,20 @@ internal fun ComponentVaultApp(
     var locationLabelTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var inventoryGroupLabelTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var inventoryGroupLabelPayload by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.inventory.isLoaded, uiState.isBusy) {
+        if (uiState.inventory.isLoaded && !uiState.isBusy && !stockMigrationOfferChecked) {
+            try {
+                stockMigrationOffer = viewModel.stockMigration.shouldOfferUpgrade()
+                stockMigrationOfferChecked = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                stockMigrationOfferChecked = true
+                snackbarHostState.showSnackbar(error.message ?: context.getString(R.string.stock_migration_failed))
+            }
+        }
+    }
 
     LaunchedEffect(inventoryScanMessage) {
         inventoryScanMessage?.let { message ->
@@ -155,7 +179,6 @@ internal fun ComponentVaultApp(
     }
 
     fun openSettingsRoute(section: SettingsSection? = null) {
-        physicalLocationsVisible = false
         destination = InventoryDestination.Settings
         compactDetailComponentId = null
         compactMovementDetailId = null
@@ -193,6 +216,8 @@ internal fun ComponentVaultApp(
             inventoryScanMessage = context.getString(R.string.location_qr_invalid)
         } else if (location == null) {
             inventoryScanMessage = context.getString(R.string.location_qr_unknown)
+        } else if (!location.isSelectablePhysical) {
+            inventoryScanMessage = context.getString(R.string.location_qr_not_physical)
         } else {
             destination = InventoryDestination.Inventory
             resetSecondaryRoutes()
@@ -454,43 +479,58 @@ internal fun ComponentVaultApp(
                 )
             }
 
-            physicalLocationsVisible -> {
-                shellStateHolder.SaveableStateProvider("physical-locations") {
-                    StorageLocationsScreen(
-                        locations = uiState.inventory.storageLocations,
-                        onDismiss = { physicalLocationsVisible = false },
-                        onSave = viewModel::saveStorageLocation,
-                        onDelete = viewModel::deleteStorageLocation,
-                        onPrintLabel = { location ->
-                            locationLabelTargetId = location.id
-                            physicalLocationsVisible = false
-                            storageLocationsVisible = false
-                            labelPrintSeed = null
-                            labelToolTemplate = LabelToolTemplate.Qr
-                            labelPrintFromToolPicker = false
-                            labelPrintVisible = true
-                        },
-                    )
+            storageLocationsVisible && !labelPrintVisible -> {
+                val tabs: @Composable (Boolean) -> Unit = { enabled ->
+                    WarehouseManagementTabs(warehouseManagementPage, enabled) { warehouseManagementPage = it }
                 }
-            }
-
-            storageLocationsVisible -> {
-                shellStateHolder.SaveableStateProvider("storage-locations") {
-                    WarehouseTreeScreen(
-                        onManageStorageLocations = { physicalLocationsVisible = true },
-                        onDismiss = { storageLocationsVisible = false },
-                        onInventoryChanged = viewModel::refresh,
-                        includeFilament = uiState.appPreferences.enableFilamentInventory,
-                        onPrintLabel = { groupId, path ->
-                            inventoryGroupLabelTitle = path
-                            inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
-                            storageLocationsVisible = false
-                            labelPrintSeed = null
-                            labelToolTemplate = LabelToolTemplate.Qr
-                            labelPrintFromToolPicker = false
-                            labelPrintVisible = true
-                        },
-                    )
+                val dismiss = {
+                    storageLocationsVisible = false
+                    warehouseManagementPage = WarehouseManagementPage.Components
+                }
+                val printGroupLabel: (String, String) -> Unit = { groupId, path ->
+                    inventoryGroupLabelTitle = path
+                    inventoryGroupLabelPayload = "component-vault://inventory-group/$groupId"
+                    labelPrintSeed = null
+                    labelToolTemplate = LabelToolTemplate.Qr
+                    labelPrintFromToolPicker = false
+                    labelPrintVisible = true
+                }
+                if (warehouseManagementPage == WarehouseManagementPage.Tree) {
+                    shellStateHolder.SaveableStateProvider("storage-locations") {
+                        WarehouseTreeScreen(
+                            onDismiss = dismiss,
+                            onInventoryChanged = viewModel::refresh,
+                            includeFilament = uiState.appPreferences.enableFilamentInventory,
+                            tabs = tabs,
+                            onPrintLabel = printGroupLabel,
+                        )
+                    }
+                } else if (warehouseManagementPage == WarehouseManagementPage.Parts) {
+                    shellStateHolder.SaveableStateProvider("parts-locations") {
+                        PartsLocationsScreen(
+                            onDismiss = dismiss,
+                            tabs = tabs,
+                            onPrintLabel = printGroupLabel,
+                            onInventoryChanged = viewModel::refresh,
+                        )
+                    }
+                } else {
+                    shellStateHolder.SaveableStateProvider("physical-locations") {
+                        StorageLocationsScreen(
+                            locations = uiState.inventory.storageLocations.filter { it.isSelectablePhysical },
+                            onDismiss = dismiss,
+                            onSave = viewModel::saveStorageLocation,
+                            onDelete = viewModel::deleteStorageLocation,
+                            tabs = tabs,
+                            onPrintLabel = { location ->
+                                locationLabelTargetId = location.id
+                                labelPrintSeed = null
+                                labelToolTemplate = LabelToolTemplate.Qr
+                                labelPrintFromToolPicker = false
+                                labelPrintVisible = true
+                            },
+                        )
+                    }
                 }
             }
 
@@ -498,6 +538,16 @@ internal fun ComponentVaultApp(
                 viewModel = viewModel,
                 components = uiState.availableComponents,
                 onDismiss = { inventoryBackupVisible = false; viewModel.clearInventoryBackupState() },
+            )
+
+            stockMigrationVisible -> StockMigrationScreen(
+                service = viewModel.stockMigration,
+                onDismiss = { stockMigrationVisible = false },
+                onMigrated = { message ->
+                    stockMigrationVisible = false
+                    viewModel.refresh()
+                    scope.launch { snackbarHostState.showSnackbar(message) }
+                },
             )
 
             syncConflictReviewVisible -> InventoryConflictReviewScreen(
@@ -540,7 +590,7 @@ internal fun ComponentVaultApp(
             )
 
             locationLabelPickerVisible && !labelPrintVisible -> LocationLabelPicker(
-                locations = uiState.inventory.storageLocations,
+                locations = uiState.inventory.storageLocations.filter { it.isSelectablePhysical },
                 onSelect = { location ->
                     locationLabelTargetId = location.id
                     labelPrintSeed = null
@@ -575,7 +625,6 @@ internal fun ComponentVaultApp(
                     labelPrintEntry = LabelPrintEntry.Default
                     labelPrintSeed = null
                     labelPrintComponentIds = emptyList()
-                    if (locationLabelTargetId != null && !locationLabelPickerVisible) storageLocationsVisible = true
                     locationLabelTargetId = null
                     inventoryGroupLabelTitle = null
                     inventoryGroupLabelPayload = null
@@ -783,6 +832,10 @@ internal fun ComponentVaultApp(
                                 onClearImportLearningMappings = viewModel::clearImportLearningMappings,
                                 onManageLocations = { storageLocationsVisible = true },
                                 onBackupRestore = { inventoryBackupVisible = true },
+                                onOpenStockMigration = {
+                                    stockMigrationOffer = false
+                                    stockMigrationVisible = true
+                                },
                                 onOpenLabelTools = ::openLabelTools,
                                 onSplitLayoutChanged = { settingsTwoPane = it },
                                 localComponentCount = uiState.inventory.totalComponentCount.takeIf { uiState.inventory.isLoaded },
@@ -797,6 +850,29 @@ internal fun ComponentVaultApp(
         uiState.inventoryTransferReview?.let { review ->
             InventoryTransferConfirmDialog(review, viewModel::dismissInventoryTransfer,
                 { mode -> viewModel.transferInventory(review, mode) })
+        }
+
+        if (stockMigrationOffer && !stockMigrationVisible && uiState.inventoryTransferReview == null) {
+            StockMigrationUpgradeDialog(
+                onOpen = {
+                    stockMigrationOffer = false
+                    stockMigrationVisible = true
+                },
+                onSkip = { stockMigrationOffer = false },
+                onDismissPermanently = {
+                    scope.launch {
+                        try {
+                            viewModel.stockMigration.dismissUpgrade()
+                            stockMigrationOffer = false
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            stockMigrationOffer = false
+                            snackbarHostState.showSnackbar(error.message ?: context.getString(R.string.stock_migration_failed))
+                        }
+                    }
+                },
+            )
         }
 
         ComponentEditorRoute(

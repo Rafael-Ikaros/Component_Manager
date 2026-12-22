@@ -16,8 +16,23 @@
     <string name="transfer_set_one">Set to 1</string>
     <string name="transfer_set_all">All (%1$d)</string>
     <string name="manual_storage_auto_action">Assign by component category and package</string>
+    <string name="manual_storage_physical_action">Choose a physical location</string>
+    <string name="manual_storage_physical_required">Choose a physical location or assign by category and package.</string>
+    <string name="manual_storage_package_label">Package location · %1$s</string>
+    <string name="manual_storage_review_label">Needs review · %1$s</string>
+    <string name="manual_storage_reserved_code">This code is reserved for warehouse classifications.</string>
+    <string name="manual_storage_scan_title">Scan a physical location</string>
+    <string name="warehouse_management_storage_tab">Component locations</string>
+    <string name="warehouse_management_parts_tab">Parts locations</string>
+    <string name="warehouse_management_parts_empty">No parts locations yet.</string>
+    <string name="warehouse_management_tree_tab">Warehouse tree</string>
+    <string name="warehouse_tree_expand">Expand category</string>
+    <string name="warehouse_tree_collapse">Collapse category</string>
+    <string name="warehouse_create_parent_heading">Choose where to create the category</string>
+    <string name="warehouse_create_back_to_roots">Back to warehouses</string>
+    <string name="warehouse_create_back_to_parent">Up one level</string>
     <string name="manual_storage_selected_hint">Receive into the selected physical location. Category and package still classify the component.</string>
-    <string name="manual_storage_auto_hint">Leave the physical location blank to assign by component category and package.</string>
+    <string name="manual_storage_auto_hint">Stock will be received by component category and package.</string>
     <string name="manual_storage_auto_preview">Leave the physical location blank to assign to %1$s.</string>
     <string name="manual_storage_edit_hint">Use Transfer to move stock to a different physical location.</string>
 </resources>

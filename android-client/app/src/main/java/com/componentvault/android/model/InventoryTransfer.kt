@@ -14,7 +14,12 @@ data class InventoryTransferReview(
     val configurationGeneration: Int,
     val inventoryScope: String = "",
     val warehouseChanged: Boolean = false,
+    val automaticMergeAcknowledged: Boolean = false,
 ) {
     val hasData: Boolean get() = counts.values.any { it > 0 }
     val needsConfirmation: Boolean get() = warehouseChanged || hasData
+    val needsAutomaticMergeConfirmation: Boolean
+        get() = if (direction == InventoryTransferDirection.Push)
+            warehouseChanged || (hasData && !automaticMergeAcknowledged)
+        else needsConfirmation
 }
