@@ -17,6 +17,27 @@ bump: patch
 
 <!-- Add unreleased notes below this line. -->
 
+## [0.8.0-dev.12] - 2026-12-26
+
+本版为开发预发布（Android APK、Web 静态包与单容器 Docker `dev` 镜像），包含 PR #40 引入的双面 RFID 耗材管理、实物库位隔离与库存迁移助手，以及针对 PR #40 审计出的 7 项高/中危问题加固与回归测试；正式版与 Docker 正式渠道保持原版本。
+
+### PR #40 功能合入与核心加固
+
+- **双面 RFID 冲突隔离、恢复覆盖与 B 面解绑**：`InventorySyncService` 在 `/sync/inventory/rfid-bindings` 返回 `409` 或拉取单卷耗材发生 B 面冲突时不再中断整次同步，仅跳过冲突卷并保留本地 B 面，其余元件、流水与耗材正常同步并标记 `Partial` 提示；`replace` 模式 PACK 恢复支持覆盖远端显式冲突的双面绑定（旧服务端缺省或单面快照仍保留本地 B 面）；耗材详情页新增带二次确认的「解绑 B 面」操作。
+- **库存迁移完整性与防重复**：`StockMigrationService` 迁移元件到零件库时，自动提取并迁移说明中的 `本地图片：<sha256>.(png|jpg)` 至 `misc_inventory.image_url`，同目标分组同 SKU（忽略大小写）同单位 `件` 合并数量而不重复建档；`InventoryWriteService.transferComponentStockToParts` 补记元件侧 `outbound` 出库流水（含原因、成本金额与目标零件 ID）；无可迁移物理库位库存时不再弹出升级迁移提示，确认框明确说明元件成本估值不随迁。
+- **数据库连接生命周期加固**：`InventorySyncService` 与 `InventoryDirectionalTransfer` 在发送 RFID 绑定 HTTP 请求前先通过独立短生命周期句柄快照并关闭 SQLite 连接，避免跨网络 I/O 持有共享连接。
+
+### 服务端、Web 与 Android 库位流程修正
+
+- **零件仓位层级约束与迁移流水展示**：服务端 `post_group` / `put_group` 禁止在 `parts-location:*` 下新建/移入子分类或将其移出零件库根节点（HTTP `422`），`get_typed_movements` 为跨库位迁移流水补充 `display_movement_type = "transfer"` 与 `source_location_name`；Admin-Web 分类树父级下拉过滤 `parts-location:*` 节点并在流水表展示「调拨 / Transfer」。
+- **导入与筛选库位体验修复**：保留导入页显式选择的「自动分配」不被最近库位覆盖；内联新建库位后即时刷新可选库位列表；`InventoryStateProjector` 与库存筛选栏保留无分类树前的旧版库位及持仓中的 `NeedsReview` 库位。
+
+### 验证
+
+- **Server**：`pytest` 全量套件通过（284 项，含新增 `parts-location:*` 层级校验与迁移流水展示测试）。
+- **Admin-Web**：`npm test`（`46/46` 通过）与 `npm run build`（`tsc --noEmit && vite build`）通过。
+- **Android**：16 个受影响及新增单元测试套件共 `102/102` 通过，`:app:assembleDebug` 构建通过；真机端到端验收待预发布产物下发后进行。
+
 ## [0.8.0-dev.11] - 2026-12-08
 
 本版为开发预发布（Android APK、Web 静态包与单容器 Docker `dev` 镜像），聚焦 Android 手工录入物理库位选择与两处「转移库存」默认最大数量体验统一；正式版与 Docker 正式渠道保持原版本。
