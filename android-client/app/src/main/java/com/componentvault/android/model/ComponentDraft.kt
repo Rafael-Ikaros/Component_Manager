@@ -14,4 +14,5 @@ data class ComponentDraft(
     val valuationAmount: String? = null,
     val purchaseAmount: String? = null,
     val expectedUpdatedAt: String? = null,
+    val preferAutomaticLocation: Boolean = false,
 )

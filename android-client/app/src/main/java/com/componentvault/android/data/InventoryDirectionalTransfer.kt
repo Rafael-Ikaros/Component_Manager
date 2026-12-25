@@ -101,15 +101,17 @@ internal class InventoryDirectionalTransfer(
                     review.accountId, file.readBytes()).toString(Charsets.UTF_8))
                 currentCoroutineContext().ensureActive()
                 checkCurrent(review)
-                database.readableDatabase.use { db ->
-                    FilamentRfidCompatibility.deliver(db, endpoint.probe, review.inventoryScope, acknowledge = { accepted, attempted ->
-                        synchronized(configurationLock) {
-                            checkCurrent(review)
-                            FilamentRfidDeliveryState.acknowledge(preferences, accepted, attempted)
-                        }
-                    }) { payload ->
-                        callJson(endpoint.configuration, "POST", "/sync/inventory/rfid-bindings", payload, review.accountId)
+                val localRfidBindings = InventoryDatabaseHelper(context).let { helper ->
+                    try { FilamentRfidCompatibility.localBindings(helper.readableDatabase) }
+                    finally { helper.close() }
+                }
+                FilamentRfidCompatibility.deliverBindings(localRfidBindings, endpoint.probe, review.inventoryScope, acknowledge = { accepted, attempted ->
+                    synchronized(configurationLock) {
+                        checkCurrent(review)
+                        FilamentRfidDeliveryState.acknowledge(preferences, accepted, attempted)
                     }
+                }) { payload ->
+                    callJson(endpoint.configuration, "POST", "/sync/inventory/rfid-bindings", payload, review.accountId)
                 }
                 synchronized(configurationLock) {
                     checkCurrent(review)

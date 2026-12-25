@@ -686,6 +686,34 @@ internal fun TypedInventoryScreen(
                     enqueueEntity(db, "filament", item.id, now)
                 }, onDone = { detailFilament = null })
             },
+            onClearSecondTag = if (item.tagUids.size > 1) {
+                {
+                    val tags = item.tagUids.toList()
+                    val sideA = tags.first()
+                    val sideB = tags.drop(1).toSet()
+                    val cleanedNote = item.note
+                        ?.lines()
+                        ?.filterNot { line ->
+                            val match = Regex("RFID UID:\\s*([0-9A-Fa-f]+)", RegexOption.IGNORE_CASE).find(line)
+                            match != null && match.groupValues[1].uppercase(Locale.ROOT) in sideB
+                        }
+                        ?.joinToString("\n")
+                        ?.trim()
+                        ?.takeIf(String::isNotBlank)
+                    val now = utcNow()
+                    mutate({ db ->
+                        db.execSQL(
+                            "UPDATE filament_inventory SET rfid_tag_uids_json=?,note=?,updated_at=? WHERE id=?",
+                            arrayOf(JSONArray(listOf(sideA)).toString(), cleanedNote, now, item.id),
+                        )
+                        enqueueEntity(db, "filament", item.id, now)
+                    }, onDone = {
+                        val prefs = context.getSharedPreferences(com.componentvault.android.data.InventoryPreferenceKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                        com.componentvault.android.data.FilamentRfidDeliveryState.acknowledge(prefs, emptyMap(), setOf(item.id))
+                        detailFilament = item.copy(tagUids = setOf(sideA), note = cleanedNote)
+                    })
+                }
+            } else null,
         )
     }
     fun editPart(item: LocalMiscItem) {
@@ -1935,6 +1963,7 @@ private fun TypedInventoryDetailDialog(
     onRestock: (() -> Unit)? = null,
     onPrint: () -> Unit,
     onDelete: () -> Unit,
+    onClearSecondTag: (() -> Unit)? = null,
 ) {
     val text = rememberFeatureText()
     val isFilament = filament != null
@@ -1982,7 +2011,13 @@ private fun TypedInventoryDetailDialog(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            FilamentIdentifierBlock(filament.id, filament.brand, filament.sku, filament.tagUids.toList())
+                            FilamentIdentifierBlock(
+                                id = filament.id,
+                                brand = filament.brand,
+                                sku = filament.sku,
+                                tags = filament.tagUids.toList(),
+                                onClearSecondTag = onClearSecondTag,
+                            )
                             filament.note?.takeIf(String::isNotBlank)?.let { ValueBlock(label = text.get(R.string.feature_note_166), value = it) }
                         } else if (part != null) {
                             PartImagePreview(part.imageMarker, Modifier.fillMaxWidth().height(160.dp))

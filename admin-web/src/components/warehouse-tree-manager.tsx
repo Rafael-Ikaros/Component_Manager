@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useI18n } from "@/lib/i18n";
 import { useUiPreferences } from "@/lib/ui-preferences";
 import { deleteJson, postJson, putJson } from "@/lib/api";
+import { isPartsLocationGroup } from "@/lib/typed-inventory";
 
 type WarehouseGroup = {
   id: string;
@@ -76,7 +77,7 @@ export function WarehouseTreeManager({ writable }: { writable: boolean }) {
 
   const parents = groups.filter((group) => {
     const rootId = rootOf(group);
-    return rootId !== null && visibleRoots.some((root) => root.id === rootId) && depthOf(group) < 2;
+    return rootId !== null && visibleRoots.some((root) => root.id === rootId) && depthOf(group) < 2 && !isPartsLocationGroup(group);
   });
 
   useEffect(() => {

@@ -3,6 +3,10 @@ import type { AccountIdentity, AccountPermission } from "./types.ts";
 export type InventoryGroup = { id: string; parent_id: string | null; name: string; source_key?: string | null };
 export type InventoryLeaf = InventoryGroup & { topId: string; topName: string; path: string };
 
+export function isPartsLocationGroup(group: Pick<InventoryGroup, "source_key">): boolean {
+  return Boolean(group.source_key?.startsWith("parts-location:"));
+}
+
 export function typedInventoryAccess(identity: AccountIdentity | null, webWrites: boolean) {
   const allows = (permission: AccountPermission) => identity?.role === "admin" || identity?.permissions?.includes(permission) === true;
   return {

@@ -17,7 +17,7 @@
     <string name="stock_migration_shelf_summary">%1$s · %2$d 种料号 · %3$d 件</string>
     <string name="stock_migration_line">%1$s · %2$s × %3$d</string>
     <string name="stock_migration_confirm_title">确认库存迁移</string>
-    <string name="stock_migration_confirm_message">从 %1$d 个元件库位转移 %2$d 件到「%3$s」。全部转走的料号会退出元件在库列表，原历史流水及其他库位的库存保留。</string>
+    <string name="stock_migration_confirm_message">从 %1$d 个元件库位转移 %2$d 件到「%3$s」。全部转走的料号会退出元件在库列表，零件仓库不保留元件成本估值，原历史流水及其他库位的库存保留。</string>
     <string name="stock_migration_confirm">确认迁移</string>
     <string name="stock_migration_finished">已迁移 %1$d 件到零件仓库。</string>
     <string name="stock_migration_stale">库存或目标分类已变化，请重新读取预览并核对。</string>

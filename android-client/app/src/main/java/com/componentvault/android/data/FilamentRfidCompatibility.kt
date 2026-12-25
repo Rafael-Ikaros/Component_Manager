@@ -14,7 +14,11 @@ internal object FilamentRfidCompatibility {
             buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
         }
 
-    fun preserveLocal(incoming: JSONObject, saved: String?): JSONObject {
+    fun preserveLocal(
+        incoming: JSONObject,
+        saved: String?,
+        allowRemoteConflictOverride: Boolean = false,
+    ): JSONObject {
         if (saved == null) return incoming
         val local = JSONArray(saved)
         val remote = incoming.optString(FIELD).takeUnless { it.isBlank() || it == "null" }?.let(::JSONArray)
@@ -23,8 +27,11 @@ internal object FilamentRfidCompatibility {
             val localTags = (0 until local.length()).map { local.getString(it).uppercase() }
             val remoteTags = (0 until remote.length()).map { remote.getString(it).uppercase() }
             if (localTags.size == 2 && !remoteTags.containsAll(localTags)) {
-                check(localTags.containsAll(remoteTags)) { "RFID A/B 面绑定与服务端冲突，本地信息已保留。" }
-                incoming.put(FIELD, saved)
+                if (localTags.containsAll(remoteTags)) {
+                    incoming.put(FIELD, saved)
+                } else if (!allowRemoteConflictOverride) {
+                    error("RFID A/B 面绑定与服务端冲突，本地信息已保留。")
+                }
             }
         }
         return incoming
@@ -38,10 +45,15 @@ internal object FilamentRfidCompatibility {
 
     fun deliver(db: SQLiteDatabase, probe: JSONObject, scope: String,
                 acknowledge: (Map<String, String>, Set<String>) -> Unit = { _, _ -> }, send: (JSONObject) -> JSONObject) {
+        deliverBindings(localBindings(db), probe, scope, acknowledge, send)
+    }
+
+    fun deliverBindings(bindings: Map<String, String>, probe: JSONObject, scope: String,
+                        acknowledge: (Map<String, String>, Set<String>) -> Unit = { _, _ -> }, send: (JSONObject) -> JSONObject) {
         if (!supported(probe)) return
         // Idempotent reconciliation also recovers after reinstall, server restore or downgrade.
         // A failed/missing acknowledgement never erases the local retry source.
-        localBindings(db).entries.chunked(200).forEach { batch ->
+        bindings.entries.chunked(200).forEach { batch ->
             val items = JSONArray()
             batch.forEach { (id, tags) -> items.put(JSONObject().put("id", id).put(FIELD, tags)) }
             val response = send(JSONObject().put("inventory_scope", scope).put("items", items))

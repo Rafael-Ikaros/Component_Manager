@@ -12,4 +12,6 @@
     <string name="rfid_dual_legacy_hint">This server does not support dual tags. Side B is saved only on this device and has not been uploaded. Upgrade the server and sync again to complete the binding automatically. Other devices can currently identify this spool only by side A.</string>
     <string name="rfid_dual_pending_hint">The server has not confirmed the side B binding. It is saved on this device. Sync again; if a tag conflict is reported, check the existing bindings first.</string>
     <string name="rfid_dual_unknown_hint">Side B is saved on this device; its upload status is unconfirmed. Connect and sync. The binding will be completed automatically when the server supports dual tags.</string>
+    <string name="rfid_dual_clear_side_b">Unbind side B</string>
+    <string name="rfid_dual_clear_side_b_confirm">Keep only side A tag %1$s and clear the side B binding stored on this device?</string>
 </resources>

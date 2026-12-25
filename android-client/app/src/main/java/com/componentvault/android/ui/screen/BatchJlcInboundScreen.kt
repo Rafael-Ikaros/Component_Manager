@@ -583,8 +583,21 @@ internal fun BatchJlcInboundScreen(
                 }
             }
             if (page == BatchPage.Capture || page == BatchPage.Review) item {
-                if (!busy) GeneralImportLocationPicker(importLocation, { importLocation = it }, locations)
-                else Text(locations.firstOrNull { it.id == importLocation }?.name.orEmpty())
+                if (!busy) {
+                    GeneralImportLocationPicker(
+                        value = importLocation,
+                        onValueChange = { importLocation = it },
+                        storageLocations = locations,
+                        onLocationsChanged = { refreshed -> locations = refreshed },
+                    )
+                    if (importLocation == null) {
+                        Text(
+                            stringResource(R.string.manual_storage_physical_required),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else Text(locations.firstOrNull { it.id == importLocation }?.name.orEmpty())
             }
             when (page) {
                 BatchPage.Capture -> {

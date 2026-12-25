@@ -54,6 +54,7 @@ internal fun GeneralImportLocationPicker(
     value: String?,
     onValueChange: (String?) -> Unit,
     storageLocations: List<StorageLocationRecord>,
+    onLocationsChanged: (List<StorageLocationRecord>) -> Unit = {},
 ) {
     val context = LocalContext.current
     val repository = remember(context) { InventoryRepository(context) }
@@ -140,7 +141,9 @@ internal fun GeneralImportLocationPicker(
                     val result = repository.saveStorageLocation(id, normalizedName, StorageLocationSaveIntent.Create)
                     busy = false
                     if (result.isSuccess) {
-                        locations = repository.loadStorageLocations().filter(StorageLocationRecord::isSelectablePhysical)
+                        val refreshed = repository.loadStorageLocations()
+                        locations = refreshed.filter(StorageLocationRecord::isSelectablePhysical)
+                        onLocationsChanged(refreshed)
                         onValueChange(id)
                         creating = false
                     } else error = result.message

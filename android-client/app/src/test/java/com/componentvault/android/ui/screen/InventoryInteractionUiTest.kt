@@ -819,6 +819,37 @@ class InventoryInteractionUiTest {
         compose.runOnIdle { assertEquals("MANUAL-B", saved?.location) }
     }
 
+    @Test
+    fun newComponentPreservesExplicitAutomaticLocationFromImportInsteadOfRecentLocation() {
+        val locations = seedManualLocations()
+        var saved: ComponentDraft? = null
+        setInventoryContent {
+            MaterialTheme {
+                ComponentEditorSurface(
+                    existing = null,
+                    initialDraft = ComponentDraft(
+                        sku = "IMPORT-AUTO-1",
+                        name = "Auto imported draft",
+                        category = "Widget",
+                        packageName = "0805",
+                        location = "",
+                        description = "",
+                        quantity = 2,
+                        minStock = 0,
+                        preferAutomaticLocation = true,
+                    ),
+                    storageLocations = locations,
+                    suggestedImportLocation = "MANUAL-A",
+                    layoutMode = compactMode,
+                    onDismiss = {},
+                    onSave = { draft, _ -> saved = draft },
+                )
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.action_save)).performClick()
+        compose.runOnIdle { assertEquals("", saved?.location) }
+    }
+
     private fun seedManualLocations(): List<StorageLocationRecord> = runBlocking {
         val repository = InventoryRepository(context)
         val locations = listOf(

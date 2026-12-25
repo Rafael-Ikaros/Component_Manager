@@ -469,7 +469,7 @@ internal fun JlcImportSurface(
             packageNameOverride = packageName,
             modelOverride = model.blankToNull(),
             brandOverride = brand.blankToNull(),
-        )
+        ).copy(preferAutomaticLocation = location == "")
     }
 
     fun buildPreviewDraft(): ComponentDraft? {
@@ -1001,7 +1001,12 @@ internal fun JlcImportSurface(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    GeneralImportLocationPicker(location, { location = it }, availableLocations)
+                    GeneralImportLocationPicker(
+                        value = location,
+                        onValueChange = { location = it },
+                        storageLocations = availableLocations,
+                        onLocationsChanged = { refreshed -> availableLocations = refreshed.filterNot { it.deleted } },
+                    )
                     Text(stringResource(when (location) {
                         null -> R.string.manual_storage_physical_required
                         "" -> R.string.manual_storage_auto_hint

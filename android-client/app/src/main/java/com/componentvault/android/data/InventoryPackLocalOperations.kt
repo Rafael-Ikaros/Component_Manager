@@ -189,7 +189,13 @@ internal class InventoryPackLocalOperations(
                     rows.forEach { row ->
                         var incoming = if (inventoryOnly && table == "components") row + ("base_updated_at" to row["updated_at"]) else row
                         if (inventoryOnly && table == "filament_inventory") {
-                            incoming = jsonObjectToMap(FilamentRfidCompatibility.preserveLocal(JSONObject(row), localRfid[row["id"].toString()]))
+                            incoming = jsonObjectToMap(
+                                FilamentRfidCompatibility.preserveLocal(
+                                    incoming = JSONObject(row),
+                                    saved = localRfid[row["id"].toString()],
+                                    allowRemoteConflictOverride = mode == "replace",
+                                ),
+                            )
                         }
                         upsert(db, table, incoming)
                         if (inventoryOnly) removeTransferredQueueEntry(db, table, row)

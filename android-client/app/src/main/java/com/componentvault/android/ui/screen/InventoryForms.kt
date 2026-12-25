@@ -113,8 +113,11 @@ internal fun ComponentEditorSurface(
     val physicalLocationRequired = stringResource(R.string.manual_storage_physical_required)
     var selectedLocation by rememberSaveable(stateKey) {
         mutableStateOf(
-            (initialDraft?.location?.takeIf(String::isNotBlank) ?: suggestedImportLocation).takeIf { id ->
-                storageLocations.any { it.id == id && it.isSelectablePhysical }
+            when {
+                initialDraft?.preferAutomaticLocation == true -> ""
+                else -> (initialDraft?.location?.takeIf(String::isNotBlank) ?: suggestedImportLocation).takeIf { id ->
+                    storageLocations.any { it.id == id && it.isSelectablePhysical }
+                }
             },
         )
     }

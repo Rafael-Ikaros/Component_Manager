@@ -781,3 +781,144 @@ def test_manual_reclassification_preserves_physical_stock_and_transfer_history(t
         assert {row["id"]: row["name"] for row in full.json()["storage_locations"] if row["id"] in {"A", "B"}} == {
             "A": "Drawer A", "B": "Drawer B",
         }
+
+
+def test_parts_location_group_rejects_children_and_reparenting(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        parts_loc = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "parts-loc-a",
+            "inventory_type": "misc",
+            "parent_id": "misc-warehouse-root",
+            "name": "货架 A (A)",
+            "source": "custom",
+            "source_key": "parts-location:A",
+        })
+        assert parts_loc.status_code == 201, parts_loc.text
+        parts_loc_body = parts_loc.json()
+
+        # Creating a child under a parts-location:* group must be rejected.
+        child_attempt = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "parts-loc-a-child",
+            "inventory_type": "misc",
+            "parent_id": "parts-loc-a",
+            "name": "非法子分类",
+            "source": "custom",
+        })
+        assert child_attempt.status_code == 422
+
+        # Creating a normal top-level misc category and trying to move it under parts-loc-a must fail.
+        normal_area = client.post("/admin-api/inventory/groups", headers=HEADERS, json={
+            "id": "misc-area-normal",
+            "inventory_type": "misc",
+            "parent_id": "misc-warehouse-root",
+            "name": "常用紧固件",
+            "source": "custom",
+        })
+        assert normal_area.status_code == 201, normal_area.text
+        reparent_into_parts_loc = client.put("/admin-api/inventory/groups/misc-area-normal", headers=HEADERS, json={
+            "name": "常用紧固件",
+            "parent_id": "parts-loc-a",
+            "expected_updated_at": normal_area.json()["updated_at"],
+        })
+        assert reparent_into_parts_loc.status_code == 422
+
+        # Moving a parts-location:* node away from misc-warehouse-root must be rejected.
+        reparent_parts_loc = client.put("/admin-api/inventory/groups/parts-loc-a", headers=HEADERS, json={
+            "name": "货架 A (A)",
+            "parent_id": "misc-area-normal",
+            "expected_updated_at": parts_loc_body["updated_at"],
+        })
+        assert reparent_parts_loc.status_code == 422
+
+        # Renaming a parts-location:* node while keeping parent_id=misc-warehouse-root succeeds.
+        renamed = client.put("/admin-api/inventory/groups/parts-loc-a", headers=HEADERS, json={
+            "name": "货架 A1 (A)",
+            "parent_id": "misc-warehouse-root",
+            "expected_updated_at": parts_loc_body["updated_at"],
+        })
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["name"] == "货架 A1 (A)"
+
+
+def test_migrated_misc_movement_exposes_transfer_display_type_and_source_location(tmp_path: Path, monkeypatch) -> None:
+    with _client(tmp_path, monkeypatch) as client:
+        now = "2026-12-20T00:00:00Z"
+        pushed = client.post("/sync/push", headers=HEADERS, json={
+            "device_id": "migration-device",
+            "inventory_protocol": 1,
+            "typed_inventory_protocol": 1,
+            "storage_locations": [
+                {"id": "SHELF-A", "name": "工作台 A 架", "updated_at": now, "deleted": False},
+            ],
+            "inventory_groups": [
+                {
+                    "id": "parts-loc-shelf-a",
+                    "inventory_type": "misc",
+                    "parent_id": "misc-warehouse-root",
+                    "name": "工作台 A 架 (SHELF-A)",
+                    "source": "custom",
+                    "source_key": "parts-location:SHELF-A",
+                    "sort_order": 0,
+                    "updated_at": now,
+                    "deleted": False,
+                },
+            ],
+            "misc_inventory": [
+                {
+                    "id": "part-migrated-1",
+                    "sku": "M3-NUT",
+                    "name": "M3 螺母",
+                    "description": "304 不锈钢",
+                    "image_url": None,
+                    "group_id": "parts-loc-shelf-a",
+                    "unit": "件",
+                    "quantity": 25,
+                    "min_stock": 0,
+                    "updated_at": now,
+                    "deleted": False,
+                },
+            ],
+            "typed_inventory_movements": [
+                {
+                    "id": "move-migrated-1",
+                    "inventory_type": "misc",
+                    "item_id": "part-migrated-1",
+                    "movement_type": "adjustment",
+                    "quantity": "20",
+                    "unit": "件",
+                    "reason": "库存迁移",
+                    "note": "工作台 A 架 (SHELF-A) · comp-1",
+                    "source_group_id": "SHELF-A",
+                    "destination_group_id": "parts-loc-shelf-a",
+                    "happened_at": now,
+                    "updated_at": now,
+                    "deleted": False,
+                },
+                {
+                    "id": "move-normal-adj",
+                    "inventory_type": "misc",
+                    "item_id": "part-migrated-1",
+                    "movement_type": "adjustment",
+                    "quantity": "5",
+                    "unit": "件",
+                    "reason": "盘点修正",
+                    "note": None,
+                    "source_group_id": "parts-loc-shelf-a",
+                    "destination_group_id": "parts-loc-shelf-a",
+                    "happened_at": now,
+                    "updated_at": now,
+                    "deleted": False,
+                },
+            ],
+        })
+        assert pushed.status_code == 200, pushed.text
+
+        movements = client.get("/admin-api/inventory/movements?inventory_type=misc", headers=HEADERS)
+        assert movements.status_code == 200, movements.text
+        by_id = {entry["id"]: entry for entry in movements.json()["items"]}
+        assert by_id["move-migrated-1"]["movement_type"] == "adjustment"
+        assert by_id["move-migrated-1"]["display_movement_type"] == "transfer"
+        assert by_id["move-migrated-1"]["source_location_name"] == "工作台 A 架"
+        assert by_id["move-normal-adj"]["movement_type"] == "adjustment"
+        assert by_id["move-normal-adj"].get("display_movement_type") is None
+        assert by_id["move-normal-adj"].get("source_location_name") is None

@@ -290,9 +290,11 @@ def post_group(draft: GroupDraft, settings: Settings = Depends(get_settings), db
         if draft.inventory_type == "misc" and parent_id is None:
             parent_id = MISC_WAREHOUSE_ROOT_ID
         if draft.parent_id or draft.inventory_type == "misc":
-            parent = db.execute("SELECT inventory_type,deleted FROM inventory_groups WHERE id=?", (parent_id,)).fetchone()
+            parent = db.execute("SELECT inventory_type,deleted,source_key FROM inventory_groups WHERE id=?", (parent_id,)).fetchone()
             if parent is None or parent["deleted"] or parent["inventory_type"] != draft.inventory_type:
                 raise HTTPException(422, "Parent group is missing or belongs to another inventory tree.")
+            if (parent["source_key"] or "").startswith("parts-location:"):
+                raise HTTPException(422, "零件仓位下不能再创建子分类。")
         if draft.inventory_type == "component":
             parent_depth = _component_group_depth(db, draft.parent_id)
             if parent_depth is None or parent_depth >= 2:
@@ -330,9 +332,13 @@ def put_group(group_id: str, draft: GroupUpdate, settings: Settings = Depends(ge
         if draft.parent_id == group_id:
             raise HTTPException(422, "A group cannot be its own parent.")
         if draft.parent_id:
-            parent = db.execute("SELECT inventory_type,deleted FROM inventory_groups WHERE id=?", (draft.parent_id,)).fetchone()
+            parent = db.execute("SELECT inventory_type,deleted,source_key FROM inventory_groups WHERE id=?", (draft.parent_id,)).fetchone()
             if parent is None or parent["deleted"] or parent["inventory_type"] != current["inventory_type"]:
                 raise HTTPException(422, "Invalid parent group.")
+            if (parent["source_key"] or "").startswith("parts-location:"):
+                raise HTTPException(422, "零件仓位下不能再创建子分类。")
+        if (current["source_key"] or "").startswith("parts-location:") and draft.parent_id != MISC_WAREHOUSE_ROOT_ID:
+            raise HTTPException(422, "零件仓位必须直接位于零件仓库下。")
         descendants = {group_id}
         pending = [group_id]
         while pending:
@@ -874,9 +880,10 @@ def get_typed_movements(
     # Archived stock rows still supply a name for their movement history.
     rows = db.execute(
         "SELECT m.*, p.name AS part_name, f.brand AS spool_brand, f.material AS spool_material, "
-        "f.color_name AS spool_color FROM typed_inventory_movements m "
+        "f.color_name AS spool_color, s.name AS source_location_name FROM typed_inventory_movements m "
         "LEFT JOIN misc_inventory p ON m.inventory_type='misc' AND p.id=m.item_id "
         "LEFT JOIN filament_inventory f ON m.inventory_type='filament' AND f.id=m.item_id "
+        "LEFT JOIN storage_locations s ON m.inventory_type='misc' AND m.movement_type='adjustment' AND s.id=m.source_group_id "
         "WHERE " + " AND ".join(where) + " ORDER BY m.happened_at DESC, m.id DESC LIMIT ?",
         args,
     ).fetchall()
@@ -885,6 +892,15 @@ def get_typed_movements(
         movement = dict(row)
         name = movement.pop("part_name")
         spool_labels = [movement.pop(key) for key in ("spool_brand", "spool_material", "spool_color")]
+        source_location_name = movement.get("source_location_name")
+        if (
+            movement["inventory_type"] == "misc"
+            and movement["movement_type"] == "adjustment"
+            and source_location_name is not None
+            and movement.get("source_group_id") != movement.get("destination_group_id")
+            and int(_decimal(str(movement["quantity"]), signed=True)) > 0
+        ):
+            movement["display_movement_type"] = "transfer"
         movement["item_name"] = (name or "").strip() or " · ".join(label.strip() for label in spool_labels if label and label.strip()) or None
         items.append(movement)
     return {"items": items}

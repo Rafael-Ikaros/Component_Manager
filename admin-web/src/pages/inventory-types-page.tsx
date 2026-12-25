@@ -30,8 +30,10 @@ type MiscItem = {
   group_id: string | null; unit: string; quantity: number; min_stock: number;
 };
 type MovementType = "inbound" | "outbound" | "adjustment";
+type DisplayMovementType = MovementType | "transfer";
 type Movement = {
   id: string; item_id: string; item_name?: string | null; movement_type: MovementType;
+  display_movement_type?: DisplayMovementType | null; source_location_name?: string | null;
   quantity: string; unit: string; reason: string; note?: string | null; happened_at: string;
 };
 type InventoryType = "filament" | "misc";
@@ -47,7 +49,7 @@ const unassignedFilter = "unassigned";
 const emptyGroups: InventoryGroup[] = [];
 const emptyFilaments: Filament[] = [];
 const emptyParts: MiscItem[] = [];
-const movementLabels = { inbound: "入库", outbound: "出库 / 消耗", adjustment: "调整 / 转移" } as const;
+const movementLabels = { inbound: "入库", outbound: "出库 / 消耗", adjustment: "调整 / 转移", transfer: "调拨" } as const;
 const webMovementReasons = { inbound: "Web 入库", outbound: "Web 出库", adjustment: "库存调整 / 分类转移" } as const;
 
 const builtInMovementReasons = new Map<string, MessageKey>([
@@ -376,7 +378,7 @@ export function InventoryTypesPage({ initialTab = "filament" }: { initialTab?: I
                 const name = isFilament ? filamentMovementName(item, currentName) : item.item_name || currentName;
                 return <TableRow key={item.id}>
                   <TableCell>{name || t("库存记录已不可用")}</TableCell>
-                  <TableCell>{t(movementLabels[item.movement_type] ?? "库存调整")}</TableCell>
+                  <TableCell>{t(movementLabels[item.display_movement_type ?? item.movement_type] ?? "库存调整")}</TableCell>
                   <TableCell className="tabular-nums">{item.quantity} {item.unit}</TableCell>
                   <TableCell>{reason ? t(reason) : item.reason}</TableCell>
                   <TableCell>{formatDateTime(item.happened_at, locale)}</TableCell>

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import com.componentvault.android.R
@@ -66,5 +67,26 @@ class FilamentIdentifierBlockTest {
         } }
         compose.onNodeWithTag("filament_rfid_delivery_hint").assertDoesNotExist()
         assertEquals(scheme.onSurface, bColor())
+    }
+
+    @Test fun clearSecondTagShowsConfirmationDialogAndInvokesCallback() {
+        val p = preferences()
+        FilamentRfidDeliveryState.observe(p, identity, JSONObject().put("filament_rfid_protocol", 1))
+        var cleared = 0
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                FilamentIdentifierBlock(
+                    id = "spool",
+                    brand = "Bambu Lab",
+                    sku = "RFID:AABBCCDD",
+                    tags = listOf("AABBCCDD", "11223344"),
+                    onClearSecondTag = { cleared++ },
+                )
+            }
+        }
+        compose.onNodeWithTag("filament_rfid_clear_side_b").assertExists().performClick()
+        compose.onNodeWithText(context.getString(R.string.rfid_dual_clear_side_b_confirm, "AABBCCDD")).assertExists()
+        compose.onNodeWithTag("filament_rfid_clear_side_b_confirm").performClick()
+        compose.runOnIdle { assertEquals(1, cleared) }
     }
 }

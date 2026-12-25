@@ -216,4 +216,60 @@ class InventoryStateProjectorTest {
         assertEquals(2, state.totalComponentCount)
         assertEquals(1, state.lowStockComponentCount)
     }
+
+    @Test
+    fun restrictLocationFilterKeepsPreTreeLegacyLocationAndActiveNeedsReviewWithStock() {
+        // 1. Pre-tree unregistered legacy location survives restoreLegacyLocation + restrictLocationFilter.
+        val legacyProjector = InventoryStateProjector(
+            components = listOf(stocked.copy(id = "legacy-part", location = "OLD-BIN")),
+            movements = emptyList(),
+            issuedQuantities = emptyMap(),
+            locations = emptyList(),
+            allocations = emptyList(),
+        )
+        val restored = legacyProjector.restoreLegacyLocation(InventoryFiltersUiState(), "OLD-BIN")
+        assertEquals("OLD-BIN", restored.locationId)
+        assertEquals("OLD-BIN", legacyProjector.restrictLocationFilter(restored).locationId)
+
+        // 2. Active NeedsReview location holding stock remains selectable in availableLocations and filterable.
+        val needsReviewLocation = StorageLocationRecord(
+            id = "REV-1",
+            name = "Legacy Review Shelf",
+            updatedAt = "2026-10-18",
+            kind = com.componentvault.android.model.StorageLocationKind.NeedsReview,
+        )
+        val emptyNeedsReview = StorageLocationRecord(
+            id = "REV-EMPTY",
+            name = "Empty Review Shelf",
+            updatedAt = "2026-10-18",
+            kind = com.componentvault.android.model.StorageLocationKind.NeedsReview,
+        )
+        val packageLocation = StorageLocationRecord(
+            id = "PKG-0603",
+            name = "0603",
+            updatedAt = "2026-10-18",
+            kind = com.componentvault.android.model.StorageLocationKind.Package,
+        )
+        val reviewProjector = InventoryStateProjector(
+            components = listOf(stocked.copy(id = "review-part", location = "REV-1")),
+            movements = emptyList(),
+            issuedQuantities = emptyMap(),
+            locations = listOf(needsReviewLocation, emptyNeedsReview, packageLocation),
+            allocations = listOf(ComponentAllocationRecord("review-part", "REV-1", "Legacy Review Shelf", 8)),
+            warehouseFilter = WarehouseTreeRepository.ComponentFilterSnapshot(
+                categories = listOf("IC"),
+                categoryByComponentId = mapOf("review-part" to "IC"),
+                packageLeafIds = setOf("PKG-0603"),
+            ),
+        )
+        val projected = reviewProjector.inventory(InventoryFiltersUiState(), null)
+        assertEquals(listOf("REV-1"), projected.availableLocations)
+        assertEquals(
+            "REV-1",
+            reviewProjector.restrictLocationFilter(InventoryFiltersUiState(locationId = "REV-1")).locationId,
+        )
+        assertNull(
+            reviewProjector.restrictLocationFilter(InventoryFiltersUiState(locationId = "PKG-0603")).locationId,
+        )
+    }
 }

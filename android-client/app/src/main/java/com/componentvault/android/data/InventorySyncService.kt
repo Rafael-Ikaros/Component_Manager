@@ -318,8 +318,13 @@ internal class InventorySyncService(
                     saveRunState("Partial", "", message)
                     return@withContext OperationResult(true, message)
                 }
-                databaseHelper.readableDatabase.use { db ->
-                    FilamentRfidCompatibility.deliver(db, endpoint.probe, identity.optString("inventory_scope"), acknowledge = { accepted, attempted ->
+                val localRfidBindings = InventoryDatabaseHelper(appContext).let { helper ->
+                    try { FilamentRfidCompatibility.localBindings(helper.readableDatabase) }
+                    finally { helper.close() }
+                }
+                var rfidConflictWarning: String? = null
+                try {
+                    FilamentRfidCompatibility.deliverBindings(localRfidBindings, endpoint.probe, identity.optString("inventory_scope"), acknowledge = { accepted, attempted ->
                         synchronized(syncConfigurationLock) {
                             checkSyncConfigurationUnchanged(settings)
                             FilamentRfidDeliveryState.acknowledge(preferences, accepted, attempted)
@@ -328,6 +333,9 @@ internal class InventorySyncService(
                         ensureSyncActive()
                         callJson(endpoint.configuration, "POST", "/sync/inventory/rfid-bindings", payload, accountId = accountId)
                     }
+                } catch (error: SyncHttpException) {
+                    if (error.status == 409) rfidConflictWarning = error.message ?: "RFID A/B 面绑定与服务端冲突，本地信息已保留。"
+                    else throw error
                 }
                 val cursor = readStoredSyncCursor()
                 val pullResponse = callJson(
@@ -347,6 +355,7 @@ internal class InventorySyncService(
                     },
                 )
 
+                val rfidPullConflicts = mutableListOf<String>()
                 synchronized(syncConfigurationLock) {
                     checkSyncConfigurationUnchanged(settings)
                     ensureSyncActive()
@@ -357,6 +366,7 @@ internal class InventorySyncService(
                                 db = db,
                                 pullResponse = pullResponse,
                                 pushedEntities = pushPayload.queuedEntities,
+                                rfidConflicts = rfidPullConflicts,
                             )
                             db.setTransactionSuccessful()
                         } finally {
@@ -396,16 +406,18 @@ internal class InventorySyncService(
                             preferences.getString(InventoryPreferenceKeys.BOUND_ACCOUNT_ID, "") == accountId) { text(R.string.sync_account_mismatch) }
                     } },
                     manifest = { callJson(endpoint.configuration, "GET", "/sync/photos", null, accountId = accountId) })
+                val rfidWarning = rfidConflictWarning ?: rfidPullConflicts.firstOrNull()
                 val inventoryMessage = text(
                     R.string.sync_complete_summary,
                     acceptedComponents,
                     acceptedMovements,
                     pulledComponents,
                     pulledMovements,
-                ) + (if (endpoint.usesExternalAddress) " " + text(R.string.sync_via_external) else "") + presetResult.second + photoResult.second
+                ) + (if (endpoint.usesExternalAddress) " " + text(R.string.sync_via_external) else "") +
+                    presetResult.second + photoResult.second + (rfidWarning?.let { " $it" }.orEmpty())
                 val pending = pendingSummary()
                 val localChangesRemain = pending.first != 0 || pending.second != 0 || !photoSync.isCurrentSyncComplete()
-                val allComplete = presetResult.first && photoResult.first && !localChangesRemain
+                val allComplete = presetResult.first && photoResult.first && !localChangesRemain && rfidWarning == null
                 val successMessage = when {
                     allComplete -> inventoryMessage
                     presetResult.first && photoResult.first -> text(R.string.sync_run_new_changes_pending) + " " + inventoryMessage
@@ -911,6 +923,7 @@ internal class InventorySyncService(
         db: SQLiteDatabase,
         pullResponse: JSONObject,
         pushedEntities: List<QueuedEntity>,
+        rfidConflicts: MutableList<String> = mutableListOf(),
     ) {
         check(pullResponse.optInt("cost_protocol", 0) == 1) { "服务器不支持库存成本协议，请先升级服务器。本地数据已保留。" }
         check(pullResponse.optInt("inventory_protocol", 0) == 1) {
@@ -933,9 +946,10 @@ internal class InventorySyncService(
                 val records = pullResponse.optJSONArray(table) ?: JSONArray()
                 for (index in 0 until records.length()) {
                     val item = records.getJSONObject(index)
-                    upsertRemoteTypedEntity(db, table, item)
-                    val key = if (table == "component_group_assignments") item.getString("component_id") else item.getString("id")
-                    removeQueuedIfSuperseded(db, entityType, key, item.getString("updated_at"))
+                    if (upsertRemoteTypedEntity(db, table, item, rfidConflicts)) {
+                        val key = if (table == "component_group_assignments") item.getString("component_id") else item.getString("id")
+                        removeQueuedIfSuperseded(db, entityType, key, item.getString("updated_at"))
+                    }
                 }
             }
         }
@@ -1107,19 +1121,29 @@ internal class InventorySyncService(
         )
     }
 
-    private fun upsertRemoteTypedEntity(db: SQLiteDatabase, table: String, item: JSONObject) {
+    private fun upsertRemoteTypedEntity(
+        db: SQLiteDatabase,
+        table: String,
+        item: JSONObject,
+        rfidConflicts: MutableList<String>,
+    ): Boolean {
         val allowed = setOf("inventory_groups", "inventory_group_rules", "component_group_assignments", "filament_inventory", "misc_inventory", "typed_inventory_movements")
         require(table in allowed) { "Unsupported typed inventory table." }
         val keyColumn = if (table == "component_group_assignments") "component_id" else "id"
         val key = item.getString(keyColumn)
         val updatedAt = item.getString("updated_at")
         val existingAt = db.rawQuery("SELECT updated_at FROM $table WHERE $keyColumn = ?", arrayOf(key)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        if (existingAt != null && !SyncProtocol.isRemoteAtLeastAsNew(existingAt, updatedAt)) return
+        if (existingAt != null && !SyncProtocol.isRemoteAtLeastAsNew(existingAt, updatedAt)) return true
         if (table == "filament_inventory") {
             val saved = db.rawQuery("SELECT rfid_tag_uids_json FROM filament_inventory WHERE id=?", arrayOf(key)).use { c ->
                 if (c.moveToFirst()) c.getString(0) else null
             }
-            FilamentRfidCompatibility.preserveLocal(item, saved)
+            try {
+                FilamentRfidCompatibility.preserveLocal(item, saved)
+            } catch (conflict: IllegalStateException) {
+                rfidConflicts += conflict.message ?: "RFID A/B 面绑定与服务端冲突，本地信息已保留。"
+                return false
+            }
         }
         val values = ContentValues()
         val columns = db.rawQuery("PRAGMA table_info($table)", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) } }
@@ -1153,6 +1177,7 @@ internal class InventorySyncService(
                 arrayOf(updatedAt),
             )
         }
+        return true
     }
 
     private fun nullableMovementLocation(db: SQLiteDatabase, value: String?): String? {

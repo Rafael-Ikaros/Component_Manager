@@ -631,10 +631,10 @@ private fun PackageClearedNotice() {
 }
 
 private fun inventoryFilterLocationName(id: String, locations: List<StorageLocationRecord>): String {
-    val name = locations.firstOrNull { it.isSelectablePhysical && it.id == id }?.name?.trim()
-        ?.takeIf { it.isNotBlank() } ?: return id
+    val match = locations.firstOrNull { !it.deleted && it.id == id }
+    val name = match?.name?.trim()?.takeIf { it.isNotBlank() } ?: return id
     return if (!name.equals(id, ignoreCase = true) &&
-        locations.count { it.isSelectablePhysical && it.name.trim().equals(name, ignoreCase = true) } > 1
+        locations.count { !it.deleted && it.kind == match.kind && it.name.trim().equals(name, ignoreCase = true) } > 1
     ) "$name ($id)" else name
 }
 

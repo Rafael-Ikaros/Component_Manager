@@ -90,5 +90,63 @@ class FilamentRfidCompatibilityTest {
         assertFailsWith<IllegalStateException> {
             FilamentRfidCompatibility.preserveLocal(JSONObject().put(FilamentRfidCompatibility.FIELD, "[\"AABBCCDD\",\"55667788\"]"), tags)
         }
+        val overridden = FilamentRfidCompatibility.preserveLocal(
+            JSONObject().put(FilamentRfidCompatibility.FIELD, "[\"AABBCCDD\",\"55667788\"]"),
+            tags,
+            allowRemoteConflictOverride = true,
+        )
+        assertEquals("[\"AABBCCDD\",\"55667788\"]", overridden.getString(FilamentRfidCompatibility.FIELD))
+        assertEquals(
+            tags,
+            FilamentRfidCompatibility.preserveLocal(
+                JSONObject().put(FilamentRfidCompatibility.FIELD, JSONObject.NULL),
+                tags,
+                allowRemoteConflictOverride = true,
+            ).getString(FilamentRfidCompatibility.FIELD),
+        )
+    }
+
+    @Test fun replaceRestoreAllowsExplicitRemoteConflictWhileMergeStillRejects() = withDatabase { helper ->
+        val context: Application = RuntimeEnvironment.getApplication()
+        val pack = InventoryPackLocalOperations(context, helper)
+        val remoteConflictTags = "[\"AABBCCDD\",\"55667788\"]"
+        // Export a full pack containing the conflicting remote B tag.
+        helper.writableDatabase.execSQL(
+            "UPDATE filament_inventory SET rfid_tag_uids_json = ? WHERE id = 'spool'",
+            arrayOf(remoteConflictTags),
+        )
+        val conflictPack = File(context.cacheDir, "conflict-rfid.pack")
+        pack.export(Uri.fromFile(conflictPack), inventoryOnly = true)
+        // Restore local DB back to the original local B tag.
+        helper.writableDatabase.execSQL(
+            "UPDATE filament_inventory SET rfid_tag_uids_json = ? WHERE id = 'spool'",
+            arrayOf(tags),
+        )
+
+        assertFailsWith<IllegalStateException> {
+            pack.restore(Uri.fromFile(conflictPack), "merge", inventoryOnly = true)
+        }
+        assertEquals(tags, FilamentRfidCompatibility.localBindings(helper.readableDatabase)["spool"])
+
+        pack.restore(Uri.fromFile(conflictPack), "replace", inventoryOnly = true)
+        assertEquals(remoteConflictTags, FilamentRfidCompatibility.localBindings(helper.readableDatabase)["spool"])
+    }
+
+    @Test fun deliverBindingsWorksFromInMemorySnapshotWithoutOpenDatabase() {
+        val snapshot = mapOf("spool" to tags)
+        var acknowledged: Map<String, String>? = null
+        var called = 0
+        FilamentRfidCompatibility.deliverBindings(
+            bindings = snapshot,
+            probe = JSONObject().put("filament_rfid_protocol", 1),
+            scope = "admin:0",
+            acknowledge = { accepted, _ -> acknowledged = accepted },
+        ) { body ->
+            called++
+            assertEquals("spool", body.getJSONArray("items").getJSONObject(0).getString("id"))
+            JSONObject().put("accepted_ids", JSONArray().put("spool"))
+        }
+        assertEquals(1, called)
+        assertEquals(snapshot, acknowledged)
     }
 }

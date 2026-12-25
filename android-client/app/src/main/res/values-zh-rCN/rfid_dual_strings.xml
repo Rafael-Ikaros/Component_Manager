@@ -12,4 +12,6 @@
     <string name="rfid_dual_legacy_hint">当前服务端不支持双标签，B 面信息仅保存在本机，尚未上传。升级服务端后，再次同步将自动补全；其他设备暂时只能通过 A 面识别。</string>
     <string name="rfid_dual_pending_hint">B 面绑定尚未获得服务端确认，信息已保存在本机。请再次同步；如提示标签冲突，请先核对绑定关系。</string>
     <string name="rfid_dual_unknown_hint">B 面信息已保存在本机，尚未确认上传状态。请连接服务端并同步；服务端支持双标签后会自动补全绑定。</string>
+    <string name="rfid_dual_clear_side_b">解除 B 面绑定</string>
+    <string name="rfid_dual_clear_side_b_confirm">仅保留 A 面标签 %1$s，并清除本机记录的 B 面绑定？</string>
 </resources>

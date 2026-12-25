@@ -12,6 +12,7 @@ import com.componentvault.android.model.InventorySortOption
 import com.componentvault.android.model.InventoryStockFilter
 import com.componentvault.android.model.OverviewUiState
 import com.componentvault.android.model.StockMovementRecord
+import com.componentvault.android.model.StorageLocationKind
 import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.model.officialRclSpecificationSummary
@@ -30,9 +31,26 @@ internal class InventoryStateProjector(
     private val activeComponents by lazy { components.filterNot { it.deleted } }
     private val lowStockComponentCount by lazy { activeComponents.count { it.isLowStock } }
     private val availableLocationIds by lazy {
-        locations.asSequence()
-            .filter(StorageLocationRecord::isSelectablePhysical)
+        val activeComponentIds = activeComponents.mapTo(mutableSetOf()) { it.id }
+        val activeStockLocationIds = buildSet {
+            activeComponents.forEach { if (it.location.isNotBlank()) add(it.location) }
+            allocations.forEach {
+                if (it.quantity > 0 && it.componentId in activeComponentIds && it.locationId.isNotBlank()) {
+                    add(it.locationId)
+                }
+            }
+        }
+        val registeredIds = locations.mapTo(mutableSetOf()) { it.id }
+        val eligibleLocations = locations.asSequence()
+            .filter { location ->
+                location.isSelectablePhysical ||
+                    (!location.deleted && location.kind == StorageLocationKind.NeedsReview && location.id in activeStockLocationIds)
+            }
             .map(StorageLocationRecord::id)
+        val legacyUnregistered = if (!warehouseFilter.hasTree) {
+            activeStockLocationIds.asSequence().filter { it !in registeredIds }
+        } else emptySequence()
+        (eligibleLocations + legacyUnregistered)
             .filter(String::isNotBlank)
             .distinct()
             .sortedBy { it.lowercase() }

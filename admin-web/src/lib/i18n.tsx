@@ -26,6 +26,7 @@ export const en = {
   "自动分类库位": "Package locations",
   "待核对库位": "Locations requiring review",
   "新建实物库位": "Create physical location",
+  "调拨": "Transfer",
   "购买金额依据": "Purchase amount basis",
   "商品总金额": "Product total",
   "购买单价": "Purchase unit price",

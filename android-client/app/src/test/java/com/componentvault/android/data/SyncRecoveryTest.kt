@@ -342,6 +342,98 @@ class SyncRecoveryTest {
         helper.close()
     }
 
+    @Test fun rfidBindingAndPullConflictDoesNotBlockOtherComponentsOrSpools(): Unit = runBlocking {
+        val localConflictTags = "[\"AABBCCDD\",\"11223344\"]"
+        val remoteConflictTags = "[\"AABBCCDD\",\"55667788\"]"
+        val pullBody = JSONObject()
+            .put("inventory_protocol", 1)
+            .put("cost_protocol", 1)
+            .put("typed_inventory_protocol", 1)
+            .put("sync_cursor", 12)
+            .put("server_time", inventoryTime)
+            .put("storage_locations", JSONArray().put(
+                JSONObject().put("id", "A").put("name", "Shelf A").put("updated_at", inventoryTime).put("deleted", false),
+            ))
+            .put("components", JSONArray().put(remoteComponent("pulled-comp", "C999", 4)))
+            .put("filament_inventory", JSONArray()
+                .put(
+                    JSONObject()
+                        .put("id", "spool-conflict")
+                        .put("brand", "Bambu Lab")
+                        .put("material", "PLA Basic")
+                        .put("color_name", "Black")
+                        .put("initial_weight_g", "1000")
+                        .put("remaining_weight_g", "500")
+                        .put("sku", "RFID:AABBCCDD")
+                        .put("rfid_tag_uids_json", remoteConflictTags)
+                        .put("updated_at", "2026-12-21T00:00:00Z")
+                        .put("deleted", false),
+                )
+                .put(
+                    JSONObject()
+                        .put("id", "spool-ok")
+                        .put("brand", "Bambu Lab")
+                        .put("material", "PETG")
+                        .put("color_name", "White")
+                        .put("initial_weight_g", "1000")
+                        .put("remaining_weight_g", "800")
+                        .put("sku", "RFID:99887766")
+                        .put("rfid_tag_uids_json", "[\"99887766\"]")
+                        .put("updated_at", "2026-12-21T00:00:00Z")
+                        .put("deleted", false),
+                ),
+            )
+            .toString()
+
+        withServer(
+            cancelBom = false,
+            requestCount = 7,
+            respond = { index, _ ->
+                when (index) {
+                    0 -> "200 OK" to JSONObject()
+                        .put("inventory_protocol", 1)
+                        .put("cost_protocol", 1)
+                        .put("typed_inventory_protocol", 1)
+                        .put("filament_rfid_protocol", 1)
+                        .put("bom_preset_protocol", 1)
+                        .put("photo_protocol", 1)
+                        .toString()
+                    1 -> "200 OK" to """{"server_id":"server","account_id":"account","role":"admin","inventory_scope":"admin:0"}"""
+                    2 -> "200 OK" to """{"accepted_components":0,"accepted_stock_movements":0}"""
+                    3 -> "409 Conflict" to """{"detail":"RFID B-side conflict on spool-conflict"}"""
+                    4 -> "200 OK" to pullBody
+                    5 -> "200 OK" to """{"bom_preset_protocol":1,"presets":[]}"""
+                    6 -> "200 OK" to """{"photo_protocol":1,"photos":[]}"""
+                    else -> null
+                }
+            },
+        ) { service, settings, _, _ ->
+            withDatabase { db ->
+                db.execSQL(
+                    """INSERT INTO filament_inventory(id,brand,material,color_name,initial_weight_g,remaining_weight_g,updated_at,sku,rfid_tag_uids_json)
+                        VALUES('spool-conflict','Bambu Lab','PLA Basic','Black','1000','750','2026-12-18T00:00:00Z','RFID:AABBCCDD',?)""",
+                    arrayOf(localConflictTags),
+                )
+            }
+            val result = service.runSync { settings }
+            assertFalse(result.isSuccess, "RFID conflict should keep overall run partial instead of reporting clean success")
+            assertEquals("Partial", preferences.getString(InventoryPreferenceKeys.SYNC_RUN_STATE, ""))
+            assertTrue(result.message.contains("RFID"), "Expected RFID conflict warning in: ${result.message}")
+            assertEquals(12L, preferences.getLong(InventoryPreferenceKeys.SYNC_CURSOR, -1))
+            withDatabase { db ->
+                // Non-conflicting component and spool were applied cleanly.
+                assertEquals(4, scalar(db, "SELECT quantity FROM components WHERE id = 'pulled-comp' AND deleted = 0"))
+                assertEquals(1, scalar(db, "SELECT COUNT(*) FROM filament_inventory WHERE id = 'spool-ok' AND remaining_weight_g = '800'"))
+                // Conflicting spool preserved its local B-side binding and local weight.
+                assertEquals(localConflictTags, FilamentRfidCompatibility.localBindings(db)["spool-conflict"])
+                db.rawQuery("SELECT remaining_weight_g FROM filament_inventory WHERE id = 'spool-conflict'", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals("750", c.getString(0))
+                }
+            }
+        }
+    }
+
     private fun withDatabase(block: (SQLiteDatabase) -> Unit) {
         val helper = InventoryDatabaseHelper(context)
         try { block(helper.writableDatabase) } finally { helper.close() }

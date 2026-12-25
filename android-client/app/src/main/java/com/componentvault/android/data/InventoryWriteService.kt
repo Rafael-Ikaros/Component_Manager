@@ -584,6 +584,8 @@ internal class InventoryWriteService(
         db: SQLiteDatabase,
         componentId: String,
         sources: Map<String, Int>,
+        reason: String = "",
+        destinationNotes: Map<String, String> = emptyMap(),
     ) {
         check(db.inTransaction())
         require(sources.isNotEmpty())
@@ -626,6 +628,25 @@ internal class InventoryWriteService(
             put("updated_at", now)
         }, "id = ?", arrayOf(componentId))
         enqueueEntity(db, "component", componentId, now)
+        if (reason.isNotBlank()) {
+            for ((location, quantity) in sources) {
+                val movementId = "move-${randomId()}"
+                db.insertOrThrow("stock_movements", null, ContentValues().apply {
+                    put("id", movementId)
+                    put("component_id", componentId)
+                    put("movement_type", "outbound")
+                    put("quantity", quantity)
+                    put("cost_amount", InventoryCost.amount(component.inventoryUnitCost, quantity))
+                    put("reason", reason)
+                    put("note", destinationNotes[location].orEmpty())
+                    put("location_id", location)
+                    put("happened_at", now)
+                    put("updated_at", now)
+                    put("deleted", 0)
+                })
+                enqueueEntity(db, "stock_movement", movementId, now)
+            }
+        }
     }
 
     private fun upsertComponent(

@@ -17,7 +17,7 @@
     <string name="stock_migration_shelf_summary">%1$s · %2$d SKUs · %3$d units</string>
     <string name="stock_migration_line">%1$s · %2$s × %3$d</string>
     <string name="stock_migration_confirm_title">Confirm inventory migration</string>
-    <string name="stock_migration_confirm_message">Transfer %2$d units from %1$d component locations to %3$s? Fully transferred items leave the active component list. Transfer history and stock in other locations are preserved.</string>
+    <string name="stock_migration_confirm_message">Transfer %2$d units from %1$d component locations to %3$s? Fully transferred items leave the active component list. Component cost valuation is not carried over to the parts warehouse. Transfer history and stock in other locations are preserved.</string>
     <string name="stock_migration_confirm">Move stock</string>
     <string name="stock_migration_finished">Moved %1$d units to the parts warehouse.</string>
     <string name="stock_migration_stale">Stock or the destination changed. Refresh the preview and review it again.</string>
