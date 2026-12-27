@@ -65,7 +65,7 @@ internal object WarehouseTreeRepository {
                parent.sort_order AS parent_order, leaf.sort_order AS leaf_order,
                (leaf.source_key LIKE 'parts-location:%' OR EXISTS (
                    SELECT 1 FROM typed_inventory_movements tm
-                   WHERE tm.inventory_type='misc' AND tm.destination_group_id=leaf.id
+                   WHERE tm.inventory_type='misc' AND tm.destination_group_id=leaf.id AND tm.deleted=0
                      AND tm.reason IN ('库存迁移助手','Inventory Migration Assistant')
                      AND tm.movement_type IN ('adjustment','inbound')
                )) AS from_migration
@@ -136,13 +136,18 @@ internal object WarehouseTreeRepository {
             }
         }
 
-    fun createMigratedPartsLocation(db: SQLiteDatabase, shelfId: String, name: String): String {
+    fun createMigratedPartsLocation(
+        db: SQLiteDatabase,
+        shelfId: String,
+        name: String,
+        beforeInsert: (String) -> Unit = {},
+    ): String {
         val key = PARTS_LOCATION_KEY_PREFIX + shelfId
         val existing = db.rawQuery(
             "SELECT id FROM inventory_groups WHERE parent_id=? AND source_key=? AND deleted=0 ORDER BY sort_order,id LIMIT 1",
             arrayOf(PARTS_ROOT_ID, key),
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        return existing ?: insertMiscGroup(db, PARTS_ROOT_ID, name, key)
+        return existing ?: insertMiscGroup(db, PARTS_ROOT_ID, name, key, beforeInsert)
     }
 
     /** Reads the component kind/package tree used by inventory filters. */
@@ -297,8 +302,15 @@ internal object WarehouseTreeRepository {
         return existing ?: insertMiscGroup(db, parentId, label)
     }
 
-    private fun insertMiscGroup(db: SQLiteDatabase, parentId: String, label: String, sourceKey: String? = null): String {
+    private fun insertMiscGroup(
+        db: SQLiteDatabase,
+        parentId: String,
+        label: String,
+        sourceKey: String? = null,
+        beforeInsert: (String) -> Unit = {},
+    ): String {
         val id = "warehouse-${randomId()}"
+        beforeInsert(id)
         val now = utcNow()
         db.insertOrThrow("inventory_groups", null, ContentValues().apply {
             put("id", id)

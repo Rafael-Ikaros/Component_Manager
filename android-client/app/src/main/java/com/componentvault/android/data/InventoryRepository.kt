@@ -217,15 +217,17 @@ class InventoryRepository(
                             .filter(String::isNotBlank).joinToString(" - ")
                     }
                 }
-                movement.copy(componentName = movement.componentName.trim().ifBlank { appContext.getString(if (movement.inventoryType == "filament") R.string.feature_filament_21 else R.string.feature_parts_23) },
-                    sourceWarehousePath = if (movement.movementType == "transfer") {
-                        movement.locationId?.let { id ->
+                fun transferPath(id: String?): String? =
+                    path(id) ?: if (movement.movementType == "transfer") {
+                        id?.let {
                             db.rawQuery("SELECT name FROM storage_locations WHERE id=?", arrayOf(id)).use {
                                 if (it.moveToFirst()) it.getString(0) else id
                             }
                         }
-                    } else path(movement.locationId),
-                    destinationWarehousePath = path(movement.destinationLocationId))
+                    } else null
+                movement.copy(componentName = movement.componentName.trim().ifBlank { appContext.getString(if (movement.inventoryType == "filament") R.string.feature_filament_21 else R.string.feature_parts_23) },
+                    sourceWarehousePath = transferPath(movement.locationId),
+                    destinationWarehousePath = transferPath(movement.destinationLocationId))
             }
             (componentItems + locatedTypedItems).sortedWith(
                 compareByDescending<StockMovementRecord> { it.happenedAt }.thenByDescending { it.updatedAt },

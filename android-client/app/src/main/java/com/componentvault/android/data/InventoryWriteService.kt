@@ -586,6 +586,7 @@ internal class InventoryWriteService(
         sources: Map<String, Int>,
         reason: String = "",
         destinationNotes: Map<String, String> = emptyMap(),
+        beforeMovementInsert: (String) -> Unit = {},
     ) {
         check(db.inTransaction())
         require(sources.isNotEmpty())
@@ -631,6 +632,7 @@ internal class InventoryWriteService(
         if (reason.isNotBlank()) {
             for ((location, quantity) in sources) {
                 val movementId = "move-${randomId()}"
+                beforeMovementInsert(movementId)
                 db.insertOrThrow("stock_movements", null, ContentValues().apply {
                     put("id", movementId)
                     put("component_id", componentId)
@@ -647,6 +649,54 @@ internal class InventoryWriteService(
                 enqueueEntity(db, "stock_movement", movementId, now)
             }
         }
+    }
+
+    internal fun receiveStockFromParts(
+        db: SQLiteDatabase,
+        componentId: String,
+        exists: Boolean,
+        sku: String,
+        name: String,
+        description: String?,
+        destinationId: String,
+        quantity: Int,
+        now: String,
+    ) {
+        check(db.inTransaction())
+        val component = if (exists) requireNotNull(getComponentById(db, componentId)) else null
+        val oldQuantity = component?.quantity ?: 0
+        val total = Math.addExact(oldQuantity, quantity)
+        val values = ContentValues().apply {
+            put("quantity", total)
+            put("location", if (oldQuantity > 0) requireNotNull(component).location else destinationId)
+            putNull("inventory_unit_cost")
+            put("updated_at", now)
+            put("deleted", 0)
+        }
+        if (component == null) {
+            values.put("id", componentId)
+            values.put("sku", sku)
+            values.put("name", name)
+            values.put("description", description)
+            values.put("category", "其他元件")
+            values.put("package_name", "未分类")
+            values.put("min_stock", 0)
+            db.insertOrThrow("components", null, values)
+        } else {
+            val allocated = db.rawQuery(
+                "SELECT 1 FROM component_allocations WHERE component_id=? LIMIT 1", arrayOf(componentId),
+            ).use { it.moveToFirst() }
+            if (!allocated && oldQuantity > 0) {
+                ensureStorageLocation(db, component.location, now)
+                setAllocationQuantity(db, componentId, component.location, oldQuantity)
+            }
+            verifyAllocationTotal(db, componentId, oldQuantity)
+            check(db.update("components", values, "id=?", arrayOf(componentId)) == 1)
+        }
+        val current = allocationQuantity(db, componentId, destinationId)
+        setAllocationQuantity(db, componentId, destinationId, Math.addExact(current, quantity))
+        verifyAllocationTotal(db, componentId, total)
+        enqueueEntity(db, "component", componentId, now)
     }
 
     private fun upsertComponent(
