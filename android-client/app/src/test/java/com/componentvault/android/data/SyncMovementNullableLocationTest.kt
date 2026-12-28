@@ -70,12 +70,12 @@ class SyncMovementNullableLocationTest {
 
     private fun applyPull(service: InventorySyncService, db: SQLiteDatabase, movements: List<JSONObject>) {
         val method = InventorySyncService::class.java.getDeclaredMethod("applyPullResponse",
-            SQLiteDatabase::class.java, JSONObject::class.java, List::class.java)
+            SQLiteDatabase::class.java, JSONObject::class.java, List::class.java, List::class.java)
         method.isAccessible = true
         db.beginTransaction()
         try {
             method.invoke(service, db, JSONObject().put("inventory_protocol", 1).put("cost_protocol", 1)
-                .put("stock_movements", JSONArray(movements)), emptyList<Any>())
+                .put("stock_movements", JSONArray(movements)), emptyList<Any>(), mutableListOf<String>())
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
