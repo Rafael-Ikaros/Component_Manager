@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import replace
+from urllib.error import URLError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -12,6 +13,8 @@ from ..auth import require_token, require_admin
 from ..config import Settings, get_settings
 from ..build_info import BUILD_REVISION, BUILD_VERSION
 from ..database import get_db
+from ..component_naming import suggest_component_name
+from .catalog_metadata import SKU as CATALOG_SKU, lookup_catalog
 from ..part_lookup import (
     LookupRequestError,
     RecognitionRulesRefreshError,
@@ -50,6 +53,7 @@ from .data import (
     load_admin_snapshot,
 )
 from .operations import (
+    AdminComponentNameRequired,
     AdminOperationConflict,
     AdminOperationNotFound,
     bulk_delete_components,
@@ -357,6 +361,38 @@ def post_storage_location(
         AdminStorageLocation,
         lambda: create_storage_location(connection, draft),
     )
+
+
+class ComponentNameDraft(BaseModel):
+    sku: str = Field(default="", max_length=120)
+    category: str = Field(min_length=1, max_length=120)
+    package_name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=32000)
+
+
+@router.post("/components/name-preview")
+def preview_component_name(draft: ComponentNameDraft, settings: Settings = Depends(get_settings)):
+    _require_web_inventory(settings)
+    description = draft.description
+    name = suggest_component_name(draft.category, draft.package_name, description)
+    sku = draft.sku.strip().upper()
+    if not name and CATALOG_SKU.fullmatch(sku):
+        try:
+            catalog = lookup_catalog(sku)
+        except (URLError, OSError, ValueError, TypeError, AttributeError):
+            catalog = None
+        if catalog:
+            additions = [
+                f"型号：{catalog['match_model']}" if catalog["match_model"] else "",
+                f"品牌：{catalog['match_brand']}" if catalog["match_brand"] else "",
+                *(f"参数：{key}：{value}" for key, value in catalog["parameters"].items()),
+                f"官方链接：{catalog['source_url']}",
+            ]
+            candidate = "\n".join(filter(None, [description.rstrip(), *additions]))
+            name = suggest_component_name(catalog["category"] or draft.category, draft.package_name, candidate)
+            if name:
+                description = candidate
+    return {"name": name, "description": description}
 
 
 @router.post(
@@ -690,6 +726,8 @@ def _require_web_inventory(settings: Settings) -> None:
 def _run_admin_operation(model, operation):
     try:
         return model.model_validate(operation())
+    except AdminComponentNameRequired as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except AdminOperationNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

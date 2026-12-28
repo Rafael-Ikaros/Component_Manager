@@ -438,7 +438,7 @@ class AdminComponentCreate(BaseModel):
 
     request_id: str = Field(min_length=8, max_length=120)
     sku: str = Field(min_length=1, max_length=120)
-    name: str = Field(min_length=1, max_length=4000)
+    name: str = Field(default="", max_length=4000)
     category: str = Field(min_length=1, max_length=120)
     package_name: str = Field(min_length=1, max_length=120)
     description: str | None = None
@@ -446,7 +446,12 @@ class AdminComponentCreate(BaseModel):
     location_id: str = Field(min_length=1, max_length=120)
     package_group_id: str | None = Field(default=None, min_length=1, max_length=120)
 
-    @field_validator("request_id", "sku", "name", "category", "package_name")
+    @field_validator("name")
+    @classmethod
+    def normalize_optional_name(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("request_id", "sku", "category", "package_name")
     @classmethod
     def normalize_required_text(cls, value: str) -> str:
         normalized = value.strip()

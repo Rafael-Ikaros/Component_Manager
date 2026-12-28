@@ -1,5 +1,6 @@
 package com.componentvault.android.data
 
+import com.componentvault.android.model.ImportComponentName
 import jxl.NumberCell
 import jxl.Sheet
 import jxl.Workbook
@@ -217,7 +218,9 @@ internal object LcscOrderWorkbookParser {
         return "order-" + digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun displayName(line: OrderLine): String = when {
+    private fun displayName(line: OrderLine): String = ImportComponentName.suggest(
+        line.category, line.packageName, line.model, line.brand, emptyMap(), line.productName,
+    ) ?: when {
         line.model.isBlank() -> line.productName
         line.brand.isBlank() || line.model.contains(line.brand, ignoreCase = true) -> line.model
         else -> "${line.brand} ${line.model}"

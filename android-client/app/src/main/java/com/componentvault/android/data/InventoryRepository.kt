@@ -71,6 +71,15 @@ class InventoryRepository(
     private val catalogService = InventoryImportCatalog(appContext, databaseHelper, preferences, syncService)
     private val writeService = InventoryWriteService(appContext, databaseHelper, catalogService)
     internal val stockMigration = StockMigrationService(appContext, writeService)
+    internal val brandSuffix = InventoryBrandSuffixService(databaseHelper, ::loadComponents, catalogService) {
+        listOf(
+            preferences.getString(InventoryPreferenceKeys.BOUND_SERVER_ID, ""),
+            preferences.getString(InventoryPreferenceKeys.BOUND_ACCOUNT_ID, ""),
+            preferences.getString(InventoryPreferenceKeys.BOUND_INVENTORY_SCOPE, ""),
+            preferences.getString(InventoryPreferenceKeys.SERVER_BASE_URL, ""),
+            preferences.all[InventoryPreferenceKeys.SYNC_CONFIG_GENERATION],
+        ).joinToString("\u001f")
+    }
 
     init {
         ensureDefaultSettings()

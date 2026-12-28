@@ -369,6 +369,12 @@ fun ComponentImportCandidate.withOfficialMetadata(
         else -> category
     }.orEmpty()
 
+    val suggestedName = if (fieldOrigins.name !in setOf(ComponentImportFieldOrigin.User, ComponentImportFieldOrigin.Learned) &&
+        (resolvedStoredModel == null || resolvedModel != null)) {
+        ImportComponentName.suggest(resolvedCategory, resolvedPackageName, resolvedModel, resolvedBrand,
+            metadata.parameters, metadata.description)
+    } else null
+
     val mergedNotes = buildList {
         addAll(ReferencePriceNotes.merge(notes, metadata.referencePrice))
         metadata.source?.let { addIfMissing("识别来源：$it") }
@@ -394,7 +400,7 @@ fun ComponentImportCandidate.withOfficialMetadata(
 
     return copy(
         sku = sku.ifBlank { metadata.sku?.takeIf { it.isNotBlank() }.orEmpty() },
-        name = resolvedName,
+        name = suggestedName ?: resolvedName,
         packageName = resolvedPackageName,
         category = resolvedCategory,
         model = resolvedStoredModel,
@@ -411,7 +417,7 @@ fun ComponentImportCandidate.withOfficialMetadata(
             } else {
                 fieldOrigins.sku
             },
-            name = if (resolvedName != name && officialCanonicalName != null) {
+            name = if (suggestedName != null || resolvedName != name && officialCanonicalName != null) {
                 metadataOrigin
             } else {
                 fieldOrigins.name

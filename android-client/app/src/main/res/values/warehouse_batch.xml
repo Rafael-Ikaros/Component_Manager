@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="warehouse_batch_title">Warehouse batch management</string>
+    <string name="warehouse_batch_hint">Migrate stock or update component names in batches</string>
+    <string name="brand_suffix_title">Append Chinese manufacturer names</string>
+    <string name="brand_suffix_hint">Append Chinese manufacturer names to existing resistor, capacitor and inductor names</string>
+    <string name="brand_suffix_instructions">Review existing passive-component names. Select the changes you want to apply. Custom names and uncertain records are skipped.</string>
+    <string name="brand_suffix_search">Search by SKU or name</string>
+    <string name="brand_suffix_lookup">Look up missing manufacturers</string>
+    <string name="brand_suffix_empty">No matching components.</string>
+    <string name="brand_suffix_clear">Deselect visible results</string>
+    <string name="brand_suffix_select">Select visible changes</string>
+    <string name="brand_suffix_catalog">Source: exact catalog SKU</string>
+    <string name="brand_suffix_stored">Source: saved manufacturer</string>
+    <string name="brand_suffix_already">Name already matches the selected rule</string>
+    <string name="brand_suffix_unknown">Chinese manufacturer could not be confirmed</string>
+    <string name="brand_suffix_manual">Name requires review</string>
+    <string name="brand_suffix_recent">Last rename batch</string>
+    <string name="brand_suffix_undo">Undo this change</string>
+    <string name="brand_suffix_undone">Name restored.</string>
+    <string name="brand_suffix_review">Review changes (%1$d)</string>
+    <string name="brand_suffix_confirm">Confirm rename</string>
+    <string name="brand_suffix_confirm_message">Update %1$d selected names and queue them for sync.</string>
+    <string name="brand_suffix_result">Updated %1$d. Review %2$d changed or conflicting records.</string>
+    <string name="brand_suffix_refresh_required">Refresh the preview and review the inventory before retrying.</string>
+    <string name="catalog_rename_title">Rename from catalog specs</string>
+    <string name="catalog_rename_hint">Rename from catalog specifications or append the Chinese manufacturer</string>
+    <string name="catalog_rename_instructions">Preview saved specifications or check exact catalog SKUs online. Supports passives, diodes, MOSFETs and single-color LEDs. Select and confirm changes before applying.</string>
+    <string name="catalog_rename_lookup">Look up catalog and preview names</string>
+    <string name="catalog_rename_stored">Source: saved specifications</string>
+    <string name="catalog_rename_individual">Review this possibly edited or learned name before selecting it individually.</string>
+    <string name="catalog_rename_no_specs">Insufficient specifications</string>
+</resources>
