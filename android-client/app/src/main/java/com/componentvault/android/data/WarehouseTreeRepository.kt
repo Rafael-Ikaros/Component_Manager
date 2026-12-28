@@ -45,7 +45,7 @@ internal object WarehouseTreeRepository {
         val path: String,
     )
 
-    data class PartsLocation(val group: GroupOption, val fromMigration: Boolean)
+    data class WarehouseLocation(val group: GroupOption, val fromMigration: Boolean, val hasStock: Boolean)
 
     /** Returns category parents and the parts root when it has direct locations. */
     fun parentOptions(db: SQLiteDatabase, rootId: String): List<Pair<String, String>> = db.rawQuery(
@@ -87,13 +87,32 @@ internal object WarehouseTreeRepository {
     fun options(db: SQLiteDatabase, rootId: String): List<GroupOption> =
         readLocations(db, "root_id=?", rootId).map { it.group }
 
-    fun partsLocations(db: SQLiteDatabase): List<PartsLocation> =
-        readLocations(db, "root_id=?", PARTS_ROOT_ID, includeOrigin = true)
+    fun locations(db: SQLiteDatabase, rootId: String): List<WarehouseLocation> =
+        readLocations(
+            db, "root_id=?", rootId,
+            includeOrigin = rootId == PARTS_ROOT_ID,
+            includeFilamentStock = rootId == FILAMENT_ROOT_ID,
+        )
 
-    fun renamePartsLocation(db: SQLiteDatabase, id: String, name: String) {
+    fun renameTypedLocation(db: SQLiteDatabase, rootId: String, id: String, name: String) {
         val now = utcNow()
         db.execSQL("UPDATE inventory_groups SET name=?,updated_at=? WHERE id=?", arrayOf(name, now, id))
+        if (rootId == FILAMENT_ROOT_ID) updateFilamentMaterial(db, id, name, now)
         enqueueEntity(db, "inventory_group", id, now)
+    }
+
+    fun updateFilamentMaterial(db: SQLiteDatabase, id: String, name: String, now: String) {
+        val itemIds = db.rawQuery(
+            "SELECT id FROM filament_inventory WHERE deleted=0 AND group_id=?",
+            arrayOf(id),
+        ).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+        db.execSQL(
+            "UPDATE filament_inventory SET material=?,updated_at=? WHERE deleted=0 AND group_id=?",
+            arrayOf(name, now, id),
+        )
+        itemIds.forEach { enqueueEntity(db, "filament", it, now) }
     }
 
     fun deleteUnusedGroup(db: SQLiteDatabase, id: String): Boolean {
@@ -117,10 +136,15 @@ internal object WarehouseTreeRepository {
         predicate: String,
         value: String,
         includeOrigin: Boolean = false,
-    ): List<PartsLocation> =
-        db.rawQuery(
+        includeFilamentStock: Boolean = false,
+    ): List<WarehouseLocation> {
+        val hasStock = if (includeFilamentStock) {
+            """id IN (SELECT group_id FROM filament_inventory
+                WHERE deleted=0 AND CAST(remaining_weight_g AS REAL)>0)"""
+        } else "1"
+        return db.rawQuery(
             "SELECT id,group_parent,parent_name,leaf_name,root_id,root_name," +
-                (if (includeOrigin) "from_migration" else "0") + " FROM ($GROUP_OPTIONS_SQL) " +
+                (if (includeOrigin) "from_migration" else "0") + ",$hasStock FROM ($GROUP_OPTIONS_SQL) " +
                 "WHERE $predicate ORDER BY parent_order,parent_name COLLATE NOCASE,leaf_order,leaf_name COLLATE NOCASE,id",
             arrayOf(value),
         ).use { cursor ->
@@ -131,10 +155,15 @@ internal object WarehouseTreeRepository {
                     val leaf = cursor.getString(3)
                     val root = cursor.getString(5)
                     val path = if (parentId == cursor.getString(4)) "$root / $leaf" else "$root / $parent / $leaf"
-                    add(PartsLocation(GroupOption(cursor.getString(0), parentId, parent, leaf, path), cursor.getInt(6) != 0))
+                    add(WarehouseLocation(
+                        GroupOption(cursor.getString(0), parentId, parent, leaf, path),
+                        fromMigration = cursor.getInt(6) != 0,
+                        hasStock = cursor.getInt(7) != 0,
+                    ))
                 }
             }
         }
+    }
 
     fun createMigratedPartsLocation(db: SQLiteDatabase, shelfId: String, name: String): String {
         val key = PARTS_LOCATION_KEY_PREFIX + shelfId

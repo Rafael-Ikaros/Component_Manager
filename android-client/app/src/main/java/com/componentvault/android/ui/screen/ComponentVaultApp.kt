@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.componentvault.android.data.ComponentImportParser
 import com.componentvault.android.data.LabelPrintQueueCodec
 import com.componentvault.android.data.LocationQrCodec
+import com.componentvault.android.data.WarehouseTreeRepository
 import com.componentvault.android.model.ComponentDraft
 import com.componentvault.android.model.ComponentRecord
 import com.componentvault.android.model.ComponentImportCandidate
@@ -480,8 +481,12 @@ internal fun ComponentVaultApp(
             }
 
             storageLocationsVisible && !labelPrintVisible -> {
+                val includeFilament = uiState.appPreferences.enableFilamentInventory
+                val selectedWarehousePage = warehouseManagementPage.takeUnless {
+                    it == WarehouseManagementPage.Filament && !includeFilament
+                } ?: WarehouseManagementPage.Components
                 val tabs: @Composable (Boolean) -> Unit = { enabled ->
-                    WarehouseManagementTabs(warehouseManagementPage, enabled) { warehouseManagementPage = it }
+                    WarehouseManagementTabs(selectedWarehousePage, enabled, includeFilament) { warehouseManagementPage = it }
                 }
                 val dismiss = {
                     storageLocationsVisible = false
@@ -495,19 +500,21 @@ internal fun ComponentVaultApp(
                     labelPrintFromToolPicker = false
                     labelPrintVisible = true
                 }
-                if (warehouseManagementPage == WarehouseManagementPage.Tree) {
+                if (selectedWarehousePage == WarehouseManagementPage.Tree) {
                     shellStateHolder.SaveableStateProvider("storage-locations") {
                         WarehouseTreeScreen(
                             onDismiss = dismiss,
                             onInventoryChanged = viewModel::refresh,
-                            includeFilament = uiState.appPreferences.enableFilamentInventory,
+                            includeFilament = includeFilament,
                             tabs = tabs,
                             onPrintLabel = printGroupLabel,
                         )
                     }
-                } else if (warehouseManagementPage == WarehouseManagementPage.Parts) {
-                    shellStateHolder.SaveableStateProvider("parts-locations") {
-                        PartsLocationsScreen(
+                } else if (selectedWarehousePage == WarehouseManagementPage.Parts || selectedWarehousePage == WarehouseManagementPage.Filament) {
+                    val isFilament = selectedWarehousePage == WarehouseManagementPage.Filament
+                    shellStateHolder.SaveableStateProvider(if (isFilament) "filament-locations" else "parts-locations") {
+                        TypedWarehouseLocationsScreen(
+                            rootId = if (isFilament) WarehouseTreeRepository.FILAMENT_ROOT_ID else WarehouseTreeRepository.PARTS_ROOT_ID,
                             onDismiss = dismiss,
                             tabs = tabs,
                             onPrintLabel = printGroupLabel,

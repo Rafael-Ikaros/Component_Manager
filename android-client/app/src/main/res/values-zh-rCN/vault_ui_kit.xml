@@ -25,6 +25,11 @@
     <string name="warehouse_management_storage_tab">元件仓位</string>
     <string name="warehouse_management_parts_tab">零件仓位</string>
     <string name="warehouse_management_parts_empty">暂无零件仓位。</string>
+    <string name="warehouse_management_filament_tab">耗材仓位</string>
+    <string name="warehouse_management_filament_empty">暂无存有耗材的仓位。</string>
+    <string name="warehouse_locations_show_all">显示所有项目</string>
+    <string name="warehouse_location_no_stock">无库存</string>
+    <string name="warehouse_locations_select_category">选择分类</string>
     <string name="warehouse_management_tree_tab">仓库树</string>
     <string name="warehouse_tree_expand">展开分类</string>
     <string name="warehouse_tree_collapse">收起分类</string>

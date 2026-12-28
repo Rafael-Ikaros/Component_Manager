@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,6 +80,7 @@ private data class WarehouseNode(
 internal enum class WarehouseManagementPage(val label: Int) {
     Components(R.string.warehouse_management_storage_tab),
     Parts(R.string.warehouse_management_parts_tab),
+    Filament(R.string.warehouse_management_filament_tab),
     Tree(R.string.warehouse_management_tree_tab),
 }
 
@@ -86,6 +88,7 @@ internal enum class WarehouseManagementPage(val label: Int) {
 internal fun WarehouseManagementTabs(
     selectedPage: WarehouseManagementPage,
     enabled: Boolean,
+    includeFilament: Boolean = false,
     onSelectPage: (WarehouseManagementPage) -> Unit,
 ) {
     Row(
@@ -93,19 +96,26 @@ internal fun WarehouseManagementTabs(
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        WarehouseManagementPage.entries.forEach { page ->
-            WarehouseTabPill(stringResource(page.label), page == selectedPage, enabled) { onSelectPage(page) }
+        WarehouseManagementPage.entries.filter { includeFilament || it != WarehouseManagementPage.Filament }.forEach { page ->
+            WarehouseTabPill(stringResource(page.label), page == selectedPage, enabled, compact = includeFilament) {
+                onSelectPage(page)
+            }
         }
     }
 }
 
 @Composable
-private fun WarehouseTabPill(label: String, isSelected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun WarehouseTabPill(label: String, isSelected: Boolean, enabled: Boolean, compact: Boolean, onClick: () -> Unit) {
     val modifier = Modifier.heightIn(min = 48.dp).semantics { selected = isSelected }
+    val padding = if (compact) PaddingValues(horizontal = 12.dp, vertical = 8.dp) else ButtonDefaults.ContentPadding
     if (isSelected) {
-        Button(onClick = onClick, modifier = modifier, enabled = enabled, shape = CircleShape) { Text(label) }
+        Button(onClick = onClick, modifier = modifier, enabled = enabled, shape = CircleShape, contentPadding = padding) {
+            Text(label)
+        }
     } else {
-        OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled, shape = CircleShape) { Text(label) }
+        OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled, shape = CircleShape, contentPadding = padding) {
+            Text(label)
+        }
     }
 }
 
@@ -410,15 +420,7 @@ internal fun WarehouseTreeScreen(
                                 // assigned to this leaf, while preserving their brand.
                                 existing.type == "misc" && rootId == WarehouseTreeRepository.FILAMENT_ROOT_ID &&
                                     parent?.parentId == WarehouseTreeRepository.FILAMENT_ROOT_ID -> {
-                                    val ids = changedIds(
-                                        "SELECT id FROM filament_inventory WHERE deleted=0 AND group_id=?",
-                                        arrayOf(existing.id),
-                                    )
-                                    db.execSQL(
-                                        "UPDATE filament_inventory SET material=?,updated_at=? WHERE deleted=0 AND group_id=?",
-                                        arrayOf(newName, now, existing.id),
-                                    )
-                                    ids.forEach { enqueueEntity(db, "filament", it, now) }
+                                    WarehouseTreeRepository.updateFilamentMaterial(db, existing.id, newName, now)
                                 }
                             }
                             enqueueEntity(db, "inventory_group", existing.id, now)
