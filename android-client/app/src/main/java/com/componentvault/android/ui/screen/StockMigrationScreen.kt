@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
+import com.componentvault.android.data.StockMigrationDirection
 import com.componentvault.android.data.StockMigrationPreview
 import com.componentvault.android.data.StockMigrationService
 import kotlinx.coroutines.CancellationException
@@ -62,28 +63,32 @@ internal fun StockMigrationUpgradeDialog(
 }
 
 @Composable
-internal fun StockMigrationScreen(service: StockMigrationService, onDismiss: () -> Unit, onMigrated: (String) -> Unit) {
+internal fun StockMigrationScreen(service: StockMigrationService, onDismiss: () -> Unit, onInventoryChanged: () -> Unit) {
     val scope = rememberCoroutineScope()
     val text = rememberFeatureText()
     var preview by remember { mutableStateOf<StockMigrationPreview?>(null) }
     var refreshing by remember { mutableIntStateOf(0) }
+    var direction by rememberSaveable { mutableStateOf(StockMigrationDirection.ToParts) }
+    var directionMenu by remember { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var destinationId by rememberSaveable { mutableStateOf<String?>(null) }
     var destinationMenu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var confirmUndo by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var status by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = preview?.shelves.orEmpty().filter { it.id in selectedIds }
     val destination = preview?.destinations.orEmpty().firstOrNull { it.id == destinationId }
     val quantity = selected.sumOf { it.quantity }
     val perShelfDestination = stringResource(R.string.stock_migration_destination_by_shelf)
     val destinationLabel = destination?.path ?: perShelfDestination
 
-    LaunchedEffect(service, refreshing) {
+    LaunchedEffect(service, direction, refreshing) {
         preview = null
         error = null
         try {
-            preview = service.preview().also { fresh ->
+            preview = service.preview(direction).also { fresh ->
                 selectedIds = selectedIds.filter { id -> fresh.shelves.any { it.id == id } }
                 if (fresh.destinations.none { it.id == destinationId }) destinationId = null
             }
@@ -112,10 +117,39 @@ internal fun StockMigrationScreen(service: StockMigrationService, onDismiss: () 
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item { Text(stringResource(R.string.stock_migration_instructions)) }
+            item {
+                Text(stringResource(R.string.stock_migration_direction), style = MaterialTheme.typography.labelLarge)
+                Box {
+                    OutlinedButton(onClick = { directionMenu = true }, enabled = !busy) {
+                        Text(stringResource(direction.label))
+                    }
+                    DropdownMenu(expanded = directionMenu, onDismissRequest = { directionMenu = false }) {
+                        StockMigrationDirection.entries.forEach { option ->
+                            DropdownMenuItem(text = { Text(stringResource(option.label)) }, onClick = {
+                                directionMenu = false
+                                if (direction != option) {
+                                    preview = null
+                                    selectedIds = emptyList()
+                                    destinationId = null
+                                    direction = option
+                                }
+                            })
+                        }
+                    }
+                }
+            }
+            status?.let { message -> item { Text(message) } }
+            preview?.undo?.let {
+                item {
+                    OutlinedButton(onClick = { confirmUndo = true }, enabled = !busy) {
+                        Text(stringResource(R.string.stock_migration_undo))
+                    }
+                }
+            }
             error?.let { failure ->
                 item {
                     Text(failure, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { refreshing++ }) { Text(stringResource(R.string.stock_migration_reload)) }
+                    TextButton(onClick = { refreshing++ }, enabled = !busy) { Text(stringResource(R.string.stock_migration_reload)) }
                 }
             }
             val snapshot = preview
@@ -169,8 +203,8 @@ internal fun StockMigrationScreen(service: StockMigrationService, onDismiss: () 
                     item { Text(stringResource(R.string.stock_migration_preview), style = MaterialTheme.typography.titleMedium) }
                     selected.forEach { shelf ->
                         item { Text(shelf.name, style = MaterialTheme.typography.labelLarge) }
-                        items(shelf.lines, key = { line -> shelf.id to line.componentId }) { line ->
-                            Text(stringResource(R.string.stock_migration_line, line.name, line.sku, line.quantity))
+                        items(shelf.lines, key = { line -> "${shelf.id}:${line.itemId}" }) { line ->
+                            Text(stringResource(R.string.stock_migration_line, line.name, line.sku, line.quantity, line.unit))
                         }
                     }
                 }
@@ -181,7 +215,16 @@ internal fun StockMigrationScreen(service: StockMigrationService, onDismiss: () 
     if (confirm) AlertDialog(
         onDismissRequest = { if (!busy) confirm = false },
         title = { Text(stringResource(R.string.stock_migration_confirm_title)) },
-        text = { Text(stringResource(R.string.stock_migration_confirm_message, selected.size, quantity, destinationLabel)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.stock_migration_confirm_message, selected.size, quantity, destinationLabel))
+                if (direction == StockMigrationDirection.ToComponents) {
+                    Text(stringResource(R.string.stock_migration_confirm_to_components))
+                } else {
+                    Text(stringResource(R.string.stock_migration_confirm_to_parts))
+                }
+            }
+        },
         confirmButton = {
             Button(enabled = !busy, onClick = {
                 if (busy) return@Button
@@ -190,9 +233,13 @@ internal fun StockMigrationScreen(service: StockMigrationService, onDismiss: () 
                     try {
                         val moved = service.migrate(
                             selected, destination,
-                            text.get(R.string.stock_migration_title),
+                            text.get(R.string.stock_migration_title), direction = direction,
                         )
-                        onMigrated(text.get(R.string.stock_migration_finished, moved))
+                        status = text.get(R.string.stock_migration_finished, moved)
+                        selectedIds = emptyList()
+                        preview = null
+                        refreshing++
+                        onInventoryChanged()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
@@ -208,4 +255,44 @@ internal fun StockMigrationScreen(service: StockMigrationService, onDismiss: () 
             TextButton(enabled = !busy, onClick = { confirm = false }) { Text(stringResource(R.string.action_cancel)) }
         },
     )
+
+    val receipt = preview?.undo
+    if (confirmUndo && receipt != null) AlertDialog(
+        onDismissRequest = { if (!busy) confirmUndo = false },
+        title = { Text(stringResource(R.string.stock_migration_undo)) },
+        text = { Text(stringResource(R.string.stock_migration_undo_confirm, receipt.quantity)) },
+        confirmButton = {
+            Button(enabled = !busy, onClick = {
+                if (busy) return@Button
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        val restored = service.undo(receipt)
+                        status = text.get(R.string.stock_migration_undone, restored)
+                        selectedIds = emptyList()
+                        preview = null
+                        refreshing++
+                        onInventoryChanged()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = failure.message ?: text.get(R.string.stock_migration_failed)
+                    } finally {
+                        busy = false
+                        confirmUndo = false
+                    }
+                }
+            }) { Text(stringResource(R.string.stock_migration_undo_button)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { confirmUndo = false }, enabled = !busy) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
 }
+
+private val StockMigrationDirection.label: Int
+    get() = when (this) {
+        StockMigrationDirection.ToParts -> R.string.stock_migration_to_parts
+        StockMigrationDirection.ToComponents -> R.string.stock_migration_to_components
+    }

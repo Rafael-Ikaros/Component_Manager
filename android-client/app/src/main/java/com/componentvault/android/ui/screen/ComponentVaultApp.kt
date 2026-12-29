@@ -543,11 +543,7 @@ internal fun ComponentVaultApp(
             stockMigrationVisible -> StockMigrationScreen(
                 service = viewModel.stockMigration,
                 onDismiss = { stockMigrationVisible = false },
-                onMigrated = { message ->
-                    stockMigrationVisible = false
-                    viewModel.refresh()
-                    scope.launch { snackbarHostState.showSnackbar(message) }
-                },
+                onInventoryChanged = viewModel::refresh,
             )
 
             syncConflictReviewVisible -> InventoryConflictReviewScreen(
