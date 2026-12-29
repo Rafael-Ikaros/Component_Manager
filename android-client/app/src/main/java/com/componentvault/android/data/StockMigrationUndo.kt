@@ -4,11 +4,15 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Captures stock, allocations and migration receipts that must be restored together. */
 internal class StockMigrationUndo(private val db: SQLiteDatabase) {
     enum class Entity(val table: String, val syncType: String?, val columns: List<String>) {
-        Component("components", "component", listOf("sku", "quantity", "location", "inventory_unit_cost")),
+        Component("components", "component", listOf("sku", "quantity", "location", "inventory_unit_cost", "description")),
         Part("misc_inventory", "misc_item", listOf("quantity", "group_id", "description", "image_url")),
         ComponentMovement("stock_movements", "stock_movement", emptyList()),
         Movement("typed_inventory_movements", "typed_inventory_movement", emptyList()),
@@ -56,7 +60,7 @@ internal class StockMigrationUndo(private val db: SQLiteDatabase) {
                 }
             }
 
-            val now = utcNow()
+            val now = nextTimestampAfter(changes)
             // Restore inventories before checking whether auto-created locations are still in use.
             for (index in (0 until changes.length()).reversed()) {
                 val change = changes.getJSONObject(index)
@@ -97,7 +101,9 @@ internal class StockMigrationUndo(private val db: SQLiteDatabase) {
                         val priorQuantity = before?.getInt("quantity") ?: 0
                         val after = change.getJSONObject("after")
                         val location = if (priorQuantity > 0) requireNotNull(before).getString("location")
-                            else after.getJSONObject("allocations").keys().next()
+                            else after.getJSONObject("allocations").keys().let { keys ->
+                                if (keys.hasNext()) keys.next() else after.getString("location")
+                            }
                         setAllocationQuantity(db, id, location, priorQuantity)
                     } else {
                         for (location in allocations.keys()) {
@@ -107,6 +113,21 @@ internal class StockMigrationUndo(private val db: SQLiteDatabase) {
                 }
                 entity.syncType?.let { enqueueEntity(db, it, id, now) }
             }
+        }
+
+        private val timestampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+            .withLocale(Locale.US).withZone(ZoneOffset.UTC)
+
+        private fun nextTimestampAfter(changes: JSONArray): String {
+            var latest = Instant.parse(utcNow())
+            for (index in 0 until changes.length()) {
+                val afterUpdated = changes.getJSONObject(index).getJSONObject("after").optString("updated_at")
+                val parsed = runCatching { Instant.parse(afterUpdated) }.getOrNull()
+                if (parsed != null && !latest.isAfter(parsed)) {
+                    latest = parsed.plusMillis(1)
+                }
+            }
+            return timestampFormatter.format(latest)
         }
 
         private fun snapshot(db: SQLiteDatabase, entity: Entity, id: String): JSONObject? {

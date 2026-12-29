@@ -661,8 +661,14 @@ internal class InventoryWriteService(
         destinationId: String,
         quantity: Int,
         now: String,
+        reason: String = "",
+        movementNote: String = "",
+        photoMarker: String? = null,
+        beforeMovementInsert: (String) -> Unit = {},
     ) {
         check(db.inTransaction())
+        require(quantity > 0) { "Migration quantity must be positive." }
+        val normalizedName = name.trim().ifBlank { sku }.take(4000)
         val component = if (exists) requireNotNull(getComponentById(db, componentId)) else null
         val oldQuantity = component?.quantity ?: 0
         val total = Math.addExact(oldQuantity, quantity)
@@ -676,7 +682,7 @@ internal class InventoryWriteService(
         if (component == null) {
             values.put("id", componentId)
             values.put("sku", sku)
-            values.put("name", name)
+            values.put("name", normalizedName)
             values.put("description", description)
             values.put("category", "其他元件")
             values.put("package_name", "未分类")
@@ -691,12 +697,35 @@ internal class InventoryWriteService(
                 setAllocationQuantity(db, componentId, component.location, oldQuantity)
             }
             verifyAllocationTotal(db, componentId, oldQuantity)
+            if (!photoMarker.isNullOrBlank() && component.description.lines().none { it.trim() == photoMarker }) {
+                val existingDesc = component.description.trimEnd()
+                values.put("description", if (existingDesc.isBlank()) photoMarker else "$existingDesc\n$photoMarker")
+            }
             check(db.update("components", values, "id=?", arrayOf(componentId)) == 1)
         }
         val current = allocationQuantity(db, componentId, destinationId)
         setAllocationQuantity(db, componentId, destinationId, Math.addExact(current, quantity))
         verifyAllocationTotal(db, componentId, total)
         enqueueEntity(db, "component", componentId, now)
+        if (reason.isNotBlank()) {
+            val movementId = "move-${randomId()}"
+            beforeMovementInsert(movementId)
+            db.insertOrThrow("stock_movements", null, ContentValues().apply {
+                put("id", movementId)
+                put("component_id", componentId)
+                put("movement_type", "inbound")
+                put("quantity", quantity)
+                putNull("purchase_amount")
+                putNull("cost_amount")
+                put("reason", reason)
+                put("note", movementNote)
+                put("location_id", destinationId)
+                put("happened_at", now)
+                put("updated_at", now)
+                put("deleted", 0)
+            })
+            enqueueEntity(db, "stock_movement", movementId, now)
+        }
     }
 
     private fun upsertComponent(

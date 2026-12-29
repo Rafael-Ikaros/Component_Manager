@@ -30,6 +30,7 @@ internal data class StockMigrationLine(
     val updatedAt: String,
     val legacyStock: Boolean = false,
     val unit: String = "件",
+    val imageUrl: String? = null,
 )
 
 internal data class StockMigrationShelf(
@@ -222,16 +223,17 @@ internal class StockMigrationService(
         val groups = WarehouseTreeRepository.options(db, WarehouseTreeRepository.PARTS_ROOT_ID).associateBy { it.id }
         val stock = linkedMapOf<String, MutableList<StockMigrationLine>>()
         db.rawQuery(
-            """SELECT id, sku, name, description, quantity, updated_at, group_id, unit FROM misc_inventory
+            """SELECT id, sku, name, description, image_url, quantity, updated_at, group_id, unit FROM misc_inventory
                WHERE deleted=0 AND quantity>0 AND group_id IS NOT NULL ORDER BY name COLLATE NOCASE, id""",
             null,
         ).use {
             while (it.moveToNext()) {
-                val groupId = it.getString(6)
+                val groupId = it.getString(7)
                 if (groupId !in groups) continue
                 stock.getOrPut(groupId) { mutableListOf() }.add(StockMigrationLine(
                     itemId = it.getString(0), sku = it.getString(1).orEmpty(), name = it.getString(2),
-                    description = it.getString(3), quantity = it.getInt(4), updatedAt = it.getString(5), unit = it.getString(7),
+                    description = it.getString(3), quantity = it.getInt(5), updatedAt = it.getString(6),
+                    unit = it.getString(8), imageUrl = if (it.isNull(4)) null else it.getString(4),
                 ))
             }
         }
@@ -315,6 +317,13 @@ internal class StockMigrationService(
         return cleaned to imageMarker
     }
 
+    private fun mergePhotoMarker(description: String?, imageUrl: String?): String? {
+        val raw = description?.trimEnd()?.takeIf(String::isNotBlank)
+        val marker = imageUrl?.trim()?.takeIf { LOCAL_PHOTO_MARKER.matches(it) } ?: return raw
+        if (raw != null && raw.lines().any { it.trim() == marker }) return raw
+        return if (raw == null) marker else "$raw\n$marker"
+    }
+
     private fun transferToComponents(db: SQLiteDatabase, portion: MigrationPortion, reason: String, undo: StockMigrationUndo) {
         val line = portion.line
         check(line.unit.trim().lowercase() in pieceUnits) {
@@ -330,9 +339,22 @@ internal class StockMigrationService(
         undo.watch(Entity.Component, componentId)
         undo.watch(Entity.Part, line.itemId)
         val now = utcNow()
+        val photoMarker = line.imageUrl?.trim()?.takeIf { LOCAL_PHOTO_MARKER.matches(it) }
+        val mergedDescription = mergePhotoMarker(line.description, photoMarker)
         writeService.receiveStockFromParts(
-            db, componentId, existingId != null, sku, line.name, line.description,
-            portion.destinationId, line.quantity, now,
+            db = db,
+            componentId = componentId,
+            exists = existingId != null,
+            sku = sku,
+            name = line.name,
+            description = mergedDescription,
+            destinationId = portion.destinationId,
+            quantity = line.quantity,
+            now = now,
+            reason = reason,
+            movementNote = line.itemId,
+            photoMarker = photoMarker,
+            beforeMovementInsert = { undo.watch(Entity.ComponentMovement, it) },
         )
         check(db.update("misc_inventory", ContentValues().apply {
             put("quantity", 0)
@@ -376,6 +398,7 @@ internal class StockMigrationService(
             put("id", id)
             put("name", shelf.locationName().take(200))
             put("updated_at", utcNow())
+            put("deleted", 0)
         })
         return id
     }

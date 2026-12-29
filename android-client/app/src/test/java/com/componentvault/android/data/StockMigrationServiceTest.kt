@@ -198,4 +198,156 @@ class StockMigrationServiceTest {
         }
         assertNull(db.rawQuery("SELECT id FROM components WHERE deleted = 0", null).use { if (it.moveToFirst()) it.getString(0) else null })
     }
+
+    @Test
+    fun migratePartsToComponentsPreservesPhotoRecordsInboundAndUndoRestoresCleanly() = withService { helper, service ->
+        val db = helper.writableDatabase
+        ensureStorageLocation(db, "SHELF-C", now)
+        db.execSQL("UPDATE storage_locations SET name = 'C 货架' WHERE id = 'SHELF-C'")
+        val photoSha = "b".repeat(64)
+        val photoMarker = "本地图片：$photoSha.jpg"
+
+        db.insertOrThrow("inventory_groups", null, ContentValues().apply {
+            put("id", "misc-cat-hw")
+            put("inventory_type", "misc")
+            put("parent_id", WarehouseTreeRepository.PARTS_ROOT_ID)
+            put("name", "五金")
+            put("source", "custom")
+            put("sort_order", 0)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+        db.insertOrThrow("inventory_groups", null, ContentValues().apply {
+            put("id", "misc-bin-1")
+            put("inventory_type", "misc")
+            put("parent_id", "misc-cat-hw")
+            put("name", "一号盒")
+            put("source", "custom")
+            put("sort_order", 0)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+        db.insertOrThrow("misc_inventory", null, ContentValues().apply {
+            put("id", "part-photo-1")
+            put("sku", "NUT-M3")
+            put("name", "  M3 螺母  ")
+            put("description", "304 不锈钢")
+            put("image_url", photoMarker)
+            put("group_id", "misc-bin-1")
+            put("unit", "件")
+            put("quantity", 15)
+            put("min_stock", 0)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+
+        val preview = service.preview(StockMigrationDirection.ToComponents)
+        val shelf = preview.shelves.single { it.id == "misc-bin-1" }
+        val destination = preview.destinations.single { it.id == "SHELF-C" }
+        assertEquals(photoMarker, shelf.lines.single().imageUrl)
+
+        assertEquals(15L, service.migrate(listOf(shelf), destination, "库存迁移助手", StockMigrationDirection.ToComponents))
+
+        var createdComponentId = ""
+        db.rawQuery("SELECT id, name, description, quantity, deleted FROM components WHERE sku = 'NUT-M3'", null).use { c ->
+            assertEquals(1, c.count)
+            assertTrue(c.moveToFirst())
+            createdComponentId = c.getString(0)
+            assertEquals("M3 螺母", c.getString(1))
+            assertEquals("304 不锈钢\n$photoMarker", c.getString(2))
+            assertEquals(15, c.getInt(3))
+            assertEquals(0, c.getInt(4))
+        }
+        var inboundMovementId = ""
+        db.rawQuery(
+            "SELECT id, movement_type, quantity, location_id, reason, note, deleted FROM stock_movements WHERE component_id = ?",
+            arrayOf(createdComponentId),
+        ).use { c ->
+            assertEquals(1, c.count)
+            assertTrue(c.moveToFirst())
+            inboundMovementId = c.getString(0)
+            assertEquals("inbound", c.getString(1))
+            assertEquals(15, c.getInt(2))
+            assertEquals("SHELF-C", c.getString(3))
+            assertEquals("库存迁移助手", c.getString(4))
+            assertEquals("part-photo-1", c.getString(5))
+            assertEquals(0, c.getInt(6))
+        }
+        db.rawQuery("SELECT quantity, deleted FROM misc_inventory WHERE id = 'part-photo-1'", null).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+            assertEquals(1, c.getInt(1))
+        }
+
+        // Undo must restore the part, tombstone the new component, AND tombstone the inbound movement with no residual active rows.
+        val afterPreview = service.preview(StockMigrationDirection.ToComponents)
+        val receipt = requireNotNull(afterPreview.undo)
+        assertEquals(15L, service.undo(receipt))
+
+        db.rawQuery("SELECT quantity, deleted, image_url FROM misc_inventory WHERE id = 'part-photo-1'", null).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(15, c.getInt(0))
+            assertEquals(0, c.getInt(1))
+            assertEquals(photoMarker, c.getString(2))
+        }
+        db.rawQuery("SELECT quantity, deleted FROM components WHERE id = ?", arrayOf(createdComponentId)).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+            assertEquals(1, c.getInt(1))
+        }
+        db.rawQuery("SELECT deleted FROM stock_movements WHERE id = ?", arrayOf(inboundMovementId)).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+        db.rawQuery(
+            "SELECT COUNT(*) FROM sync_queue WHERE entity_type = 'stock_movement' AND entity_id = ?",
+            arrayOf(inboundMovementId),
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+        assertNull(service.preview(StockMigrationDirection.ToComponents).undo)
+    }
+
+    @Test
+    fun undoAdvancesTimestampPastFutureAfterUpdatedAtForLwwSync() = withService { helper, service ->
+        val db = helper.writableDatabase
+        ensureStorageLocation(db, "SHELF-F", now)
+        db.execSQL("UPDATE storage_locations SET name = 'F 货架' WHERE id = 'SHELF-F'")
+        db.insertOrThrow("components", null, ContentValues().apply {
+            put("id", "comp-future")
+            put("sku", "RES-FUT")
+            put("name", "未来时钟测试")
+            put("category", "电阻")
+            put("package_name", "0603")
+            put("location", "SHELF-F")
+            put("quantity", 4)
+            put("min_stock", 0)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+        setAllocationQuantity(db, "comp-future", "SHELF-F", 4)
+
+        val preview = service.preview(StockMigrationDirection.ToParts)
+        service.migrate(listOf(preview.shelves.single()), null, "库存迁移助手", StockMigrationDirection.ToParts)
+
+        // Simulate a future-skewed updated_at in both DB and undo snapshot's after state.
+        val futureTs = "2099-01-01T00:00:00.500Z"
+        val currentAfter = db.rawQuery("SELECT updated_at FROM components WHERE id = 'comp-future'", null).use {
+            it.moveToFirst(); it.getString(0)
+        }
+        db.execSQL("UPDATE components SET updated_at = ? WHERE id = 'comp-future'", arrayOf(futureTs))
+        db.execSQL(
+            "UPDATE inventory_undo SET payload = REPLACE(payload, ?, ?) WHERE feature = ?",
+            arrayOf(currentAfter, futureTs, StockMigrationUndo.FEATURE),
+        )
+
+        val receipt = requireNotNull(service.preview(StockMigrationDirection.ToParts).undo)
+        assertEquals(4L, service.undo(receipt))
+
+        val restoredUpdatedAt = db.rawQuery("SELECT updated_at FROM components WHERE id = 'comp-future'", null).use {
+            it.moveToFirst(); it.getString(0)
+        }
+        assertTrue(restoredUpdatedAt > futureTs, "Undo updated_at ($restoredUpdatedAt) must exceed $futureTs for LWW sync")
+    }
 }

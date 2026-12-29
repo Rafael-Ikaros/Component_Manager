@@ -131,6 +131,8 @@ internal fun StockMigrationScreen(service: StockMigrationService, onDismiss: () 
                                     preview = null
                                     selectedIds = emptyList()
                                     destinationId = null
+                                    status = null
+                                    error = null
                                     direction = option
                                 }
                             })
