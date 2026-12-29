@@ -95,9 +95,11 @@ internal object WarehouseTreeRepository {
         )
 
     fun renameTypedLocation(db: SQLiteDatabase, rootId: String, id: String, name: String) {
+        val label = name.trim()
+        require(label.isNotBlank() && label.length <= 200) { "分类名称不能为空。" }
         val now = utcNow()
-        db.execSQL("UPDATE inventory_groups SET name=?,updated_at=? WHERE id=?", arrayOf(name, now, id))
-        if (rootId == FILAMENT_ROOT_ID) updateFilamentMaterial(db, id, name, now)
+        db.execSQL("UPDATE inventory_groups SET name=?,updated_at=? WHERE id=?", arrayOf(label, now, id))
+        if (rootId == FILAMENT_ROOT_ID) updateFilamentMaterial(db, id, label, now)
         enqueueEntity(db, "inventory_group", id, now)
     }
 
@@ -139,13 +141,13 @@ internal object WarehouseTreeRepository {
         includeFilamentStock: Boolean = false,
     ): List<WarehouseLocation> {
         val hasStock = if (includeFilamentStock) {
-            """id IN (SELECT group_id FROM filament_inventory
-                WHERE deleted=0 AND CAST(remaining_weight_g AS REAL)>0)"""
+            """EXISTS (SELECT 1 FROM filament_inventory f
+                WHERE f.group_id=g.id AND f.deleted=0 AND CAST(f.remaining_weight_g AS REAL)>0)"""
         } else "1"
         return db.rawQuery(
-            "SELECT id,group_parent,parent_name,leaf_name,root_id,root_name," +
-                (if (includeOrigin) "from_migration" else "0") + ",$hasStock FROM ($GROUP_OPTIONS_SQL) " +
-                "WHERE $predicate ORDER BY parent_order,parent_name COLLATE NOCASE,leaf_order,leaf_name COLLATE NOCASE,id",
+            "SELECT g.id,g.group_parent,g.parent_name,g.leaf_name,g.root_id,g.root_name," +
+                (if (includeOrigin) "g.from_migration" else "0") + ",$hasStock FROM ($GROUP_OPTIONS_SQL) g " +
+                "WHERE $predicate ORDER BY g.parent_order,g.parent_name COLLATE NOCASE,g.leaf_order,g.leaf_name COLLATE NOCASE,g.id",
             arrayOf(value),
         ).use { cursor ->
             buildList {

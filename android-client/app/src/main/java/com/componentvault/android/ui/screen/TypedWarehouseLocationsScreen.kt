@@ -118,7 +118,10 @@ internal fun TypedWarehouseLocationsScreen(
             parents = warehouseParents,
             onDismiss = { creating = false },
             onSave = { parentName, name, complete ->
-                mutate(complete) { db ->
+                mutate({ result ->
+                    if (result.isSuccess && isFilament) showAll = true
+                    complete(result)
+                }) { db ->
                     val parentId = WarehouseTreeRepository.createMiscGroup(db, rootId, rootId, parentName)
                     WarehouseTreeRepository.createMiscGroup(db, rootId, parentId, name)
                 }
