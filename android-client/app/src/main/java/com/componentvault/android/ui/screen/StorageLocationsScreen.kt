@@ -30,6 +30,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,8 +53,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.componentvault.android.R
@@ -78,6 +82,7 @@ internal fun StorageLocationsScreen(
         onPrintLabel = { id -> byId[id]?.let(onPrintLabel) },
         tabs = tabs,
         allowCreate = true,
+        emptyTitle = R.string.locations_empty_title,
     )
 }
 
@@ -86,6 +91,8 @@ internal data class WarehouseLocationRow(
     val name: String,
     val supporting: String?,
     val fromMigration: Boolean = false,
+    val parentId: String? = null,
+    val hasStock: Boolean = true,
 )
 
 @Composable
@@ -97,6 +104,11 @@ internal fun WarehouseLocationsScreen(
     onPrintLabel: (String) -> Unit,
     tabs: @Composable (Boolean) -> Unit,
     allowCreate: Boolean = false,
+    groupByParent: Boolean = false,
+    allParents: List<Pair<String, String>> = emptyList(),
+    emptyTitle: Int,
+    onAddLocation: (() -> Unit)? = null,
+    headerActions: @Composable (Boolean) -> Unit = {},
 ) {
     var editor by remember { mutableStateOf<LocationEditor?>(null) }
     var deleteTarget by remember { mutableStateOf<WarehouseLocationRow?>(null) }
@@ -105,6 +117,7 @@ internal fun WarehouseLocationsScreen(
     var busy by remember { mutableStateOf(false) }
     var revealedId by remember { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
+    var expandedParents by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     val listState = rememberLazyListState()
     val matchingLocations = remember(locations, search) {
@@ -114,6 +127,13 @@ internal fun WarehouseLocationsScreen(
                 it.supporting?.contains(query, ignoreCase = true) == true
         }
     }
+    val locationsByParent = if (groupByParent) matchingLocations.groupBy { requireNotNull(it.parentId) } else emptyMap()
+    val visibleParents = if (allParents.isEmpty()) {
+        locationsByParent.map { (id, children) -> id to children.first().supporting.orEmpty() }
+    } else {
+        allParents.filter { (id, name) -> id in locationsByParent || name.contains(search.trim(), ignoreCase = true) }
+    }
+    val stockedParentIds = locations.orEmpty().filter { it.hasStock }.mapNotNull { it.parentId }.toSet()
     val value = editor
     if (value != null) {
         LocationEditorPage(
@@ -143,82 +163,52 @@ internal fun WarehouseLocationsScreen(
             navigationEnabled = !busy,
             headerTopPadding = 8.dp,
             belowHeader = { tabs(!busy) },
-            headerActions = {
-                if (allowCreate) Button(
-                    onClick = { operationMessage = ""; editor = LocationEditor() },
-                    enabled = !busy,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("locations_add"),
-                    shape = RoundedCornerShape(15.dp),
-                ) { Text(stringResource(R.string.locations_add)) }
-            },
+            headerActions = { headerActions(!busy) },
         ) { padding ->
-            Column(
-                Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
-                    .padding(horizontal = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (!locations.isNullOrEmpty()) {
-                    SettingsTextField(
-                        value = search,
-                        onValueChange = {
-                            search = it
-                            revealedId = null
-                            listState.requestScrollToItem(0)
-                        },
-                        label = { Text(stringResource(R.string.v2_locations_search)) },
-                        singleLine = true,
-                        enabled = !busy,
-                        modifier = Modifier.testTag("locations_search"),
-                        trailingIcon = if (search.isNotEmpty()) {
-                            {
-                                IconButton(onClick = {
-                                    search = ""
-                                    revealedId = null
-                                    listState.requestScrollToItem(0)
-                                }, enabled = !busy) {
-                                    Icon(painterResource(R.drawable.v2_x), stringResource(R.string.v2_locations_clear_search),
-                                        modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        } else null,
-                    )
-                }
-                if (operationMessage.isNotBlank()) {
-                    Text(
-                        operationMessage,
-                        color = if (operationFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.testTag("locations_operation_message")
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("locations_list"),
-                    state = listState,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            val showAdd = allowCreate || onAddLocation != null
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (locations != null && matchingLocations.isEmpty()) {
-                        item {
-                            Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    stringResource(when {
-                                        locations.isNotEmpty() -> R.string.v2_locations_no_matches
-                                        allowCreate -> R.string.locations_empty_title
-                                        else -> R.string.warehouse_management_parts_empty
-                                    }),
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                                if (allowCreate && locations.isEmpty()) {
-                                    Text(stringResource(R.string.locations_empty_description),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!locations.isNullOrEmpty() || allParents.isNotEmpty()) {
+                        SettingsTextField(
+                            value = search,
+                            onValueChange = {
+                                search = it
+                                revealedId = null
+                                listState.requestScrollToItem(0)
+                            },
+                            label = { Text(stringResource(R.string.v2_locations_search)) },
+                            singleLine = true,
+                            enabled = !busy,
+                            modifier = Modifier.testTag("locations_search"),
+                            trailingIcon = if (search.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = {
+                                        search = ""
+                                        revealedId = null
+                                        listState.requestScrollToItem(0)
+                                    }, enabled = !busy) {
+                                        Icon(painterResource(R.drawable.v2_x), stringResource(R.string.v2_locations_clear_search),
+                                            modifier = Modifier.size(18.dp))
+                                    }
                                 }
-                            }
-                        }
+                            } else null,
+                        )
                     }
-                    items(matchingLocations, key = { it.id }) { location ->
+                    if (operationMessage.isNotBlank()) {
+                        Text(
+                            operationMessage,
+                            color = if (operationFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.testTag("locations_operation_message")
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    val locationContent: @Composable (WarehouseLocationRow) -> Unit = { location ->
                         WarehouseLocationCard(
-                            location = location,
+                            location = if (groupByParent) location.copy(supporting = null) else location,
                             enabled = !busy,
                             revealed = revealedId == location.id,
                             onReveal = { open ->
@@ -237,6 +227,72 @@ internal fun WarehouseLocationsScreen(
                             },
                         )
                     }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("locations_list"),
+                        state = listState,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = if (showAdd) 88.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (locations != null && matchingLocations.isEmpty() && visibleParents.isEmpty()) {
+                            item {
+                                Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        stringResource(
+                                            if (locations.isNotEmpty() || allParents.isNotEmpty()) {
+                                                R.string.v2_locations_no_matches
+                                            } else emptyTitle,
+                                        ),
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    if (allowCreate && locations.isEmpty()) {
+                                        Text(stringResource(R.string.locations_empty_description),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        if (groupByParent) {
+                            visibleParents.forEach { (parentId, parentName) ->
+                                val children = locationsByParent[parentId].orEmpty()
+                                val searching = search.isNotBlank()
+                                val expanded = searching || parentId in expandedParents
+                                item(key = "parent_$parentId") {
+                                    WarehouseLocationParent(
+                                        name = parentName,
+                                        expanded = expanded,
+                                        hasChildren = children.isNotEmpty(),
+                                        enabled = !busy && !searching && children.isNotEmpty(),
+                                        hasStock = parentId in stockedParentIds,
+                                        onToggle = {
+                                            revealedId = null
+                                            expandedParents = if (expanded) expandedParents - parentId else expandedParents + parentId
+                                        },
+                                    )
+                                }
+                                if (expanded) {
+                                    items(children, key = { it.id }) { location ->
+                                        Box(Modifier.padding(start = 12.dp)) { locationContent(location) }
+                                    }
+                                }
+                            }
+                        } else {
+                            items(matchingLocations, key = { it.id }) { location -> locationContent(location) }
+                        }
+                    }
+                }
+                if (showAdd && !busy) {
+                    val colors = MaterialTheme.colorScheme
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            operationMessage = ""
+                            if (allowCreate) editor = LocationEditor() else onAddLocation?.invoke()
+                        },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("locations_add"),
+                        icon = { Icon(painterResource(R.drawable.v2_plus), contentDescription = null) },
+                        text = { Text(stringResource(R.string.locations_add)) },
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    )
                 }
             }
         }
@@ -271,6 +327,42 @@ internal fun WarehouseLocationsScreen(
 }
 
 @Composable
+private fun WarehouseLocationParent(
+    name: String,
+    expanded: Boolean,
+    hasChildren: Boolean,
+    enabled: Boolean,
+    hasStock: Boolean,
+    onToggle: () -> Unit,
+) {
+    val expandLabel = stringResource(if (expanded) R.string.warehouse_tree_collapse else R.string.warehouse_tree_expand)
+    val emptyLabel = stringResource(R.string.warehouse_location_no_stock)
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (hasStock) colors.onSurface else colors.onSurfaceVariant
+    VaultCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = expandLabel, onClick = onToggle)
+                .semantics { if (!hasStock) stateDescription = emptyLabel }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(18.dp)) {
+                if (hasChildren) {
+                    Icon(
+                        painterResource(if (expanded) R.drawable.v2_chevron_down else R.drawable.v2_chevron_right),
+                        contentDescription = null,
+                        tint = foreground,
+                    )
+                }
+            }
+            Text(name, style = MaterialTheme.typography.titleSmall, color = foreground)
+        }
+    }
+}
+
+@Composable
 private fun WarehouseLocationCard(
     location: WarehouseLocationRow,
     enabled: Boolean,
@@ -299,6 +391,8 @@ private fun WarehouseLocationCard(
     val cornerRadius = 14.dp
     val shape = RoundedCornerShape(cornerRadius)
     val colors = MaterialTheme.colorScheme
+    val foreground = if (location.hasStock) colors.onSurface else colors.onSurfaceVariant
+    val emptyLabel = stringResource(R.string.warehouse_location_no_stock)
     val deleteLabel = stringResource(R.string.action_delete)
     val label = rememberFeatureText().get(R.string.feature_label_418)
 
@@ -342,13 +436,14 @@ private fun WarehouseLocationCard(
                     Modifier.weight(1f).heightIn(min = 56.dp).testTag("locations_edit_${location.id}")
                         .clickable(enabled = enabled, onClick = onEdit)
                         .semantics {
+                            if (!location.hasStock) stateDescription = emptyLabel
                             if (enabled) customActions = listOf(CustomAccessibilityAction(deleteLabel) { onDelete(); true })
                         }.padding(horizontal = 4.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(location.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(location.name, style = MaterialTheme.typography.bodyLarge, color = foreground)
                         location.supporting?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
@@ -358,9 +453,14 @@ private fun WarehouseLocationCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Icon(painterResource(R.drawable.v2_chevron_right), null, Modifier.size(16.dp))
+                    Icon(painterResource(R.drawable.v2_chevron_right), null, Modifier.size(16.dp), tint = foreground)
                 }
-                TextButton(onClick = onPrint, enabled = enabled, modifier = Modifier.testTag("locations_print_${location.id}")) {
+                TextButton(
+                    onClick = onPrint,
+                    enabled = enabled,
+                    modifier = Modifier.testTag("locations_print_${location.id}"),
+                    colors = ButtonDefaults.textButtonColors(contentColor = if (location.hasStock) colors.primary else foreground),
+                ) {
                     Text(label)
                 }
             }

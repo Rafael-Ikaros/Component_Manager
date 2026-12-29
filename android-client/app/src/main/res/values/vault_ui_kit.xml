@@ -25,6 +25,11 @@
     <string name="warehouse_management_storage_tab">Component locations</string>
     <string name="warehouse_management_parts_tab">Parts locations</string>
     <string name="warehouse_management_parts_empty">No parts locations yet.</string>
+    <string name="warehouse_management_filament_tab">Filament locations</string>
+    <string name="warehouse_management_filament_empty">No locations have filament stock.</string>
+    <string name="warehouse_locations_show_all">Show all locations</string>
+    <string name="warehouse_location_no_stock">No stock</string>
+    <string name="warehouse_locations_select_category">Select category</string>
     <string name="warehouse_management_tree_tab">Warehouse tree</string>
     <string name="warehouse_tree_expand">Expand category</string>
     <string name="warehouse_tree_collapse">Collapse category</string>
