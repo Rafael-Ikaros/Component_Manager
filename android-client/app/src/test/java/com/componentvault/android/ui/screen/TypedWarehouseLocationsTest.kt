@@ -5,11 +5,14 @@ import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.componentvault.android.R
 import com.componentvault.android.data.InventoryDatabaseHelper
@@ -195,15 +198,22 @@ class TypedWarehouseLocationsTest {
             }
         }
 
+        val emptyText = composeRule.activity.getString(R.string.warehouse_management_filament_empty)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(emptyText).fetchSemanticsNodes().isNotEmpty()
+        }
+
         composeRule.onNodeWithTag("locations_add").performClick()
-        composeRule.onNodeWithTag("typed_location_parent_name").performTextInput("Bambu")
+        composeRule.onNodeWithTag("typed_location_parent_name").performTextInput("CustomBrand")
         composeRule.onNodeWithTag("typed_location_name").performTextInput("PETG-HF")
         composeRule.onNodeWithText(composeRule.activity.getString(R.string.action_save)).performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Bambu").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("locations_search").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Bambu").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("locations_list").performScrollToNode(hasText("CustomBrand"))
+        composeRule.onNodeWithText("CustomBrand").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("locations_list").performScrollToNode(hasText("PETG-HF"))
         composeRule.onNodeWithText("PETG-HF").assertIsDisplayed()
     }
 }

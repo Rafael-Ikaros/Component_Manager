@@ -74,21 +74,20 @@ def test_merge_catalog_description_is_idempotent():
 
 
 def test_name_preview_route_respects_permissions_and_is_idempotent(tmp_path: Path, monkeypatch):
-    disabled = _client(tmp_path, monkeypatch, enabled=False)
-    blocked = disabled.post(
-        "/admin-api/components/name-preview",
-        headers=HEADERS,
-        json={"sku": "C25804", "category": "电阻", "package_name": "0603", "description": ""},
-    )
-    assert blocked.status_code == 403
+    with _client(tmp_path, monkeypatch, enabled=False) as disabled:
+        blocked = disabled.post(
+            "/admin-api/components/name-preview",
+            headers=HEADERS,
+            json={"sku": "C25804", "category": "电阻", "package_name": "0603", "description": ""},
+        )
+        assert blocked.status_code == 403
 
-    unauth = disabled.post(
-        "/admin-api/components/name-preview",
-        json={"sku": "C25804", "category": "电阻", "package_name": "0603", "description": ""},
-    )
-    assert unauth.status_code == 401
+        unauth = disabled.post(
+            "/admin-api/components/name-preview",
+            json={"sku": "C25804", "category": "电阻", "package_name": "0603", "description": ""},
+        )
+        assert unauth.status_code == 401
 
-    client = _client(tmp_path, monkeypatch, enabled=True)
     calls = 0
 
     def fake_lookup(sku: str):
@@ -104,73 +103,74 @@ def test_name_preview_route_respects_permissions_and_is_idempotent(tmp_path: Pat
         }
 
     monkeypatch.setattr(admin_api, "lookup_catalog", fake_lookup)
-    first = client.post(
-        "/admin-api/components/name-preview",
-        headers=HEADERS,
-        json={
-            "sku": "C25804",
-            "category": "电阻",
-            "package_name": "0603",
-            "description": "型号：0603WAF1002T5E",
-        },
-    )
-    assert first.status_code == 200
-    body = first.json()
-    assert body["name"] == "10kΩ ±1% 0603 厚声"
-    assert calls == 1
-    assert body["description"].count("型号：") == 1
-    assert body["description"].count("品牌：UNI-ROYAL") == 1
+    with _client(tmp_path, monkeypatch, enabled=True) as client:
+        first = client.post(
+            "/admin-api/components/name-preview",
+            headers=HEADERS,
+            json={
+                "sku": "C25804",
+                "category": "电阻",
+                "package_name": "0603",
+                "description": "型号：0603WAF1002T5E",
+            },
+        )
+        assert first.status_code == 200
+        body = first.json()
+        assert body["name"] == "10kΩ ±1% 0603 厚声"
+        assert calls == 1
+        assert body["description"].count("型号：") == 1
+        assert body["description"].count("品牌：UNI-ROYAL") == 1
 
-    second = client.post(
-        "/admin-api/components/name-preview",
-        headers=HEADERS,
-        json={
-            "sku": "C25804",
-            "category": "电阻",
-            "package_name": "0603",
-            "description": body["description"],
-        },
-    )
-    assert second.status_code == 200
-    assert second.json() == body
-    assert calls == 1
+        second = client.post(
+            "/admin-api/components/name-preview",
+            headers=HEADERS,
+            json={
+                "sku": "C25804",
+                "category": "电阻",
+                "package_name": "0603",
+                "description": body["description"],
+            },
+        )
+        assert second.status_code == 200
+        assert second.json() == body
+        assert calls == 1
 
-    # Creating component with empty name auto-suggests when specs exist, or returns 422 when insufficient.
-    assert client.post(
-        "/admin-api/storage-locations",
-        headers=HEADERS,
-        json={"request_id": "loc-naming-001", "id": "A1", "name": "Shelf A1"},
-    ).status_code == 201
+        # Creating component with empty name auto-suggests when specs exist, or returns 422 when insufficient.
+        assert client.post(
+            "/admin-api/storage-locations",
+            headers=HEADERS,
+            json={"request_id": "loc-naming-001", "id": "A1", "name": "Shelf A1"},
+        ).status_code == 201
 
-    created = client.post(
-        "/admin-api/components",
-        headers=HEADERS,
-        json={
-            "request_id": "cmp-naming-001",
-            "sku": "C25804",
-            "name": "",
-            "category": "电阻",
-            "package_name": "0603",
-            "description": body["description"],
-            "min_stock": 0,
-            "location_id": "A1",
-        },
-    )
-    assert created.status_code == 201
-    assert created.json()["name"] == "10kΩ ±1% 0603 厚声"
+        created = client.post(
+            "/admin-api/components",
+            headers=HEADERS,
+            json={
+                "request_id": "cmp-naming-001",
+                "sku": "C25804",
+                "name": "",
+                "category": "电阻",
+                "package_name": "0603",
+                "description": body["description"],
+                "min_stock": 0,
+                "location_id": "A1",
+            },
+        )
+        assert created.status_code == 201
+        assert created.json()["name"] == "10kΩ ±1% 0603 厚声"
 
-    missing = client.post(
-        "/admin-api/components",
-        headers=HEADERS,
-        json={
-            "request_id": "cmp-naming-002",
-            "sku": "NO-SPECS-001",
-            "name": "",
-            "category": "电阻",
-            "package_name": "0603",
-            "description": "no specs here",
-            "min_stock": 0,
-            "location_id": "A1",
-        },
-    )
-    assert missing.status_code == 422
+        missing = client.post(
+            "/admin-api/components",
+            headers=HEADERS,
+            json={
+                "request_id": "cmp-naming-002",
+                "sku": "NO-SPECS-001",
+                "name": "",
+                "category": "电阻",
+                "package_name": "0603",
+                "description": "no specs here",
+                "min_stock": 0,
+                "location_id": "A1",
+            },
+        )
+        assert missing.status_code == 422

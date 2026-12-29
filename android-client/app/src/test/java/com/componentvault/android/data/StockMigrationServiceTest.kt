@@ -331,15 +331,24 @@ class StockMigrationServiceTest {
         val preview = service.preview(StockMigrationDirection.ToParts)
         service.migrate(listOf(preview.shelves.single()), null, "库存迁移助手", StockMigrationDirection.ToParts)
 
-        // Simulate a future-skewed updated_at in both DB and undo snapshot's after state.
+        // Simulate a future-skewed updated_at on the component row and its matching undo snapshot entry.
         val futureTs = "2099-01-01T00:00:00.500Z"
-        val currentAfter = db.rawQuery("SELECT updated_at FROM components WHERE id = 'comp-future'", null).use {
-            it.moveToFirst(); it.getString(0)
-        }
         db.execSQL("UPDATE components SET updated_at = ? WHERE id = 'comp-future'", arrayOf(futureTs))
+        val rawPayload = db.rawQuery(
+            "SELECT payload FROM inventory_undo WHERE feature = ?",
+            arrayOf(StockMigrationUndo.FEATURE),
+        ).use { it.moveToFirst(); it.getString(0) }
+        val payloadJson = org.json.JSONObject(rawPayload)
+        val changes = payloadJson.getJSONArray("changes")
+        for (i in 0 until changes.length()) {
+            val entry = changes.getJSONObject(i)
+            if (entry.getString("entity") == "Component" && entry.getString("id") == "comp-future") {
+                entry.getJSONObject("after").put("updated_at", futureTs)
+            }
+        }
         db.execSQL(
-            "UPDATE inventory_undo SET payload = REPLACE(payload, ?, ?) WHERE feature = ?",
-            arrayOf(currentAfter, futureTs, StockMigrationUndo.FEATURE),
+            "UPDATE inventory_undo SET payload = ? WHERE feature = ?",
+            arrayOf(payloadJson.toString(), StockMigrationUndo.FEATURE),
         )
 
         val receipt = requireNotNull(service.preview(StockMigrationDirection.ToParts).undo)

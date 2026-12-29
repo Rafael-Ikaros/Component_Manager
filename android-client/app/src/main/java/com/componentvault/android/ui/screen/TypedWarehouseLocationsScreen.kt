@@ -58,6 +58,7 @@ internal fun TypedWarehouseLocationsScreen(
     val scope = rememberCoroutineScope()
     var locations by remember(rootId) { mutableStateOf<List<WarehouseTreeRepository.WarehouseLocation>?>(null) }
     var warehouseParents by remember(rootId) { mutableStateOf(emptyList<Pair<String, String>>()) }
+    var mutationRevision by remember(rootId) { mutableStateOf(0) }
     var showAll by rememberSaveable { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var creating by rememberSaveable { mutableStateOf(false) }
@@ -68,6 +69,7 @@ internal fun TypedWarehouseLocationsScreen(
             WarehouseTreeRepository.parentOptions(db, rootId).filter { it.first != rootId }
 
     LaunchedEffect(context, rootId) {
+        val startRevision = mutationRevision
         val (loadedLocations, loadedParents) = withContext(Dispatchers.IO) {
             val helper = InventoryDatabaseHelper(context)
             try {
@@ -76,13 +78,16 @@ internal fun TypedWarehouseLocationsScreen(
                 helper.close()
             }
         }
-        locations = loadedLocations
-        warehouseParents = loadedParents
+        if (mutationRevision == startRevision) {
+            locations = loadedLocations
+            warehouseParents = loadedParents
+        }
     }
 
     fun mutate(complete: (OperationResult) -> Unit, action: (SQLiteDatabase) -> Unit) {
         val failure = text.get(R.string.feature_warehouse_tree_operation_failed_414)
         val success = text.get(R.string.feature_warehouse_tree_updated_413)
+        val revision = ++mutationRevision
         scope.launch {
             try {
                 val (loadedLocations, loadedParents) = withContext(Dispatchers.IO) {
@@ -100,8 +105,10 @@ internal fun TypedWarehouseLocationsScreen(
                         helper.close()
                     }
                 }
-                locations = loadedLocations
-                warehouseParents = loadedParents
+                if (mutationRevision == revision) {
+                    locations = loadedLocations
+                    warehouseParents = loadedParents
+                }
                 onInventoryChanged()
                 complete(OperationResult(true, success))
             } catch (cancelled: CancellationException) {
