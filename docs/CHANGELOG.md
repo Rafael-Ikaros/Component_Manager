@@ -17,6 +17,31 @@ bump: patch
 
 <!-- Add unreleased notes below this line. -->
 
+## [0.8.0-dev.13] - 2026-12-29
+
+本版为开发预发布（Android APK、Web 静态包与单容器 Docker `dev` 镜像），整合 PR #41、#42、#43 三项功能更新，并完成跨 PR 冲突整合、审核问题加固与回归测试；正式版与 Docker 正式渠道保持原版本。
+
+### 双向库存迁移与撤销（PR #41 及加固）
+
+- **支持双向迁移与操作撤销**：Android 迁移助手支持元件库 ↔ 零件库双向迁移，并引入 `InventoryUndoJournal` / `StockMigrationUndo` 记录与撤销迁移变更；切换迁移方向时清空旧状态与错误提示，自动创建的库位显式写入 `deleted = 0`。
+- **图片、流水与 LWW 同步保护**：零件 → 元件反向迁移时同步保留 `misc_inventory.image_url` 中的本地图片标记（并入元件 `description` 与撤销快照）；`receiveStockFromParts` 增加正数校验、名称 `trim`/4000 字符上限截断，并补记入队 `inbound` `stock_movements` 流水（纳入撤销追踪）；撤销时间戳严格推进至 `utcNow()` 与全部 `after.updated_at` 之后，避免同步 LWW 覆盖失效；既有正向迁移、`shouldOfferUpgrade()` 空货架守卫与 `outbound` 流水完整保留。
+
+### 统一元件规格命名与批量改名（PR #42 及加固）
+
+- **双端命名规则统一**：新增服务端 `component_naming.py` 与 Android `ImportComponentName.kt` / `InventoryBrandSuffixService.kt`，在 Web 管理台与 Android 批量维护中支持按目录规格与品牌后缀统一命名；补齐 `uni-royal` / `guangdong hottech` / `sunlord` 映射、`制造商`/`manufacturer` 备注识别，双端统一规格归一化（`+/-`、`μ`、`KΩ`）与 4000 字符长度上限。
+- **幂等预览与批量操作防重入**：`merge_catalog_description` 使 `POST /admin-api/components/name-preview` 重复调用不再重复拼接元数据；目录模式优先合入商城参数并以别名感知方式回填旧参数；批量改名弹窗补齐 `!busy` 防重入保护、应用内取消文案与即时刷新回调；`BatchJlcInboundScreen` 缓存键统一归一化。
+
+### 耗材仓位分页与统一新增库位入口（PR #43 及加固）
+
+- **仓位分页与入口统一**：新增 `TypedWarehouseLocationsScreen` 替换 `PartsLocationsScreen`，支持耗材仓位分页展示与统一新增库位入口，全仓无残留旧页面引用；合并三方冲突时统一 `SyncMovementNullableLocationTest` 反射签名为 `MutableList::class.java`。
+- **可见性与并发加固**：新建空耗材仓位成功后自动开启 `showAll = true` 确保新仓位立即可见；增加 `mutationRevision` 版本号守卫避免初始异步读取覆盖写入结果；`renameTypedLocation` 增加去空白与长度校验，`readLocations` 的 `hasStock` 改用 `EXISTS` 关联查询。
+
+### 验证
+
+- **Server**：`pytest` 全量通过（`287 passed, 0 failed, 0 skipped`，含新增 `test_component_naming.py` 3/3）。
+- **Admin-Web**：`npm test`（`46/46` 通过）与 `npm run build`（`tsc --noEmit && vite build`）通过。
+- **Android**：12 个受影响及新增测试套件共 `91/91` 通过（含 `SyncMovementNullableLocationTest`、`StockMigrationServiceTest`、`InventoryBrandSuffixServiceTest`、`TypedWarehouseLocationsTest`），`:app:assembleDebug` 构建通过；真机验收与公网商城联调待预发布产物下发后进行。
+
 ## [0.8.0-dev.12] - 2026-12-26
 
 本版为开发预发布（Android APK、Web 静态包与单容器 Docker `dev` 镜像），包含 PR #40 引入的双面 RFID 耗材管理、实物库位隔离与库存迁移助手，以及针对 PR #40 审计出的 7 项高/中危问题加固与回归测试；正式版与 Docker 正式渠道保持原版本。
