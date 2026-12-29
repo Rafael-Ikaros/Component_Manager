@@ -664,8 +664,8 @@ private fun SettingsSectionList(
             onOpenStockMigration?.let { action ->
                 SettingsRowDivider(compact)
                 SettingsSectionCard(
-                    title = stringResource(R.string.stock_migration_title),
-                    supporting = stringResource(R.string.stock_migration_settings_hint),
+                    title = stringResource(R.string.warehouse_batch_title),
+                    supporting = stringResource(R.string.warehouse_batch_hint),
                     icon = R.drawable.v2_stock_migration,
                     selected = false,
                     onClick = action,
@@ -732,7 +732,7 @@ private fun SettingsRouteGroup(title: String, supporting: String? = null, conten
 }
 
 @Composable
-private fun SettingsRowDivider(compact: Boolean) {
+internal fun SettingsRowDivider(compact: Boolean) {
     HorizontalDivider(Modifier.padding(start = if (compact) 38.dp else 51.dp, end = 16.dp),
         color = MaterialTheme.colorScheme.outlineVariant)
 }

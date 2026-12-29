@@ -123,7 +123,7 @@ internal class InventoryImportCatalog(
         )
     }
 
-    private suspend fun lookupPublicPartMetadata(sku: String): ComponentOfficialLookupResult =
+    internal suspend fun lookupPublicPartMetadata(sku: String): ComponentOfficialLookupResult =
         withContext(Dispatchers.IO) {
             val language = AppLanguage.fromStorageValue(
                 preferences.getString(InventoryPreferenceKeys.APP_LANGUAGE, AppLanguage.ZhCn.storageValue),
@@ -497,6 +497,11 @@ internal class InventoryImportCatalog(
         }
         if (changed) editor.apply()
     }
+
+    internal suspend fun hasLearnedName(sku: String, model: String?, name: String): Boolean =
+        withContext(Dispatchers.IO) {
+            findImportLearningMatch(databaseHelper.readableDatabase, sku, model)?.mapping?.resolvedName == name
+        }
 
     private fun findImportLearningMatch(
         db: SQLiteDatabase,

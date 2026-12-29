@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 
 class ComponentImportModelsTest {
     @Test
-    fun fiveCatalogRclExamplesKeepModelAndOfficialValuesVisible() {
+    fun fiveCatalogRclExamplesNameNewRecordsFromOfficialValues() {
         data class Example(
             val sku: String, val model: String, val category: String,
             val key: String, val value: String, val tolerance: String,
@@ -29,7 +29,7 @@ class ComponentImportModelsTest {
                 rawPayload = "", sourceLabel = "JLC", sku = example.sku,
                 name = example.model, model = example.model,
             ).withOfficialMetadata(metadata)
-            assertEquals(example.model, candidate.name)
+            assertEquals("${example.value} ${example.tolerance}", candidate.name)
             assertEquals(example.model, candidate.model)
             assertEquals(example.value, candidate.toComponentDraft(1, "A", 0)
                 .description.lineSequence().first { it.startsWith("参数：${example.key}：") }
@@ -85,7 +85,7 @@ class ComponentImportModelsTest {
             sourceLabel = "JLC", sku = "C1", name = "RC0603FR-0710KL", model = "RC0603FR-0710KL",
         )
         val resolved = base.withOfficialMetadata(metadata)
-        assertEquals("RC0603FR-0710KL", resolved.name)
+        assertEquals("10kΩ ±1%", resolved.name)
         assertEquals("RC0603FR-0710KL", resolved.model)
         assertEquals("My resistor", base.copy(name = "My resistor",
             fieldOrigins = base.fieldOrigins.copy(name = ComponentImportFieldOrigin.User))
@@ -119,7 +119,7 @@ class ComponentImportModelsTest {
         ).withOfficialMetadata(ComponentOfficialMetadata(
             category = "电容", model = "C0603", description = "贴片电容 100nF ±10% 50V 促销",
         ))
-        assertEquals("C0603", capacitor.name)
+        assertEquals("100nF ±10% 50V", capacitor.name)
         val record = ComponentRecord(id = "3", sku = "C3", name = capacitor.name, category = "电容",
             packageName = "0603", location = "A", description = capacitor.toComponentDraft(1, "A", 0).description,
             quantity = 1, minStock = 0, updatedAt = "now", deleted = false)

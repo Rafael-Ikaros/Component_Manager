@@ -74,6 +74,7 @@ class InventoryViewModel(
 ) : AndroidViewModel(application) {
     private val repository = InventoryRepository(application)
     internal val stockMigration get() = repository.stockMigration
+    internal val brandSuffix get() = repository.brandSuffix
     private val backupOperations = InventoryBackupOperations(application, repository)
     private var backupPreviewJob: Job? = null
     private val bomImportOperations = BomImportOperations(repository)

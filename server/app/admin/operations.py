@@ -8,6 +8,7 @@ from uuid import uuid4
 from pydantic import BaseModel
 
 from ..costs import backfill_cost, movement_cost
+from ..component_naming import suggest_component_name
 from ..config import Settings
 from ..repositories import save_sync_payload_in_transaction
 from ..schemas import (
@@ -43,6 +44,10 @@ FROM storage_locations l WHERE l.deleted = 0
 
 
 class AdminOperationConflict(ValueError):
+    pass
+
+
+class AdminComponentNameRequired(AdminOperationConflict):
     pass
 
 
@@ -150,15 +155,19 @@ def create_component(
                 elif _location(connection, draft.location_id)["kind"] != "physical":
                     raise AdminOperationConflict("Select a physical location or the assigned package location.")
             _active_location(connection, draft.location_id)
+            category, package_name = package_group or (draft.category.strip(), draft.package_name.strip())
+            name = draft.name.strip() or suggest_component_name(category, package_name, draft.description)
+            if not name or len(name) > 4000:
+                raise AdminComponentNameRequired("Enter a component name or supply enough explicit specifications to generate one.")
             component_id = f"web-{uuid4()}"
             now = _now_datetime()
             component = ComponentPayload(
                 inventory_unit_cost=None,
                 id=component_id,
                 sku=draft.sku.strip(),
-                name=draft.name.strip(),
-                category=package_group[0] if package_group else draft.category.strip(),
-                package_name=package_group[1] if package_group else draft.package_name.strip(),
+                name=name,
+                category=category,
+                package_name=package_name,
                 location=draft.location_id,
                 description=draft.description,
                 quantity=0,

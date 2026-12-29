@@ -106,6 +106,8 @@ internal fun ComponentVaultApp(
     var inventoryScanMessage by remember { mutableStateOf<String?>(null) }
     var inventoryBackupVisible by rememberSaveable { mutableStateOf(false) }
     var stockMigrationVisible by rememberSaveable { mutableStateOf(false) }
+    var warehouseBatchVisible by rememberSaveable { mutableStateOf(false) }
+    var brandSuffixVisible by rememberSaveable { mutableStateOf(false) }
     var stockMigrationOffer by rememberSaveable { mutableStateOf(false) }
     var stockMigrationOfferChecked by rememberSaveable { mutableStateOf(false) }
     var syncConflictReviewVisible by rememberSaveable { mutableStateOf(false) }
@@ -546,6 +548,19 @@ internal fun ComponentVaultApp(
                 onInventoryChanged = viewModel::refresh,
             )
 
+            brandSuffixVisible -> BrandSuffixScreen(
+                service = viewModel.brandSuffix,
+                allowPublicLookup = uiState.appPreferences.enablePublicJlcLookup,
+                onDismiss = { brandSuffixVisible = false },
+                onChanged = { viewModel.refresh() },
+            )
+
+            warehouseBatchVisible -> WarehouseBatchMenu(
+                onDismiss = { warehouseBatchVisible = false },
+                onMigration = { stockMigrationVisible = true },
+                onBrandSuffix = { brandSuffixVisible = true },
+            )
+
             syncConflictReviewVisible -> InventoryConflictReviewScreen(
                 viewModel = viewModel,
                 onDismiss = { syncConflictReviewVisible = false },
@@ -830,7 +845,7 @@ internal fun ComponentVaultApp(
                                 onBackupRestore = { inventoryBackupVisible = true },
                                 onOpenStockMigration = {
                                     stockMigrationOffer = false
-                                    stockMigrationVisible = true
+                                    warehouseBatchVisible = true
                                 },
                                 onOpenLabelTools = ::openLabelTools,
                                 onSplitLayoutChanged = { settingsTwoPane = it },

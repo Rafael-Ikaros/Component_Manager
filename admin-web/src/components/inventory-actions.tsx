@@ -166,6 +166,31 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
     });
   }
 
+  async function suggestCreateName() {
+    if (!session || createDraft.name.trim()) return;
+    const draft = createDraft;
+    const category = typeGroups.find((group) => group.id === draft.type_group_id)?.name;
+    const packageName = packageGroups.find((group) => group.id === draft.package_group_id)?.name;
+    if (!category || !packageName) return;
+    setBusy("suggest-name");
+    setNotice(null);
+    try {
+      const result = await postJson<{ name: string | null; description: string }>(session, "/admin-api/components/name-preview", {
+        sku: draft.sku.trim(), category, package_name: packageName, description: draft.description,
+      });
+      if (result.name) {
+        const name = result.name;
+        setCreateDraft((current) => current === draft ? { ...current, name, description: result.description } : current);
+      } else {
+        setNotice({ kind: "error", text: t("规格不足，请手动填写名称。") });
+      }
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : t("无法生成名称。") });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   function createPhysicalLocation(event: FormEvent) {
     event.preventDefault();
     if (!locationDraft) return;
@@ -275,7 +300,11 @@ export function InventoryActions({ scope, enabled, component, locations, onChang
       {createPanel === "component" ? <Card className="bg-white/90"><CardHeader className="flex flex-row items-center justify-between gap-3"><CardTitle>{t("新建元器件")}</CardTitle><Button type="button" size="sm" variant="ghost" onClick={() => setCreatePanel(null)}>{t("取消")}</Button></CardHeader><CardContent>
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={createComponent}>
             <TextField label={t("料号")} required value={createDraft.sku} onChange={(value) => setCreateDraft({ ...createDraft, sku: value })} />
-            <TextField label={t("名称")} required value={createDraft.name} onChange={(value) => setCreateDraft({ ...createDraft, name: value })} />
+            <TextField label={t("名称")} value={createDraft.name} onChange={(value) => setCreateDraft({ ...createDraft, name: value })} />
+            <Button type="button" variant="outline" onClick={() => void suggestCreateName()}
+              disabled={Boolean(busy) || Boolean(createDraft.name.trim()) || !createDraft.package_group_id}>
+              {t("按规格生成名称")}
+            </Button>
             <Field label={t("元件种类")} labelFor={typeGroupFieldId}><select id={typeGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.type_group_id} onChange={(event) => setCreateDraft({ ...createDraft, type_group_id: event.target.value, package_group_id: "" })} required><option value=""></option>{typeGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
             <Field label={t("封装")} labelFor={packageGroupFieldId}><select id={packageGroupFieldId} className="h-11 w-full rounded-xl border bg-white px-3 text-sm" value={createDraft.package_group_id} onChange={(event) => setCreateDraft({ ...createDraft, package_group_id: event.target.value })} required disabled={!createDraft.type_group_id}><option value=""></option>{packageGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></Field>
             <TextField label={t("最低库存")} type="number" min="0" required value={String(createDraft.min_stock)} onChange={(value) => setCreateDraft({ ...createDraft, min_stock: Number(value) })} />

@@ -68,10 +68,10 @@ import com.componentvault.android.model.AppPreferences
 import com.componentvault.android.model.ComponentImportCandidate
 import com.componentvault.android.model.ComponentImportSourceType
 import com.componentvault.android.model.ComponentOfficialLookupOutcome
-import com.componentvault.android.model.ComponentOfficialMetadata
+import com.componentvault.android.model.ComponentImportResolution
+import com.componentvault.android.model.ImportComponentName
 import com.componentvault.android.model.StorageLocationRecord
 import com.componentvault.android.model.SyncConfiguration
-import com.componentvault.android.model.withOfficialMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -164,12 +164,40 @@ internal fun BatchJlcInboundScreen(
                 }
                 val receipts = repository.loadBatchJlcReceipts(draft.sessionId)
                 val known = draft.rows.mapTo(mutableSetOf()) { it.id }
+                val existing = repository.loadComponents().filterNot { it.deleted }.associateBy { it.sku.uppercase() }
+                val resolvedOrders = mutableMapOf<String, ComponentImportResolution>()
                 var skipped = 0
                 val added = mutableListOf<BatchJlcRow>()
-                imported.rows.forEach { row ->
+                imported.rows.forEach { importedRow ->
+                    var row = importedRow
                     if (row.id in receipts || !known.add(row.id)) {
                         skipped++
                     } else {
+                        val local = existing[row.sku.uppercase()]
+                        if (local != null) {
+                            row = row.copy(name = local.name, category = local.category, packageName = local.packageName)
+                        } else if (ImportComponentName.kind(row.category) != null) {
+                            val orderRow = row
+                            val resolution = resolvedOrders.getOrPut(row.sku) {
+                                val notes = orderRow.description.lines().filter(String::isNotBlank)
+                                repository.enrichImportCandidate(
+                                    ComponentImportCandidate(
+                                        sourceType = ComponentImportSourceType.JlcText,
+                                        rawPayload = orderRow.raw, sourceLabel = "lcsc_order", sku = orderRow.sku,
+                                        name = orderRow.name, category = orderRow.category, packageName = orderRow.packageName,
+                                        model = notes.firstOrNull { it.startsWith("型号：") }?.substringAfter("："),
+                                        brand = notes.firstOrNull { it.startsWith("品牌：") }?.substringAfter("："),
+                                        notes = notes,
+                                    ),
+                                    appPreferences, syncConfiguration,
+                                )
+                            }
+                            row = row.copy(
+                                name = resolution.candidate.name.ifBlank { row.name },
+                                description = (row.description.lines() + resolution.candidate.notes)
+                                    .filter(String::isNotBlank).distinct().joinToString("\n"),
+                            )
+                        }
                         val quantityReady = row.quantityText.toIntOrNull()?.let { it > 0 } == true
                         val detailsReady = row.name.isNotBlank() && row.category.isNotBlank() && row.packageName.isNotBlank()
                         val location = if (detailsReady) {
@@ -252,7 +280,7 @@ internal fun BatchJlcInboundScreen(
         processing = true
         try {
             val existing = repository.loadComponents().filterNot { it.deleted }.associateBy { it.sku.uppercase() }
-            val metadataCache = mutableMapOf<String, ComponentOfficialMetadata?>()
+            val resolutionCache = mutableMapOf<String, ComponentImportResolution>()
             val lookupNotices = mutableMapOf<String, String>()
             val targetStatus = if (processScope == ProcessScope.Captured) BatchJlcStatus.Captured else BatchJlcStatus.Pending
             val target = draft.rows.filter { it.status == targetStatus && (rowIds == null || it.id in rowIds) }
@@ -315,16 +343,15 @@ internal fun BatchJlcInboundScreen(
                     continue
                 }
                 val request = parsed.copy(sku = sku)
-                val metadata = if (metadataCache.containsKey(sku)) metadataCache[sku] else {
+                val resolution = resolutionCache.getOrPut(sku) {
                     val result = repository.enrichImportCandidate(request, appPreferences, syncConfiguration)
                     result.officialLookupResult?.message?.takeIf(String::isNotBlank)?.let { lookupNotices[sku] = it }
-                    val value = result.officialLookupResult
-                        ?.takeIf { it.outcome == ComponentOfficialLookupOutcome.Success }?.metadata
-                    metadataCache[sku] = value
-                    value
+                    result
                 }
+                val metadata = resolution.officialLookupResult
+                    ?.takeIf { it.outcome == ComponentOfficialLookupOutcome.Success }?.metadata
                 if (expectedGeneration != generation) return
-                val candidate = metadata?.let(request::withOfficialMetadata) ?: request
+                val candidate = resolution.candidate
                 val name = original.name.ifBlank { candidate.name }
                 val category = original.category.ifBlank { candidate.category }
                 val packageName = original.packageName.ifBlank { candidate.packageName }
