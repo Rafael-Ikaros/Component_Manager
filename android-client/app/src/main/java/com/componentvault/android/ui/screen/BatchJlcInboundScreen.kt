@@ -178,7 +178,7 @@ internal fun BatchJlcInboundScreen(
                             row = row.copy(name = local.name, category = local.category, packageName = local.packageName)
                         } else if (ImportComponentName.kind(row.category) != null) {
                             val orderRow = row
-                            val resolution = resolvedOrders.getOrPut(row.sku) {
+                            val resolution = resolvedOrders.getOrPut(row.sku.trim().uppercase()) {
                                 val notes = orderRow.description.lines().filter(String::isNotBlank)
                                 repository.enrichImportCandidate(
                                     ComponentImportCandidate(

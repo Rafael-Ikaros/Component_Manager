@@ -37,8 +37,13 @@ internal object ImportComponentName {
             .matchEntire(it)
     }
 
+    internal fun paramKey(text: String) = key(unitSuffix.replace(text.trim(), ""))
+
     private fun key(text: String) = Normalizer.normalize(text.trim(), Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT).replace(Regex("[\\s()-]+"), "")
+
+    private fun normalizeSpec(value: String): String =
+        value.replace(Regex("\\s+"), "").replace("+/-", "±").replace("μ", "µ").replace("KΩ", "kΩ")
 
     fun chineseBrand(brand: String): String? {
         val value = brand.trim()
@@ -86,16 +91,15 @@ internal object ImportComponentName {
                     val unit = unitSuffix.find(label.trim())?.groupValues?.get(1)
                     if (unit != null && Regex(number).matches(value)) value + unit else value
                 }
-                .filter { Regex(pattern).matches(it) }.map {
-                    it.replace(Regex("\\s+"), "").replace("+/-", "±").replace("μ", "µ").replace("KΩ", "kΩ")
-                }.distinct()
+                .filter { Regex(pattern).matches(it) }.map(::normalizeSpec).distinct()
             return values.singleOrNull()
         }
         fun inTitle(pattern: String): String? = title?.let {
             Regex("""(?:^|\s)($pattern)(?=\s|$)""").findAll(it)
-                .map { match -> match.groupValues[1].replace(Regex("\\s+"), "") }.distinct().singleOrNull()
+                .map { match -> normalizeSpec(match.groupValues[1]) }.distinct().singleOrNull()
         }
         fun join(vararg values: String?) = values.filterNotNull().filter { it.isNotBlank() }.joinToString(" ")
+            .takeIf { it.isNotBlank() && it.length <= 4000 }
 
         if (kind == "led") {
             val color = explicit("""(?:[\p{IsHan}]+色|[A-Za-z -]+)""", "Illumination Color", "Emitting Color", "发光颜色", "发光色")
@@ -120,7 +124,9 @@ internal object ImportComponentName {
             val type = if (kind == "fet") "场效应管" else diodeType(category, diodeTypeHint, title) ?: "二极管"
             if (type == "开关二极管") {
                 val ratings = switchingTitleRatings(mpn, title)
-                return join(mpn, current ?: ratings?.groups?.get(1)?.value, voltage ?: ratings?.groups?.get(2)?.value, type)
+                val titleCurrent = ratings?.groups?.get(1)?.value?.let(::normalizeSpec)
+                val titleVoltage = ratings?.groups?.get(2)?.value?.let(::normalizeSpec)
+                return join(mpn, current ?: titleCurrent, voltage ?: titleVoltage, type)
             }
             return join(mpn, type, voltage, current)
         }

@@ -60,7 +60,6 @@ internal fun BrandSuffixScreen(
     var confirm by remember { mutableStateOf(false) }
     var undo by remember { mutableStateOf<BrandSuffixChange?>(null) }
     var mode by remember { mutableStateOf(WarehouseNamingMode.Catalog) }
-    var inventoryChanged by rememberSaveable { mutableStateOf(false) }
 
     suspend fun load(lookup: Boolean) {
         preview = service.preview(lookup, mode = mode, lookupQuery = query)
@@ -90,10 +89,7 @@ internal fun BrandSuffixScreen(
 
     SettingsRouteScaffold(
         title = stringResource(R.string.catalog_rename_title), navigationEnabled = !busy,
-        onBack = {
-            onDismiss()
-            if (inventoryChanged) onChanged()
-        },
+        onBack = onDismiss,
         bottomBar = {
             Button(onClick = { confirm = true }, enabled = !busy && selection.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -184,43 +180,49 @@ internal fun BrandSuffixScreen(
         }
     }
     if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
+        onDismissRequest = { if (!busy) confirm = false },
         title = { Text(stringResource(R.string.brand_suffix_confirm)) },
         text = { Text(stringResource(R.string.brand_suffix_confirm_message, selection.size)) },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = !busy, onClick = {
+                if (busy) return@TextButton
                 val snapshot = preview
                 val ids = selection
                 confirm = false
-                if (snapshot != null) scope.launch {
-                    run {
-                        val result = service.apply(snapshot, ids)
-                        if (result.changed > 0) inventoryChanged = true
-                        load(false)
-                        message = text.get(R.string.brand_suffix_result, result.changed, result.conflicts)
+                if (snapshot != null) {
+                    busy = true
+                    scope.launch {
+                        run {
+                            val result = service.apply(snapshot, ids)
+                            if (result.changed > 0) onChanged()
+                            load(false)
+                            message = text.get(R.string.brand_suffix_result, result.changed, result.conflicts)
+                        }
                     }
                 }
             }) { Text(stringResource(R.string.brand_suffix_confirm)) }
         },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(android.R.string.cancel)) } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { confirm = false }) { Text(stringResource(R.string.action_cancel)) } },
     )
     undo?.let { entry ->
         AlertDialog(
-            onDismissRequest = { undo = null },
+            onDismissRequest = { if (!busy) undo = null },
             title = { Text(stringResource(R.string.brand_suffix_undo)) },
             text = { Text(entry.after + " → " + entry.before) },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                if (busy) return@TextButton
                 undo = null
+                busy = true
                 scope.launch {
                     run {
                         val restored = service.undo(entry)
-                        if (restored) inventoryChanged = true
+                        if (restored) onChanged()
                         load(false)
                         message = text.get(if (restored) R.string.brand_suffix_undone else R.string.brand_suffix_refresh_required)
                     }
                 }
             }) { Text(stringResource(R.string.brand_suffix_undo)) } },
-            dismissButton = { TextButton(onClick = { undo = null }) { Text(stringResource(android.R.string.cancel)) } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { undo = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }

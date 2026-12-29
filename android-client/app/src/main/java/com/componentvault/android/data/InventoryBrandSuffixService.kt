@@ -97,6 +97,17 @@ internal class InventoryBrandSuffixService(
         val noSuffix = brand?.let(ImportComponentName::chineseBrand)?.let { name.removeSuffix(" $it") } ?: name
         val passiveTemplate = ImportComponentName.isPassiveTemplate(component.category, component.packageName, noSuffix)
         val fields = component.officialParameters().toMutableMap()
+        metadata?.parameters?.filterValues { it.isNotBlank() && it != "-" }?.forEach { (metaKey, metaValue) ->
+            val normalized = ImportComponentName.paramKey(metaKey)
+            fields.keys.removeAll { ImportComponentName.paramKey(it) == normalized }
+            fields[metaKey] = metaValue
+        }
+        fun putFallback(canonicalKey: String, aliases: List<String>, value: String) {
+            val aliasKeys = aliases.mapTo(hashSetOf(), ImportComponentName::paramKey)
+            if (fields.keys.none { ImportComponentName.paramKey(it) in aliasKeys }) {
+                fields[canonicalKey] = value
+            }
+        }
         val kind = ImportComponentName.kind(component.category)
         val volts = ImportComponentName.volts
         val amps = ImportComponentName.amps
@@ -109,15 +120,21 @@ internal class InventoryBrandSuffixService(
             Regex("""^([\p{IsHan}]+色)\s+($volts)(?:\s+($volts))?$""").matchEntire(ledSpecs)
         } else null
         if (kind == "led") {
+            val colorAliases = listOf("Illumination Color", "Emitting Color", "发光颜色", "发光色")
+            val forwardAliases = listOf("Voltage - Forward(Vf)", "Forward Voltage", "Forward Voltage(Vf)", "正向压降", "正向压降(Vf)", "正向电压", "正向耐压")
+            val reverseAliases = listOf("Reverse Voltage", "Reverse Voltage(Vr)", "Voltage - Reverse (Vr)", "反向耐压", "反向电压", "反向电压(Vr)")
             compactLed?.let {
-                fields.putIfAbsent("发光颜色", it.groupValues[1])
-                fields.putIfAbsent("正向压降", it.groupValues[2])
-                it.groups[3]?.value?.let { reverse -> fields.putIfAbsent("反向耐压", reverse) }
+                putFallback("发光颜色", colorAliases, it.groupValues[1])
+                putFallback("正向压降", forwardAliases, it.groupValues[2])
+                it.groups[3]?.value?.let { reverse -> putFallback("反向耐压", reverseAliases, reverse) }
             } ?: Regex("""^([\p{IsHan}]+色)(?=\s+(?:正向压降|反向耐压))""").find(ledSpecs)?.let {
-                fields.putIfAbsent("发光颜色", it.groupValues[1])
+                putFallback("发光颜色", colorAliases, it.groupValues[1])
             }
             Regex("""(正向压降|反向耐压)\s+($volts)""")
-                .findAll(ledSpecs).forEach { fields.putIfAbsent(it.groupValues[1], it.groupValues[2]) }
+                .findAll(ledSpecs).forEach {
+                    val key = it.groupValues[1]
+                    putFallback(key, if (key == "正向压降") forwardAliases else reverseAliases, it.groupValues[2])
+                }
         }
         if (model != null && kind in setOf("diode", "fet")) {
             val type = if (kind == "fet") "场效应管" else namedDiode ?: "二极管"
@@ -128,14 +145,17 @@ internal class InventoryBrandSuffixService(
             } else {
                 Regex("""^$part $label(?: ($volts))?(?: ($amps))?$""").matchEntire(name)
             }
+            val voltAliases = if (kind == "fet") listOf("Drain to Source Voltage", "VDS", "漏源耐压", "漏源电压")
+                else listOf("Voltage - DC Reverse(Vr)", "Voltage - DC Reverse (Vr) (Max)", "Reverse Voltage", "Peak Reverse Voltage", "VRRM", "反向耐压", "反向电压", "直流反向耐压(Vr)")
+            val ampAliases = if (kind == "fet") listOf("Current - Continuous Drain(Id)", "Continuous Drain Current", "连续漏极电流")
+                else listOf("Current - Rectified", "Average Rectified Current", "Forward Current", "Continuous Forward Current", "整流电流", "正向平均电流", "正向电流", "连续正向电流")
             stored?.groups?.get(if (type == "开关二极管") 2 else 1)?.value?.let {
-                fields.putIfAbsent(if (kind == "fet") "漏源耐压" else "反向耐压", it)
+                putFallback(if (kind == "fet") "漏源耐压" else "反向耐压", voltAliases, it)
             }
             stored?.groups?.get(if (type == "开关二极管") 1 else 2)?.value?.let {
-                fields.putIfAbsent(if (kind == "fet") "连续漏极电流" else "整流电流", it)
+                putFallback(if (kind == "fet") "连续漏极电流" else "整流电流", ampAliases, it)
             }
         }
-        metadata?.parameters?.filterValues { it.isNotBlank() && it != "-" }?.let(fields::putAll)
         val storedTitle = notes(component, Regex("""^官方描述[：:](.+)$""")).singleOrNull()
         val proposed = ImportComponentName.suggest(component.category, component.packageName, model, brand, fields,
             noSuffix.takeIf { passiveTemplate } ?: metadata?.description ?: storedTitle,

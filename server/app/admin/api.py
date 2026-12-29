@@ -13,7 +13,7 @@ from ..auth import require_token, require_admin
 from ..config import Settings, get_settings
 from ..build_info import BUILD_REVISION, BUILD_VERSION
 from ..database import get_db
-from ..component_naming import suggest_component_name
+from ..component_naming import merge_catalog_description, suggest_component_name
 from .catalog_metadata import SKU as CATALOG_SKU, lookup_catalog
 from ..part_lookup import (
     LookupRequestError,
@@ -382,13 +382,7 @@ def preview_component_name(draft: ComponentNameDraft, settings: Settings = Depen
         except (URLError, OSError, ValueError, TypeError, AttributeError):
             catalog = None
         if catalog:
-            additions = [
-                f"型号：{catalog['match_model']}" if catalog["match_model"] else "",
-                f"品牌：{catalog['match_brand']}" if catalog["match_brand"] else "",
-                *(f"参数：{key}：{value}" for key, value in catalog["parameters"].items()),
-                f"官方链接：{catalog['source_url']}",
-            ]
-            candidate = "\n".join(filter(None, [description.rstrip(), *additions]))
+            candidate = merge_catalog_description(description, catalog)
             name = suggest_component_name(catalog["category"] or draft.category, draft.package_name, candidate)
             if name:
                 description = candidate
